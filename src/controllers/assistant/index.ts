@@ -551,11 +551,13 @@ function welcomeHtml(now: Tier | null): string {
       ]
     : now === "key"
       ? [
-          t("Hi! Ask about the Fantasy Map Generator or this map. I can read and propose changes to your map."),
+          t(
+            "Hi! Ask about the Great Geopolitics Map Generator or this map. I can read and propose changes to your map."
+          ),
           note ? t("I can work on the note “{{note}}”.", { note }) : ""
         ]
       : [
-          t("Hi! Ask anything about the Fantasy Map Generator."),
+          t("Hi! Ask anything about the Great Geopolitics Map Generator."),
           note
             ? t(
                 "Connect your own AI key and I can write the note “{{note}}”, and read, answer questions about and edit this map, with no daily limit.",

@@ -2,6 +2,7 @@
 
 import { Controllers } from "@/controllers";
 import { LAYER_TOGGLES, underlineHotkey } from "@/data/layer-labels";
+import { Options } from "@/model/options/options-model";
 import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
@@ -53,6 +54,13 @@ const TEMPLATE = /* html */ `
     <button id="layersOrderButton" data-tip="${t("Change the layer order")}" class="icon-sort-alt-down sideButton"></button>
   </div>
   <div data-tip="${sentences(t("Click to toggle the layer"), t("Ctrl + click to edit layer style"))}" id="mapLayers"></div>
+  <div id="culturesLayerMode" style="display: none; margin: 0.25em 0 0.4em;">
+    <button
+      id="culturesCladeMode"
+      data-tip="${t("Toggle between individual subcultures and parent clades on the map")}"
+      style="width: 100%"
+    ></button>
+  </div>
   <div class="tip">${t("Click to toggle the layer")}. ${t("Ctrl + click to edit layer style")}</div>
   <div id="viewMode" data-tip="${t("Set view mode")}">
     <p>${t("View mode")}:</p>
@@ -89,7 +97,25 @@ function render(): void {
       return [item];
     })
   );
+
+  const modeRow = ensureEl("culturesLayerMode");
+  const modeButton = ensureEl("culturesCladeMode");
+  const culturesOn = Layers.isOn("cultures");
+  modeRow.style.display = culturesOn ? "block" : "none";
+  if (culturesOn) {
+    const grouped = Boolean(options.app?.cultures?.groupByClade);
+    modeButton.textContent = grouped ? t("Cultures view: Clades") : t("Cultures view: Subcultures");
+    modeButton.classList.toggle("pressed", grouped);
+  }
 }
+
+ensureEl("culturesCladeMode").addEventListener("click", () => {
+  options.app.cultures ??= { groupByClade: false };
+  options.app.cultures.groupByClade = !options.app.cultures.groupByClade;
+  Options.persist();
+  Layers.draw("cultures");
+  render();
+});
 
 ensureEl("mapLayers").addEventListener("click", event => {
   const id = (event.target as HTMLElement).closest("button")?.dataset.layer;

@@ -239,6 +239,8 @@ export const optionsSchema = z.strictObject({
     lakeElevationLimit: nonNegative,
     cultures: z.strictObject({
       limit: count,
+      subcultures: count.default(8),
+      hybrids: count.default(2),
       set: cultureSetId,
       sizeVariety: nonNegative,
       growthRate: nonNegative
@@ -254,6 +256,7 @@ export const optionsSchema = z.strictObject({
     mode: z.enum(EDIT_MODES).nullable(), // this session only: never stored
     notesPinned: z.boolean(),
     emblems: z.strictObject({ showAll: z.boolean(), shape: z.string().min(1) }),
+    cultures: z.strictObject({ groupByClade: z.boolean() }).default({ groupByClade: false }),
     labels: z.strictObject({ showAll: z.boolean() }),
     heightmapEditor: z.strictObject({ renderOcean: z.boolean(), showDrainage: z.boolean(), allowErosion: z.boolean() }),
     performance: z.strictObject({
@@ -337,6 +340,8 @@ export const pinSchemas: Record<string, z.ZodType> = {
   manors: generation.burgs.shape.limit,
   religionsNumber: generation.religions.shape.limit,
   cultures: generation.cultures.shape.limit,
+  subcultures: generation.cultures.shape.subcultures,
+  hybrids: generation.cultures.shape.hybrids,
   culturesSet: generation.cultures.shape.set,
   sizeVariety: generation.states.shape.sizeVariety,
   growthRate: generation.states.shape.growthRate,

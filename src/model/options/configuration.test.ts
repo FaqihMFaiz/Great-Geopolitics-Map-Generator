@@ -623,3 +623,24 @@ describe("a preference nobody has set is null", () => {
     expect(JSON.parse(localStorage.getItem("fmg-options")!).app.viewport).toEqual({ width: 900, height: 600 });
   });
 });
+
+describe("subcultures configuration", () => {
+  it("rolls a positive subcultures count and hybrids when unpinned and respects pinned values", () => {
+    Options.randomize();
+    expect(options.generation.cultures.subcultures).toBeGreaterThanOrEqual(2);
+    expect(options.generation.cultures.hybrids).toBeGreaterThanOrEqual(0);
+    expect(options.app.cultures.groupByClade).toBe(false);
+
+    Pins.set("subcultures", 0);
+    Pins.set("hybrids", 0);
+    Options.randomize();
+    expect(options.generation.cultures.subcultures).toBe(0);
+    expect(options.generation.cultures.hybrids).toBe(0);
+
+    Pins.set("subcultures", 14);
+    Pins.set("hybrids", 5);
+    Options.randomize();
+    expect(options.generation.cultures.subcultures).toBe(14);
+    expect(options.generation.cultures.hybrids).toBe(5);
+  });
+});

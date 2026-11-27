@@ -45,6 +45,9 @@ type OpenProps = {
   data: HierarchyElement[];
   onNodeEnter: (d: TreeNode) => void;
   onNodeLeave: (d: TreeNode) => void;
+  onOriginsChanged?: (id: number) => void;
+  onBranch?: (id: number) => number | null;
+  onMergeToParent?: (id: number, parentId: number) => boolean;
   // methods, so an editor can take its own element type: the tree passes back copies of the elements it got
   getDescription(dataElement: HierarchyElement): string;
   getShape(dataElement: HierarchyElement): string | undefined;
@@ -71,7 +74,7 @@ let dragLine: Group;
 function build(): void {
   appendStyleSheet();
   insertHtml();
-  svg = select<SVGSVGElement, unknown>("#hierarchyTree > svg").call(zoomBehavior);
+  svg = select<SVGSVGElement, unknown>("#hierarchyTree_scroll > svg").call(zoomBehavior);
   viewbox = svg.select("g#hierarchyTree_viewbox");
   primaryLinks = viewbox.select("g#hierarchyTree_linksPrimary");
   secondaryLinks = viewbox.select("g#hierarchyTree_linksSecondary");
@@ -85,6 +88,9 @@ let model: typeof Cultures | typeof Religions; // owns the origin and code edits
 let validElements: TreeElement[]; // not-removed dataElements
 let onNodeEnter: (d: TreeNode) => void;
 let onNodeLeave: (d: TreeNode) => void;
+let onOriginsChanged: ((id: number) => void) | undefined;
+let onBranch: ((id: number) => number | null) | undefined;
+let onMergeToParent: ((id: number, parentId: number) => boolean) | undefined;
 let getDescription: (dataElement: HierarchyElement) => string;
 let getShape: (dataElement: HierarchyElement) => string | undefined;
 
@@ -108,6 +114,9 @@ function open(props: OpenProps): void {
 
   onNodeEnter = props.onNodeEnter;
   onNodeLeave = props.onNodeLeave;
+  onOriginsChanged = props.onOriginsChanged;
+  onBranch = props.onBranch;
+  onMergeToParent = props.onMergeToParent;
   getDescription = props.getDescription;
   getShape = props.getShape;
 
@@ -117,28 +126,31 @@ function open(props: OpenProps): void {
     return;
   }
 
-  const treeWidth = root.leaves().length * 50;
-  const treeHeight = root.height * 50;
+  const treeWidth = Math.max(root.leaves().length * 50, 300);
+  const treeHeight = Math.max(root.height * 50 + 60, 200);
 
   const w = treeWidth - MARGINS.left - MARGINS.right;
-  const h = treeHeight + 30 - MARGINS.top - MARGINS.bottom;
+  const h = treeHeight - MARGINS.top - MARGINS.bottom;
   const treeLayout = tree<TreeElement>().size([w, h]);
 
   const width = minmax(treeWidth, 300, innerWidth * 0.75);
-  const height = minmax(treeHeight, 200, innerHeight * 0.75);
+  const maxDialogHeight = Math.max(240, Math.floor(innerHeight * 0.75));
+  const svgWidth = Math.max(width, treeWidth);
+  const svgHeight = Math.max(treeHeight, 200);
 
   build();
   zoomBehavior.extent([
     [0, 0],
-    [width, height]
+    [svgWidth, svgHeight]
   ]);
-  svg.attr("viewBox", `0, 0, ${width}, ${height}`);
+  svg.attr("viewBox", `0, 0, ${svgWidth}, ${svgHeight}`).attr("width", svgWidth).attr("height", svgHeight);
 
   Dialog.open("hierarchyTree", {
     resizable: true,
     title: props.type === "cultures" ? t("Cultures tree") : t("Religions tree"),
     position: { my: "left center", at: "left+10 center", of: "svg" },
     width,
+    height: Math.min(svgHeight + 90, maxDialogHeight),
     onClose: closeTree
   });
 
@@ -166,6 +178,9 @@ function clearTreeState(): void {
   validElements = null!;
   onNodeEnter = null!;
   onNodeLeave = null!;
+  onOriginsChanged = undefined;
+  onBranch = undefined;
+  onMergeToParent = undefined;
   getDescription = null!;
   getShape = null!;
 }
@@ -183,10 +198,23 @@ function appendStyleSheet(): void {
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      max-height: 80vh;
     }
 
-    #hierarchyTree > svg {
-      height: 100%;
+    #hierarchyTree_scroll {
+      flex: 1 1 auto;
+      min-height: 140px;
+      overflow-y: scroll;
+      overflow-x: auto;
+      contain: content;
+    }
+
+    #hierarchyTree_scroll > svg {
+      display: block;
+    }
+
+    #hierarchyTree_viewbox {
+      will-change: transform;
     }
 
     .hierarchyTree_selectedOrigins {
@@ -258,18 +286,20 @@ function appendStyleSheet(): void {
 function insertHtml(): void {
   Dialog.destroy("hierarchyTree");
   const html = /* html */ `<div id="hierarchyTree" class="dialog" style="overflow: hidden;">
-    <svg>
-      <g id="hierarchyTree_viewbox" style="text-anchor: middle; dominant-baseline: central">
-        <g transform="translate(10, -45)">
-          <g id="hierarchyTree_links" fill="none" stroke="#aaa">
-            <g id="hierarchyTree_linksPrimary"></g>
-            <g id="hierarchyTree_linksSecondary" stroke-dasharray="1"></g>
+    <div id="hierarchyTree_scroll">
+      <svg>
+        <g id="hierarchyTree_viewbox" style="text-anchor: middle; dominant-baseline: central">
+          <g transform="translate(10, -45)">
+            <g id="hierarchyTree_links" fill="none" stroke="#aaa">
+              <g id="hierarchyTree_linksPrimary"></g>
+              <g id="hierarchyTree_linksSecondary" stroke-dasharray="1"></g>
+            </g>
+            <g id="hierarchyTree_nodes"></g>
+            <path id="hierarchyTree_dragLine" path='' />
           </g>
-          <g id="hierarchyTree_nodes"></g>
-          <path id="hierarchyTree_dragLine" path='' />
         </g>
-      </g>
-    </svg>
+      </svg>
+    </div>
 
     <div id="hierarchyTree_details" class='chartInfo'>
       <div id='hierarchyTree_infoLine' style="display: block">&#8205;</div>
@@ -277,8 +307,10 @@ function insertHtml(): void {
         <span><span id='hierarchyTree_selectedName'></span>. </span>
         <span data-name="Type short name (abbreviation)">${t("Abbreviation")}: <input id='hierarchyTree_selectedCode' type='text' maxlength='3' size='3' /></span>
         <span>${t("Origins")}: <span id='hierarchyTree_selectedOrigins'></span></span>
-        <button data-tip='Edit this node's origins' class="hierarchyTree_selectedButton" id='hierarchyTree_selectedSelectButton'>Edit</button>
-        <button data-tip='Unselect this node' class="hierarchyTree_selectedButton" id='hierarchyTree_selectedCloseButton'>Unselect</button>
+        <button data-tip="${t("Edit origins")}" class="hierarchyTree_selectedButton" id='hierarchyTree_selectedSelectButton'>${t("Edit")}</button>
+        <button data-tip="${t("Branch a new subculture from this node")}" class="hierarchyTree_selectedButton" id='hierarchyTree_branchButton' style="display: none">${t("Branch")}</button>
+        <button data-tip="${t("Merge this subculture into its parent")}" class="hierarchyTree_selectedButton" id='hierarchyTree_mergeButton' style="display: none">${t("Merge into parent")}</button>
+        <button data-tip="${t("Unselect")}" class="hierarchyTree_selectedButton" id='hierarchyTree_selectedCloseButton'>${t("Unselect")}</button>
       </div>
     </div>
     <div id="hierarchyTree_originSelector"></div>
@@ -353,6 +385,7 @@ function setOrigins(id: number, origins: number[]): boolean {
     const unique = [...new Set(realOrigins)];
     const sanitized = unique.length > 1 ? unique.filter(Boolean) : unique;
     model.setOrigins(id, sanitized.length ? sanitized : [0]);
+    onOriginsChanged?.(id);
     return true;
   } catch (error) {
     tip(error instanceof Error ? error.message : String(error), false, "error", 4000);
@@ -429,6 +462,31 @@ const getSortIndex = (node: HierarchyNode<TreeElement>): number => {
   return node.data.i;
 };
 
+function styleTreeNodes(nodeSelection: Selection<SVGGElement, TreeNode, BaseType, unknown>): void {
+  nodeSelection
+    .attr("data-id", d => d.data.i)
+    .attr("stroke", "#333")
+    .attr("transform", d => `translate(${d.x}, ${d.y})`)
+    .on("mouseenter", handleNoteEnter)
+    .on("mouseleave", handleNodeExit)
+    .on("click", (_event, d) => selectElement(d))
+    .call(drag<SVGGElement, TreeNode>().on("start", dragToReorigin));
+
+  nodeSelection
+    .selectAll("path")
+    .data(d => [d])
+    .join("path")
+    .attr("d", d => shapesMap[getShape(d.data) ?? "undefined"])
+    .attr("fill", d => d.data.color || "#ffffff")
+    .attr("stroke-dasharray", d => (d.data.cells ? "none" : "1"));
+
+  nodeSelection
+    .selectAll("text")
+    .data(d => [d])
+    .join("text")
+    .text(d => d.data.code || "");
+}
+
 function renderTree(root: TreeNode, treeLayout: TreeLayout<TreeElement>): void {
   treeLayout(root.sort((a, b) => getSortIndex(a) - getSortIndex(b)));
 
@@ -443,31 +501,8 @@ function renderTree(root: TreeNode, treeLayout: TreeLayout<TreeElement>): void {
     .join("path")
     .attr("d", getLinkPath);
 
-  const node = nodes
-    .selectAll<SVGGElement, TreeNode>("g")
-    .data(root.descendants(), getNodeKey)
-    .join("g")
-    .attr("data-id", d => d.data.i)
-    .attr("stroke", "#333")
-    .attr("transform", d => `translate(${d.x}, ${d.y})`)
-    .on("mouseenter", handleNoteEnter)
-    .on("mouseleave", handleNodeExit)
-    .on("click", (_event, d) => selectElement(d))
-    .call(drag<SVGGElement, TreeNode>().on("start", dragToReorigin));
-
-  node
-    .selectAll("path")
-    .data(d => [d])
-    .join("path")
-    .attr("d", d => shapesMap[getShape(d.data) ?? "undefined"])
-    .attr("fill", d => d.data.color || "#ffffff")
-    .attr("stroke-dasharray", d => (d.data.cells ? "none" : "1"));
-
-  node
-    .selectAll("text")
-    .data(d => [d])
-    .join("text")
-    .text(d => d.data.code || "");
+  const node = nodes.selectAll<SVGGElement, TreeNode>("g").data(root.descendants(), getNodeKey).join("g");
+  styleTreeNodes(node);
 }
 
 function mapCoords(newRoot: TreeNode, prevRoot: TreeNode): void {
@@ -513,11 +548,23 @@ function updateTree(): void {
   linkPaths(secondaryLinks).data(getSecondaryLinks(root), getLinkKey).join(linkEnter, linkUpdate, linkExit);
 
   // new layout: move nodes with links to new positions
-  const treeWidth = root.leaves().length * 50;
-  const treeHeight = root.height * 50;
+  const treeWidth = Math.max(root.leaves().length * 50, 300);
+  const treeHeight = Math.max(root.height * 50 + 60, 200);
 
   const w = treeWidth - MARGINS.left - MARGINS.right;
-  const h = treeHeight + 30 - MARGINS.top - MARGINS.bottom;
+  const h = treeHeight - MARGINS.top - MARGINS.bottom;
+  const currentViewBox =
+    svg
+      .attr("viewBox")
+      ?.split(/[\s,]+/)
+      .map(Number) ?? [];
+  const svgWidth = Math.max(currentViewBox[2] || 0, treeWidth);
+  const svgHeight = Math.max(treeHeight, 200);
+  svg.attr("viewBox", `0, 0, ${svgWidth}, ${svgHeight}`).attr("width", svgWidth).attr("height", svgHeight);
+  zoomBehavior.extent([
+    [0, 0],
+    [svgWidth, svgHeight]
+  ]);
 
   const treeLayout = tree<TreeElement>().size([w, h]);
   treeLayout(root.sort((a, b) => getSortIndex(a) - getSortIndex(b)));
@@ -538,13 +585,15 @@ function updateTree(): void {
     .delay(linksUpdateDuration)
     .attr("d", getLinkPath);
 
-  nodes
+  const nodeJoin = nodes
     .selectAll<SVGGElement, TreeNode>("g")
     .data(root.descendants(), getNodeKey)
-    .transition()
-    .delay(linksUpdateDuration)
-    .duration(moveDuration)
-    .attr("transform", d => `translate(${d.x},${d.y})`);
+    .join(
+      enter => enter.append("g"),
+      update => update,
+      exit => exit.remove()
+    );
+  styleTreeNodes(nodeJoin);
 }
 
 function selectElement(d: TreeNode): void {
@@ -668,6 +717,29 @@ function selectElement(d: TreeNode): void {
         }
       ]
     });
+  };
+
+  const branchBtn = ensureEl("hierarchyTree_branchButton");
+  branchBtn.style.display = onBranch ? "inline-block" : "none";
+  branchBtn.onclick = () => {
+    if (!onBranch) return;
+    const createdId = onBranch(dataElement.i);
+    if (!createdId) return;
+    updateTree();
+    const createdNode = oldRoot?.descendants().find(n => n.data.i === createdId);
+    if (createdNode) selectElement(createdNode);
+  };
+
+  const mergeBtn = ensureEl("hierarchyTree_mergeButton");
+  const primaryParent = dataElement.origins[0] ?? 0;
+  const hasLivingParent = primaryParent > 0 && validElements.some(el => el.i === primaryParent && !el.shadow);
+  mergeBtn.style.display = onMergeToParent && hasLivingParent ? "inline-block" : "none";
+  mergeBtn.onclick = () => {
+    if (!onMergeToParent || !hasLivingParent) return;
+    if (!onMergeToParent(dataElement.i, primaryParent)) return;
+    ensureEl("hierarchyTree_selected").style.display = "none";
+    ensureEl("hierarchyTree_infoLine").style.display = "block";
+    updateTree();
   };
 
   ensureEl("hierarchyTree_selectedCloseButton").onclick = () => {

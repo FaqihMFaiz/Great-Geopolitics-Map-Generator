@@ -7,8 +7,10 @@ import { link } from "@/utils/common-utils";
 import { sentences, t } from "@/utils/i18n";
 import { ensureEl } from "@/utils/node-utils";
 
-const REPOSITORY = "https://github.com/Azgaar/Fantasy-Map-Generator";
-const WIKI = `${REPOSITORY}/wiki`;
+const REPOSITORY = "https://github.com/FaqihMFaiz/Fantasy-Map-Generator";
+const BAAZGAR_REPOSITORY = "https://github.com/barrulus/Fantasy-Map-Generator";
+const UPSTREAM_REPOSITORY = "https://github.com/Azgaar/Fantasy-Map-Generator";
+const WIKI = `${UPSTREAM_REPOSITORY}/wiki`;
 
 const TEMPLATE = /* html */ `
   <div class="aboutActions">
@@ -29,9 +31,11 @@ const TEMPLATE = /* html */ `
   </div>
   <p>
     ${sentences(
-      t("{{- generator}} is an {{- openSource}} tool by Azgaar and Team.", {
-        generator: link(REPOSITORY, t("Fantasy Map Generator")),
-        openSource: link(`${REPOSITORY}/blob/master/LICENSE`, t("open source"))
+      t("{{- generator}} is an {{- openSource}} fork of {{- baazgar}}, which is a fork of {{- azgaar}}.", {
+        generator: link(REPOSITORY, t("Great Geopolitics Map Generator")),
+        openSource: link(`${REPOSITORY}/blob/main/LICENSE`, t("open source")),
+        baazgar: link(BAAZGAR_REPOSITORY, t("Baazgar's Fantasy Map Generator")),
+        azgaar: link(UPSTREAM_REPOSITORY, t("Azgaar's Fantasy Map Generator"))
       }),
       t("You may use maps as they are, edit them or even create a new map from scratch."),
       t("Check out the {{- quickStart}}, {{- qaa}}, {{- video}} and {{- hotkeys}} for guidance.", {
@@ -54,15 +58,11 @@ const TEMPLATE = /* html */ `
   <p>
     ${sentences(
       t("The project is under active development."),
-      t("Creator and main maintainer: Azgaar."),
-      t("To track the development progress see the {{- devboard}}.", {
-        devboard: link("https://trello.com/b/7x832DG4/fantasy-map-generator", t("devboard"))
+      t("Originally created by Azgaar and expanded by Baazgar."),
+      t("See the {{- changelog}} for fork and upstream history.", {
+        changelog: link(`${REPOSITORY}/blob/main/CHANGELOG.md`, t("changelog"))
       }),
-      t("For older versions see the {{- changelog}}.", { changelog: link(`${WIKI}/Changelog`, t("changelog")) }),
-      t("Please report bugs {{- here}}.", { here: link(`${REPOSITORY}/issues`, t("here")) }),
-      t("You can also contact me directly via {{- email}}.", {
-        email: `<a href="mailto:azgaar.fmg@yandex.by" target="_blank">${t("email")}</a>`
-      })
+      t("Please report bugs {{- here}}.", { here: link(`${REPOSITORY}/issues`, t("here")) })
     )}
   </p>
   <div

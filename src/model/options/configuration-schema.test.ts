@@ -26,6 +26,8 @@ describe("options schema", () => {
     const { generation } = Options.getDefaultOptions();
     expect(generation.states.limit).toBeTypeOf("number");
     expect(generation.cultures.limit).toBeTypeOf("number");
+    expect(generation.cultures.subcultures).toBe(8);
+    expect(generation.cultures.hybrids).toBe(2);
     expect(generation.religions.limit).toBeTypeOf("number");
     expect(generation.provinces.ratio).toBeTypeOf("number");
   });

@@ -665,3 +665,226 @@ describe("StatesModule regeneration of locked states", () => {
     ]);
   });
 });
+
+describe("StatesModule culture-tree kinship integration", () => {
+  it("prefers same-clade subculture and distant clade cells over unrelated cultures in expandStates()", () => {
+    const n = 5;
+    // Center cell 0 expands to: 1 (same subculture/sibling), 2 (grandchild/clade 2), 3 (unrelated culture), 4 (unrelated)
+    const cells = {
+      i: Uint32Array.from({ length: n }, (_, k) => k),
+      c: [[1, 3], [0, 2], [1], [0, 4], [3]],
+      h: new Uint8Array(n).fill(30),
+      s: new Int16Array(n).fill(30),
+      r: new Uint16Array(n),
+      t: new Int8Array(n).fill(2),
+      f: new Uint16Array(n).fill(1),
+      biome: new Uint8Array(n).fill(5),
+      culture: Uint16Array.from([1, 2, 4, 5, 5]),
+      fl: new Uint16Array(n),
+      state: new Uint16Array(n)
+    };
+    globalThis.options = {
+      generation: { states: { growthRate: 100 } }
+    } as any;
+    // Target cell 2 (grandchild of sibling -> kinship 2) vs cell 3 (unrelated): both are reachable only from state 1,
+    // so test direct competition between state 1 (culture 1) and state 2 (culture 5) equidistant to cell 2 (culture 2, sibling of 1):
+    cells.c = [[2], [2], [0, 1]];
+    cells.i = Uint32Array.from([0, 1, 2]);
+    cells.h = new Uint8Array(3).fill(30);
+    cells.s = new Int16Array(3).fill(30);
+    cells.r = new Uint16Array(3);
+    cells.t = new Int8Array(3).fill(2);
+    cells.f = new Uint16Array(3).fill(1);
+    cells.biome = new Uint8Array(3).fill(5);
+    cells.culture = Uint16Array.from([1, 5, 2]);
+    cells.fl = new Uint16Array(3);
+    cells.state = new Uint16Array(3);
+
+    globalThis.pack = {
+      cells,
+      burgs: [0, { i: 1, capital: 1, cell: 0, culture: 1 }, { i: 2, capital: 1, cell: 1, culture: 5 }],
+      states: [
+        { i: 0, name: "Neutrals" },
+        { i: 1, name: "StateA", capital: 1, center: 0, culture: 1, type: "Generic", expansionism: 1 },
+        { i: 2, name: "StateB", capital: 2, center: 1, culture: 5, type: "Generic", expansionism: 1 }
+      ],
+      cultures: [
+        { i: 0, name: "Wildlands", origins: [null], center: 0 },
+        { i: 1, name: "Parent", origins: [0], center: 0 },
+        { i: 2, name: "Child", origins: [1], center: 2 },
+        { i: 3, name: "Sibling", origins: [1], center: 2 },
+        { i: 4, name: "Grandchild", origins: [2], center: 2 },
+        { i: 5, name: "Foreign", origins: [0], center: 1 }
+      ],
+      biomes: Array.from({ length: 13 }, () => ({ cost: 10 })),
+      features: [0, { type: "island" }]
+    } as any;
+
+    States.expandStates();
+    // State 1 (culture 1) wins child cell 2 (culture 2) over equidistant foreign State 2 (culture 5)
+    expect(pack.cells.state[2]).toBe(1);
+
+    // Distant clade (grandchild, culture 4) also beats unrelated State 2 (culture 5)
+    pack.cells.culture[2] = 4;
+    States.expandStates();
+    expect(pack.cells.state[2]).toBe(1);
+  });
+
+  it("reduces diversity and corruption for kin subcultures compared to foreign cultures", () => {
+    const buildDiversityPack = (otherCulture: number) =>
+      ({
+        cultures: [
+          { i: 0, name: "Wildlands", origins: [null] },
+          { i: 1, name: "Parent", origins: [0] },
+          { i: 2, name: "Child", origins: [1] },
+          { i: 3, name: "Grandchild", origins: [2] },
+          { i: 4, name: "Foreign", origins: [0] }
+        ],
+        states: [
+          { i: 0, name: "Neutrals" },
+          { i: 1, form: "Monarchy", formName: "Kingdom", cells: 4, burgs: 2, culture: 1, capital: 1 }
+        ],
+        burgs: [{ i: 0 }, { i: 1, cell: 0, population: 0 }],
+        cells: {
+          i: [0, 1],
+          state: [1, 1],
+          culture: [1, otherCulture],
+          religion: [1, 1],
+          pop: [10, 10],
+          burg: [1, 0]
+        }
+      }) as any;
+
+    globalThis.pack = buildDiversityPack(2);
+    const kinDiversity = States.getDiversity(pack.states[1]);
+
+    globalThis.pack = buildDiversityPack(3);
+    const cladeDiversity = States.getDiversity(pack.states[1]);
+
+    globalThis.pack = buildDiversityPack(4);
+    const foreignDiversity = States.getDiversity(pack.states[1]);
+
+    expect(kinDiversity).toBeLessThan(cladeDiversity);
+    expect(cladeDiversity).toBeLessThan(foreignDiversity);
+  });
+
+  it("assigns cultural state forms such as Shogunate to regional Japanese name bases", () => {
+    const random = Math.random;
+    Math.random = () => 0.25;
+    try {
+      globalThis.options = { map: { lore: { name: "Test" } } } as any;
+      globalThis.pack = {
+        cells: {
+          i: [0, 1, 2, 3],
+          state: [0, 1, 2, 3],
+          culture: [0, 1, 2, 3],
+          pop: [10, 10, 10, 10],
+          burg: [0, 1, 2, 3],
+          religion: [0, 0, 0, 0],
+          development: Uint8Array.from([20, 20, 20, 20])
+        },
+        religions: [{ i: 0, type: "Folk", expansion: "culture" }],
+        burgs: [
+          { i: 0 },
+          { i: 1, cell: 1, name: "Edo" },
+          { i: 2, cell: 2, name: "Naha" },
+          { i: 3, cell: 3, name: "Sendai" }
+        ],
+        cultures: [
+          { i: 0, name: "Wildlands", base: 1 },
+          { i: 1, name: "Saigoku", base: 43 },
+          { i: 2, name: "Ryukyuan", base: 44 },
+          { i: 3, name: "Tohoku", base: 45 }
+        ],
+        states: [
+          { i: 0, name: "Neutrals", area: 100 },
+          {
+            i: 1,
+            name: "Kansai",
+            type: "Generic",
+            culture: 1,
+            capital: 1,
+            center: 1,
+            area: 120,
+            neighbors: [],
+            economy: {}
+          },
+          {
+            i: 2,
+            name: "Chuzan",
+            type: "Generic",
+            culture: 2,
+            capital: 2,
+            center: 2,
+            area: 120,
+            neighbors: [],
+            economy: {}
+          },
+          {
+            i: 3,
+            name: "Mutsu",
+            type: "Generic",
+            culture: 3,
+            capital: 3,
+            center: 3,
+            area: 120,
+            neighbors: [],
+            economy: {}
+          },
+          { i: 4, removed: true, area: 100 },
+          { i: 5, removed: true, area: 100 },
+          { i: 6, removed: true, area: 100 }
+        ]
+      } as any;
+
+      States.defineStateForms();
+      expect(pack.states[1].formName).toBe("Shogunate");
+      expect(pack.states[2].formName).toBe("Shogunate");
+      expect(pack.states[3].formName).toBe("Shogunate");
+    } finally {
+      Math.random = random;
+    }
+  });
+
+  it("favors Ally/Friendly diplomacy between neighboring kin states over unrelated neighbors", () => {
+    const buildDiplomacyPack = (cultureB: number) =>
+      ({
+        cells: { i: [0, 1], h: [30, 30], state: [1, 2], pop: [10, 10], f: [1, 1] },
+        cultures: [
+          { i: 0, name: "Wildlands", origins: [null] },
+          { i: 1, name: "Parent", origins: [0] },
+          { i: 2, name: "Child", origins: [1] },
+          { i: 3, name: "Foreign", origins: [0] }
+        ],
+        states: withFinance([
+          { i: 0, name: "Neutrals" },
+          { i: 1, name: "A", culture: 1, neighbors: [2], center: 0, expansionism: 1, campaigns: [], economy: {} },
+          { i: 2, name: "B", culture: cultureB, neighbors: [1], center: 1, expansionism: 1, campaigns: [], economy: {} }
+        ])
+      }) as any;
+
+    let kinFriendly = 0;
+    let foreignFriendly = 0;
+    const samples = 40;
+    for (let k = 0; k < samples; k++) {
+      const roll = (k + 0.5) / samples;
+      let draw = 0;
+      vi.spyOn(Math, "random").mockImplementation(() => (draw++ === 0 ? roll : draw % 2 ? 0.25 : 0.75));
+      globalThis.options = { year: 100, map: { lore: { calendar: { year: 100 } } } } as any;
+
+      globalThis.pack = buildDiplomacyPack(2);
+      States.generateDiplomacy();
+      const kinRel = pack.states[1].diplomacy![2];
+      if (kinRel === "Ally" || kinRel === "Friendly") kinFriendly++;
+
+      globalThis.pack = buildDiplomacyPack(3);
+      draw = 0;
+      States.generateDiplomacy();
+      const foreignRel = pack.states[1].diplomacy![2];
+      if (foreignRel === "Ally" || foreignRel === "Friendly") foreignFriendly++;
+      vi.restoreAllMocks();
+    }
+
+    expect(kinFriendly).toBeGreaterThan(foreignFriendly);
+  });
+});

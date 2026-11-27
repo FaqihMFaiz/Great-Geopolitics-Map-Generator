@@ -1,5 +1,5 @@
-appId: com.barrulus.fantasy-map-generator
-copyright: Copyright © 2017-2026 Azgaar and contributors
+appId: com.faqihmfaiz.great-geopolitics-map-generator
+copyright: Copyright © 2017-2026 Azgaar, Baazgar, and Great Geopolitics Map Generator contributors
 directories:
   output: release
   buildResources: build
@@ -9,7 +9,7 @@ files:
   - "!node_modules/**/*" # the renderer is bundled by Vite, the main process only needs Electron itself
 asar: true
 afterPack: ./scripts/adhoc-sign.mjs
-artifactName: fmg-${version}-${os}-${arch}.${ext}
+artifactName: ggmg-${version}-${os}-${arch}.${ext}
 mac:
   category: public.app-category.graphics-design
   target:
@@ -38,6 +38,6 @@ nsis:
   buildUniversalInstaller: false
 publish:
   provider: github
-  owner: barrulus
+  owner: FaqihMFaiz
   repo: Fantasy-Map-Generator
   releaseType: draft

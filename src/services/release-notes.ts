@@ -3,11 +3,12 @@
 import latestUpdate from "virtual:latest-update";
 import { Services } from "@/services";
 import { parseChangelog, renderChanges } from "@/services/changelog";
-import { compareVersions, VERSION } from "@/services/versioning";
+import { compareVersions, DISPLAY_VERSION, VERSION } from "@/services/versioning";
 import { Dialog } from "@/ui/dialog/dialog";
 import { Catalog, sentences, t } from "@/utils/i18n";
 import changelog from "../../docs/wiki/Changelog.md?raw";
 
+const REPOSITORY = "https://github.com/FaqihMFaiz/Fantasy-Map-Generator";
 const PATREON = "https://www.patreon.com/azgaar";
 const WIKI = "https://github.com/Azgaar/Fantasy-Map-Generator/wiki";
 const RELEASES_SHOWN = 5;
@@ -43,7 +44,7 @@ const LINKS = /* html */ `<nav class="releaseNotesLinks">
   <a href="${WIKI}/Hotkeys" target="_blank">${t("Hotkeys")}</a>
   <a href="https://discordapp.com/invite/X7E84HU" target="_blank">Discord</a>
   <a href="https://www.reddit.com/r/FantasyMapGenerator" target="_blank">Reddit</a>
-  <a href="https://github.com/Azgaar/Fantasy-Map-Generator" target="_blank">GitHub</a>
+  <a href="${REPOSITORY}" target="_blank">GitHub</a>
   <a href="${PATREON}" target="_blank">Patreon</a>
 </nav>`;
 
@@ -74,12 +75,11 @@ function render(afterUpdate: boolean): string {
   const releases = all.filter(({ version }) => !compareVersions(version, VERSION).isNewer).slice(0, RELEASES_SHOWN);
   const updateDate = all.find(({ version }) => version === latestUpdate.version)?.date;
 
-  const minor = VERSION.split(".").slice(0, 2).join(".");
   const note = t("Older maps are updated automatically when you load them");
 
   return /* html */ `
     <header>
-      <h3>${t("Azgaar's Fantasy Map Generator")} v${minor}</h3>
+      <h3>${t("Great Geopolitics Map Generator")} v${DISPLAY_VERSION}</h3>
       <p>${afterUpdate ? sentences(note, t("Press F1 to open this again")) : note}</p>
     </header>
     <a class="post" href="${PATREON}/posts" target="_blank" style="background-image: url('${latestUpdate.image}')">

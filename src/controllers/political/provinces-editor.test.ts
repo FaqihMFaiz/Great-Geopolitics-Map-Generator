@@ -18,6 +18,8 @@ vi.mock("@/renderers/emblems/renderer", () => ({ EmblemRenderer: { trigger: vi.f
 vi.mock("@/renderers/overlays/fogging", () => ({ fog: vi.fn(), unfog: vi.fn() }));
 vi.mock("@/ui/map/highlight", () => ({ highlightElement: vi.fn(), highlightOutline: vi.fn() }));
 
+import { Accounts } from "@/model/economy/accounts";
+import { Goods } from "@/model/economy/goods-generator";
 import { Names } from "@/model/society/names-generator";
 import { Layers } from "@/renderers/layers";
 import { Dialog } from "@/ui/dialog/dialog";
@@ -124,5 +126,332 @@ describe("ProvincesEditor.showChart", () => {
     for (const height of heights) expect(height).toBeGreaterThan(0);
     expect(pack.provinces[1]).toMatchObject({ area: 100, rural: 1 });
     expect(pack.provinces[2]).toMatchObject({ area: 400, rural: 5 });
+  });
+});
+
+describe("ProvincesEditor view modes", () => {
+  it("switches between General, Economics, Goods, and Trade view modes", () => {
+    vi.spyOn(Accounts, "ofProvince").mockImplementation(id =>
+      id === 1
+        ? ({
+            people: 100,
+            urbanPeople: 40,
+            rural: 120,
+            manufacturing: 80,
+            trade: 45,
+            product: 245,
+            wealth: 2.45,
+            prosperity: 0.72,
+            living: { urban: null, rural: null },
+            levels: { urban: [], rural: [] },
+            output: [0, 90, 50],
+            taxes: { salesTax: 12, tariffs: 4, pollTax: 6, marketFees: 3 },
+            spent: 15,
+            pocketed: 1
+          } as ReturnType<typeof Accounts.ofProvince>)
+        : null
+    );
+    vi.spyOn(Accounts, "getProvinceGoods").mockImplementation(id =>
+      id === 1
+        ? [
+            { goodId: 1, units: 120, value: 90, ruralUnits: 120, ruralValue: 90, urbanUnits: 0, urbanValue: 0 },
+            { goodId: 2, units: 25, value: 50, ruralUnits: 0, ruralValue: 0, urbanUnits: 25, urbanValue: 50 }
+          ]
+        : null
+    );
+    vi.spyOn(Accounts, "getProvinceTrade").mockImplementation(id =>
+      id === 1
+        ? {
+            exports: 160,
+            imports: 95,
+            partners: new Map([[2, { exports: 160, imports: 95 }]]),
+            exported: [0, 160],
+            imported: [0, 0, 95],
+            exportedUnits: [0, 10],
+            importedUnits: [0, 0, 5]
+          }
+        : null
+    );
+    vi.spyOn(Goods, "get").mockImplementation(id =>
+      id === 1
+        ? ({ name: "Grain", icon: "🌾", unit: "ton", value: 0.75 } as any)
+        : id === 2
+          ? ({ name: "Iron", icon: "⛏️", unit: "ingot", value: 2 } as any)
+          : undefined
+    );
+
+    ProvincesEditor.open();
+
+    const generalBtn = document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="general"]')!;
+    const economyBtn = document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="economy"]')!;
+    const goodsBtn = document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="goods"]')!;
+    const tradeBtn = document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="trade"]')!;
+
+    expect(generalBtn.classList.contains("pressed")).toBe(true);
+    let hiddenStyle = document.getElementById("provincesEditorColumnsStyle")?.textContent ?? "";
+    expect(hiddenStyle).toContain('[data-col="product"]');
+    expect(hiddenStyle).toContain('[data-col="ruralGoods"]');
+    expect(hiddenStyle).toContain('[data-col="craftedGoods"]');
+    expect(hiddenStyle).toContain('[data-col="topGoods"]');
+    expect(hiddenStyle).toContain('[data-col="exports"]');
+
+    economyBtn.click();
+    expect(economyBtn.classList.contains("pressed")).toBe(true);
+    expect(generalBtn.classList.contains("pressed")).toBe(false);
+    hiddenStyle = document.getElementById("provincesEditorColumnsStyle")?.textContent ?? "";
+    expect(hiddenStyle).not.toContain('[data-col="product"]');
+    expect(hiddenStyle).not.toContain('[data-col="taxes"]');
+    expect(document.querySelector('[data-id="1"] [data-col="product"]')?.textContent).toContain("245");
+
+    goodsBtn.click();
+    expect(goodsBtn.classList.contains("pressed")).toBe(true);
+    hiddenStyle = document.getElementById("provincesEditorColumnsStyle")?.textContent ?? "";
+    expect(hiddenStyle).not.toContain('[data-col="goodsCount"]');
+    expect(hiddenStyle).not.toContain('[data-col="goodsOutput"]');
+    expect(hiddenStyle).not.toContain('[data-col="ruralGoods"]');
+    expect(hiddenStyle).not.toContain('[data-col="craftedGoods"]');
+    expect(hiddenStyle).not.toContain('[data-col="topGoods"]');
+    expect(document.querySelector('[data-id="1"] [data-col="goodsCount"]')?.textContent).toBe("2");
+    expect(document.querySelector('[data-id="1"] [data-col="goodsOutput"]')?.textContent).toContain("140");
+    expect(document.querySelector('[data-id="1"] [data-col="ruralGoods"]')?.textContent).toContain("Grain 120 ton");
+    expect(document.querySelector('[data-id="1"] [data-col="craftedGoods"]')?.textContent).toContain("Iron 25 ingot");
+    expect(document.querySelector('[data-id="1"] [data-col="topGoods"]')?.textContent).toContain("Grain");
+
+    tradeBtn.click();
+    expect(tradeBtn.classList.contains("pressed")).toBe(true);
+    hiddenStyle = document.getElementById("provincesEditorColumnsStyle")?.textContent ?? "";
+    expect(hiddenStyle).not.toContain('[data-col="exports"]');
+    expect(hiddenStyle).not.toContain('[data-col="partners"]');
+    expect(document.querySelector('[data-id="1"] [data-col="tradeBalance"]')?.textContent).toContain("+");
+    expect(document.querySelector('[data-id="1"] [data-col="partners"]')?.textContent).toContain("Two");
+  });
+
+  it("downloads a PDF detailing the selected view mode and state provinces", async () => {
+    pack.states.push({ i: 2, name: "Kingdom Two", fullName: "Kingdom of Two", color: "#00ff00", culture: 1 } as any);
+    pack.provinces.push({
+      i: 3,
+      state: 2,
+      center: 2,
+      name: "ForeignProv",
+      fullName: "ForeignProv",
+      color: "#999999",
+      burg: 0
+    } as any);
+
+    vi.spyOn(Accounts, "ofProvince").mockImplementation(id =>
+      id === 1
+        ? ({
+            people: 100,
+            urbanPeople: 40,
+            rural: 120,
+            manufacturing: 80,
+            trade: 45,
+            product: 245,
+            wealth: 2.45,
+            prosperity: 0.72,
+            living: { urban: null, rural: null },
+            levels: { urban: [], rural: [] },
+            output: [0, 90, 50],
+            taxes: { salesTax: 12, tariffs: 4, pollTax: 6, marketFees: 3 },
+            spent: 15,
+            pocketed: 1
+          } as ReturnType<typeof Accounts.ofProvince>)
+        : null
+    );
+    vi.spyOn(Accounts, "getProvinceTrade").mockImplementation(id =>
+      id === 1
+        ? {
+            exports: 160,
+            imports: 95,
+            partners: new Map([[2, { exports: 160, imports: 95 }]]),
+            exported: [0, 160],
+            imported: [0, 0, 95],
+            exportedUnits: [0, 10],
+            importedUnits: [0, 0, 5]
+          }
+        : null
+    );
+    vi.spyOn(Goods, "get").mockImplementation(id =>
+      id === 1 ? ({ name: "Grain", icon: "🌾" } as any) : id === 2 ? ({ name: "Iron", icon: "⛏️" } as any) : undefined
+    );
+
+    const downloads: { filename: string; blob: Blob }[] = [];
+    let latestBlob: Blob | null = null;
+    Object.defineProperty(window.URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: (blob: Blob) => {
+        latestBlob = blob;
+        return "blob:pdf-test";
+      }
+    });
+    Object.defineProperty(window.URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn()
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      if (latestBlob) downloads.push({ filename: this.download, blob: latestBlob });
+    });
+
+    ProvincesEditor.open();
+    const pdfBtn = document.getElementById("provincesExportPdf") as HTMLButtonElement;
+    expect(pdfBtn).not.toBeNull();
+
+    // Economics mode for selected State 1 ("Land")
+    document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="economy"]')!.click();
+    pdfBtn.click();
+
+    // Trade mode for selected State 1 ("Land")
+    document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="trade"]')!.click();
+    pdfBtn.click();
+
+    // Goods mode for All States (-1)
+    const stateFilter = document.getElementById("provincesFilterState") as HTMLSelectElement;
+    stateFilter.value = "-1";
+    stateFilter.dispatchEvent(new Event("change"));
+    document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="goods"]')!.click();
+    pdfBtn.click();
+
+    expect(downloads).toHaveLength(3);
+
+    expect(downloads[0].blob.type).toBe("application/pdf");
+    expect(downloads[0].filename).toMatch(/Provinces Land Economics.*\.pdf$/);
+    const econText = await downloads[0].blob.text();
+    expect(econText.startsWith("%PDF-1.4")).toBe(true);
+    expect(econText).toContain("Land - Provinces \\(Economics\\)");
+    expect(econText).toContain("One");
+    expect(econText).toContain("245");
+    expect(econText).not.toContain("ForeignProv");
+
+    expect(downloads[1].filename).toMatch(/Provinces Land Trade.*\.pdf$/);
+    const tradeText = await downloads[1].blob.text();
+    expect(tradeText).toContain("Land - Provinces \\(Trade\\)");
+    expect(tradeText).toContain("Two \\(+160/-95\\)");
+    expect(tradeText).not.toContain("ForeignProv");
+
+    expect(downloads[2].filename).toMatch(/Provinces All States Goods.*\.pdf$/);
+    const goodsText = await downloads[2].blob.text();
+    expect(goodsText).toContain("All States - Provinces \\(Goods\\)");
+    expect(goodsText).toContain("Grain \\(90\\)");
+    expect(goodsText).toContain("ForeignProv");
+  });
+
+  it("downloads mode-specific CSV files for General, Economics, Goods, and Trade views separately", async () => {
+    vi.spyOn(Accounts, "ofProvince").mockImplementation(id =>
+      id === 1
+        ? ({
+            people: 100,
+            urbanPeople: 40,
+            rural: 120,
+            manufacturing: 80,
+            trade: 45,
+            product: 245,
+            wealth: 2.45,
+            prosperity: 0.72,
+            living: { urban: null, rural: null },
+            levels: { urban: [], rural: [] },
+            output: [0, 90, 50],
+            taxes: { salesTax: 12, tariffs: 4, pollTax: 6, marketFees: 3 },
+            spent: 15,
+            pocketed: 1
+          } as ReturnType<typeof Accounts.ofProvince>)
+        : null
+    );
+    vi.spyOn(Accounts, "getProvinceGoods").mockImplementation(id =>
+      id === 1
+        ? [
+            { goodId: 1, units: 120, value: 90, ruralUnits: 120, ruralValue: 90, urbanUnits: 0, urbanValue: 0 },
+            { goodId: 2, units: 25, value: 50, ruralUnits: 0, ruralValue: 0, urbanUnits: 25, urbanValue: 50 }
+          ]
+        : null
+    );
+    vi.spyOn(Accounts, "getProvinceTrade").mockImplementation(id =>
+      id === 1
+        ? {
+            exports: 160,
+            imports: 95,
+            partners: new Map([[2, { exports: 160, imports: 95 }]]),
+            exported: [0, 160],
+            imported: [0, 0, 95],
+            exportedUnits: [0, 10],
+            importedUnits: [0, 0, 5]
+          }
+        : null
+    );
+    vi.spyOn(Goods, "get").mockImplementation(id =>
+      id === 1
+        ? ({ name: "Grain", icon: "🌾", unit: "ton" } as any)
+        : id === 2
+          ? ({ name: "Iron", icon: "⛏️", unit: "ingot" } as any)
+          : undefined
+    );
+
+    const downloads: { filename: string; blob: Blob }[] = [];
+    let latestBlob: Blob | null = null;
+    Object.defineProperty(window.URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: (blob: Blob) => {
+        latestBlob = blob;
+        return "blob:csv-test";
+      }
+    });
+    Object.defineProperty(window.URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn()
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      if (latestBlob) downloads.push({ filename: this.download, blob: latestBlob });
+    });
+
+    ProvincesEditor.open();
+    const csvBtn = document.getElementById("provincesExport") as HTMLButtonElement;
+
+    // 1. General CSV (classic import-compatible format)
+    csvBtn.click();
+
+    // 2. Economics CSV
+    document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="economy"]')!.click();
+    csvBtn.click();
+
+    // 3. Goods CSV (with units + rural vs crafted breakdown)
+    document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="goods"]')!.click();
+    csvBtn.click();
+
+    // 4. Trade CSV
+    document.querySelector<HTMLButtonElement>('#provincesViewModes button[data-mode="trade"]')!.click();
+    csvBtn.click();
+
+    expect(downloads).toHaveLength(4);
+
+    expect(downloads[0].filename).toMatch(/Provinces .*\.csv$/);
+    expect(downloads[0].filename).not.toMatch(/Economics|Goods|Trade/);
+    const generalCsv = await downloads[0].blob.text();
+    expect(generalCsv).toContain("Id,Province,Full Name,Form,State,Color,Capital,Area");
+    expect(generalCsv).toContain("1,One,One");
+
+    expect(downloads[1].filename).toMatch(/Provinces Land Economics.*\.csv$/);
+    const econCsv = await downloads[1].blob.text();
+    expect(econCsv).toContain("GDP,Wealth,Rural,Craft,Margin,Total Taxes,Sales Tax,Tariffs,Poll Tax,Market Fees");
+    expect(econCsv).toContain("245,2.45,120,80,45,25,12,4,6,3");
+
+    expect(downloads[2].filename).toMatch(/Provinces Land Goods.*\.csv$/);
+    const goodsCsv = await downloads[2].blob.text();
+    expect(goodsCsv).toContain(
+      "Distinct Goods,Total Units,Total Output Value,Rural Output,Manufacturing,Deposits,Rural Goods Detail,Crafted Goods Detail"
+    );
+    expect(goodsCsv).toContain("Grain: 120 ton");
+    expect(goodsCsv).toContain("Iron: 25 ingot");
+
+    expect(downloads[3].filename).toMatch(/Provinces Land Trade.*\.csv$/);
+    const tradeCsv = await downloads[3].blob.text();
+    expect(tradeCsv).toContain(
+      "Exports,Imports,Net Balance,Trade Margin,Total Taxes,Partner Count,Exported Goods,Imported Goods,Trade Partners"
+    );
+    expect(tradeCsv).toContain("Grain: 10 ton (160)");
+    expect(tradeCsv).toContain("Iron: 5 ingot (95)");
+    expect(tradeCsv).toContain("Two (+160/-95)");
   });
 });

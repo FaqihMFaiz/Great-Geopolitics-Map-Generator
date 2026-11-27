@@ -1,8 +1,9 @@
 import type { HierarchyRectangularNode } from "d3";
 import { color as d3Color, easeSinIn, interpolate, select, stratify, transition, treemap } from "d3";
 import { Controllers } from "@/controllers";
-import { Accounts } from "@/model/economy/accounts";
+import { Accounts, type ProvinceAccounts, type ProvinceTrade } from "@/model/economy/accounts";
 import { Corruption } from "@/model/economy/corruption";
+import { Goods } from "@/model/economy/goods-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import type { Province } from "@/model/political/provinces-generator";
 import { Provinces } from "@/model/political/provinces-generator";
@@ -11,12 +12,13 @@ import type { State } from "@/model/political/states-generator";
 import { Development } from "@/model/society/development-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
-import { getArea, getAreaUnit } from "@/model/units";
+import { formatPrice, getArea, getAreaUnit, getMoneyUnit } from "@/model/units";
 import { redrawEmblem, redrawEmblems, removeEmblem } from "@/renderers/draw-emblems";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
 import { fog, unfog } from "@/renderers/overlays/fogging";
 import { Csv } from "@/services/io/csv";
+import { downloadTablePdf, type PdfColumn, type PdfTableReport } from "@/services/io/pdf";
 import { speak } from "@/services/speech";
 import { developmentTip } from "@/ui/development-view";
 import { Dialog } from "@/ui/dialog/dialog";
@@ -30,9 +32,10 @@ import {
   initEditorTable,
   renderEditorHeader,
   renderEditorPagination,
+  setModeHiddenColumns,
   type TableView
 } from "@/ui/dialog/table";
-import { EconomyTerms, prosperityTip, renderProsperityPercent } from "@/ui/economy-view";
+import { EconomyTerms, prosperityTip, renderProsperityPercent, tone } from "@/ui/economy-view";
 import type { FillBoxElement } from "@/ui/elements/fill-box";
 import { createAnnexMode } from "@/ui/map/annex-mode";
 import { highlightElement, highlightOutline } from "@/ui/map/highlight";
@@ -48,10 +51,98 @@ import { rn, si } from "@/utils/number-utils";
 import { rand } from "@/utils/probability-utils";
 import { errorText } from "@/utils/string-utils";
 
+type ProvinceViewMode = "general" | "economy" | "goods" | "trade";
+
 const dialogId = "provincesEditor" as const;
 const position = { my: "right top", at: "right-10 top+10", of: "svg" };
 let filterState: { stateId: number; search?: string };
+let viewMode: ProvinceViewMode = "general";
 let development: (number | undefined)[] = []; // the people's average by province, as the table was last built
+let developmentDirty = true;
+let provinceCellGoods = new Map<number, Map<number, number>>();
+const provinceGoodsCache = new Map<number, ProvinceGoodsSummary>();
+let searchTimer: number | undefined;
+let hoveredProvinceId: number | null = null;
+
+const MODE_HIDDEN_COLUMNS: Record<ProvinceViewMode, string[]> = {
+  general: [
+    "corruption",
+    "product",
+    "wealth",
+    "ruralOutput",
+    "manufacturing",
+    "tradeIncome",
+    "taxes",
+    "goodsCount",
+    "goodsOutput",
+    "ruralGoods",
+    "craftedGoods",
+    "topGoods",
+    "exports",
+    "imports",
+    "tradeBalance",
+    "partners"
+  ],
+  economy: [
+    "emblem",
+    "form",
+    "capital",
+    "burgs",
+    "area",
+    "goodsCount",
+    "goodsOutput",
+    "ruralGoods",
+    "craftedGoods",
+    "topGoods",
+    "exports",
+    "imports",
+    "tradeBalance",
+    "partners",
+    "note",
+    "independence"
+  ],
+  goods: [
+    "emblem",
+    "form",
+    "capital",
+    "area",
+    "prosperity",
+    "corruption",
+    "stability",
+    "product",
+    "wealth",
+    "tradeIncome",
+    "taxes",
+    "exports",
+    "imports",
+    "tradeBalance",
+    "partners",
+    "note",
+    "independence"
+  ],
+  trade: [
+    "emblem",
+    "form",
+    "capital",
+    "burgs",
+    "area",
+    "population",
+    "prosperity",
+    "corruption",
+    "stability",
+    "product",
+    "wealth",
+    "ruralOutput",
+    "manufacturing",
+    "goodsCount",
+    "goodsOutput",
+    "ruralGoods",
+    "craftedGoods",
+    "topGoods",
+    "note",
+    "independence"
+  ]
+};
 
 const CSV_COLUMNS = [
   "Id",
@@ -77,6 +168,274 @@ function getProvinceCorruption(
 ): number | null {
   const state = pack.states[province.state];
   return corruption && state ? Corruption.ofProvince(state, corruption, state.economy.collected) : null;
+}
+
+const formatCoin = (value: number) => `🟡 ${si(value)}`;
+
+function getProvinceTaxes(accounts: ProvinceAccounts | null): number | null {
+  if (!accounts) return null;
+  const { salesTax, tariffs, pollTax, marketFees } = accounts.taxes;
+  return salesTax + tariffs + pollTax + marketFees;
+}
+
+type ProvinceGoodItem = {
+  goodId: number;
+  name: string;
+  icon: string;
+  unit: string;
+  units: number;
+  value: number;
+  ruralUnits: number;
+  ruralValue: number;
+  urbanUnits: number;
+  urbanValue: number;
+  depositCells: number;
+};
+
+type ProvinceGoodsSummary = {
+  goodsCount: number;
+  totalOutputValue: number;
+  totalUnits: number;
+  items: ProvinceGoodItem[];
+  ruralGoods: ProvinceGoodItem[];
+  craftedGoods: ProvinceGoodItem[];
+  deposits: ProvinceGoodItem[];
+};
+
+function collectProvinceGoodsSummary(province: Province): ProvinceGoodsSummary {
+  const cached = provinceGoodsCache.get(province.i);
+  if (cached) return cached;
+
+  const accounts = Accounts.ofProvince(province.i);
+  const detailedGoods = Accounts.getProvinceGoods(province.i) ?? [];
+  const detailedById = new Map(detailedGoods.map(row => [row.goodId, row]));
+  const cellGoods = provinceCellGoods.get(province.i);
+  const seenIds = new Set<number>();
+
+  for (const row of detailedGoods) {
+    if (row.value > 0 || row.units > 0) seenIds.add(row.goodId);
+  }
+  if (accounts?.output) {
+    accounts.output.forEach((value, goodId) => {
+      if (value > 0) seenIds.add(goodId);
+    });
+  }
+  if (cellGoods) {
+    for (const [goodId, count] of cellGoods) {
+      if (count > 0) seenIds.add(goodId);
+    }
+  }
+
+  const items: ProvinceGoodItem[] = Array.from(seenIds)
+    .map(goodId => {
+      const good = Goods.get(goodId);
+      const detail = detailedById.get(goodId);
+      const value = detail?.value ?? (accounts?.output?.[goodId] || 0);
+      return {
+        goodId,
+        name: good?.name ?? `#${goodId}`,
+        icon: good?.icon ?? "",
+        unit: good?.unit ?? "",
+        units: detail?.units || 0,
+        value,
+        ruralUnits: detail?.ruralUnits || 0,
+        ruralValue: detail?.ruralValue || 0,
+        urbanUnits: detail?.urbanUnits || 0,
+        urbanValue: detail?.urbanValue || 0,
+        depositCells: cellGoods?.get(goodId) || 0
+      };
+    })
+    .sort((a, b) => b.value - a.value || b.units - a.units || b.depositCells - a.depositCells);
+
+  const summary: ProvinceGoodsSummary = {
+    goodsCount: items.length,
+    totalOutputValue: items.reduce((sum, item) => sum + item.value, 0),
+    totalUnits: items.reduce((sum, item) => sum + item.units, 0),
+    items,
+    ruralGoods: items
+      .filter(item => item.ruralUnits > 0 || item.ruralValue > 0)
+      .sort((a, b) => b.ruralValue - a.ruralValue || b.ruralUnits - a.ruralUnits),
+    craftedGoods: items
+      .filter(item => item.urbanUnits > 0 || item.urbanValue > 0)
+      .sort((a, b) => b.urbanValue - a.urbanValue || b.urbanUnits - a.urbanUnits),
+    deposits: items.filter(item => item.depositCells > 0)
+  };
+  provinceGoodsCache.set(province.i, summary);
+  return summary;
+}
+
+function formatGoodEntry(
+  item: ProvinceGoodItem,
+  scope: "all" | "rural" | "urban",
+  includeIcon = true,
+  verbose = false
+): string {
+  const units = scope === "rural" ? item.ruralUnits : scope === "urban" ? item.urbanUnits : item.units;
+  const value = scope === "rural" ? item.ruralValue : scope === "urban" ? item.urbanValue : item.value;
+  const prefix = includeIcon && item.icon ? `${item.icon} ` : "";
+  const unitSuffix = item.unit ? ` ${item.unit}` : "";
+  if (units > 0) {
+    const qty = `${rn(units, 1)}${unitSuffix}`;
+    return verbose
+      ? `${prefix}${item.name}: ${qty} (${formatPrice(value)})`
+      : `${prefix}${item.name} ${qty} (${si(value)})`;
+  }
+  if (value > 0) {
+    return verbose ? `${prefix}${item.name}: ${formatPrice(value)}` : `${prefix}${item.name} (${si(value)})`;
+  }
+  return `${prefix}${item.name} (${item.depositCells} ${t("cells")})`;
+}
+
+function formatTradeGoodsTip(values: number[], units: number[], emptyLabel: string): string {
+  const rows = values
+    .map((value, goodId) => ({ goodId, value, count: units[goodId] || 0 }))
+    .filter(item => item.value > 0 || item.count > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 6)
+    .map(item => {
+      const good = Goods.get(item.goodId);
+      const label = good ? `${good.icon} ${good.name}` : `#${item.goodId}`;
+      return `${label}: ${formatPrice(item.value)} (${rn(item.count)})`;
+    });
+  return rows.length ? rows.join("; ") : emptyLabel;
+}
+
+function getPartnerName(partnerId: number): string {
+  if (!partnerId) return t("Wildlands");
+  return pack.provinces[partnerId]?.name || t("Unknown");
+}
+
+function renderEconomicsDetailCells(province: Province): string {
+  const accounts = Accounts.ofProvince(province.i);
+  const cols = ["product", "wealth", "ruralOutput", "manufacturing", "tradeIncome", "taxes"] as const;
+  if (!accounts) {
+    return cols
+      .map(col => `<div data-tip="${EconomyTerms.noData()}" class="placeholder" data-col="${col}"></div>`)
+      .join("");
+  }
+
+  const totalTaxes = getProvinceTaxes(accounts) || 0;
+  const openTip = t("Click to open the province's economy");
+  const taxesTip = sentences(
+    `${t("Sales tax")}: ${formatPrice(accounts.taxes.salesTax)}`,
+    `${t("Tariffs")}: ${formatPrice(accounts.taxes.tariffs)}`,
+    `${t("Poll tax")}: ${formatPrice(accounts.taxes.pollTax)}`,
+    `${t("Market fees")}: ${formatPrice(accounts.taxes.marketFees)}`,
+    openTip
+  );
+
+  return /* html */ `
+    <div data-col="product" class="provinceEconomy pointer" data-tip="${sentences(EconomyTerms.product(), formatPrice(accounts.product), openTip)}">${formatCoin(accounts.product)}</div>
+    <div data-col="wealth" class="provinceEconomy pointer" data-tip="${sentences(EconomyTerms.wealth(), formatPrice(accounts.wealth), openTip)}">${formatPrice(accounts.wealth)}</div>
+    <div data-col="ruralOutput" class="provinceEconomy pointer" data-tip="${sentences(`${t("Rural production")}: ${formatPrice(accounts.rural)}`, openTip)}">${formatCoin(accounts.rural)}</div>
+    <div data-col="manufacturing" class="provinceEconomy pointer" data-tip="${sentences(`${t("Manufacturing")}: ${formatPrice(accounts.manufacturing)}`, openTip)}">${formatCoin(accounts.manufacturing)}</div>
+    <div data-col="tradeIncome" class="provinceEconomy pointer" data-tip="${sentences(`${t("Trade margin")}: ${formatPrice(accounts.trade)}`, openTip)}">${formatCoin(accounts.trade)}</div>
+    <div data-col="taxes" class="provinceEconomy pointer" data-tip="${taxesTip}">${formatCoin(totalTaxes)}</div>`;
+}
+
+function renderGoodsCells(province: Province): string {
+  const { goodsCount, totalOutputValue, totalUnits, items, ruralGoods, craftedGoods } =
+    collectProvinceGoodsSummary(province);
+  if (!goodsCount) {
+    return /* html */ `
+      <div data-col="goodsCount" data-tip="${t("No goods produced")}">0</div>
+      <div data-col="goodsOutput" data-tip="${t("No goods produced")}" class="placeholder"></div>
+      <div data-col="ruralGoods" data-tip="${t("No rural goods produced")}" class="placeholder"></div>
+      <div data-col="craftedGoods" data-tip="${t("No crafted goods produced")}" class="placeholder"></div>
+      <div data-col="topGoods" data-tip="${t("No goods produced")}" class="placeholder"></div>`;
+  }
+
+  const openTip = t("Click to open the province's economy");
+  const allTip = items
+    .slice(0, 10)
+    .map(item => {
+      const split =
+        item.ruralUnits > 0 || item.urbanUnits > 0
+          ? ` [${t("Rural")}: ${rn(item.ruralUnits, 1)}, ${t("Craft")}: ${rn(item.urbanUnits, 1)}]`
+          : "";
+      return `${formatGoodEntry(item, "all", true, true)}${split}`;
+    })
+    .join("; ");
+
+  const renderGroupCell = (col: string, list: ProvinceGoodItem[], emptyTip: string) => {
+    if (!list.length) return `<div data-col="${col}" data-tip="${emptyTip}" class="placeholder"></div>`;
+    const scope = col === "ruralGoods" ? "rural" : "urban";
+    const text = list
+      .slice(0, 3)
+      .map(item => formatGoodEntry(item, scope, true, false))
+      .join(", ");
+    const groupTip = list.map(item => formatGoodEntry(item, scope, true, true)).join("; ");
+    return `<div data-col="${col}" class="provinceEconomy pointer" data-tip="${sentences(groupTip, openTip)}">${text}</div>`;
+  };
+
+  const outputHtml =
+    totalOutputValue > 0
+      ? `<div data-col="goodsOutput" class="provinceEconomy pointer" data-tip="${sentences(`${t("Total goods output")}: ${formatPrice(totalOutputValue)}`, `${t("Total units")}: ${rn(totalUnits, 1)}`, openTip)}">${formatCoin(totalOutputValue)}</div>`
+      : `<div data-col="goodsOutput" data-tip="${t("Resource deposits only")}" class="placeholder"></div>`;
+
+  const topText = items
+    .slice(0, 3)
+    .map(item => formatGoodEntry(item, "all", true, false))
+    .join(", ");
+
+  return /* html */ `
+    <div data-col="goodsCount" class="provinceEconomy pointer" data-tip="${sentences(`${t("Distinct goods produced")}: ${goodsCount}`, allTip)}">${goodsCount}</div>
+    ${outputHtml}
+    ${renderGroupCell("ruralGoods", ruralGoods, t("No rural goods produced"))}
+    ${renderGroupCell("craftedGoods", craftedGoods, t("No crafted goods produced"))}
+    <div data-col="topGoods" class="provinceEconomy pointer" data-tip="${sentences(allTip, openTip)}">${topText}</div>`;
+}
+
+function renderTradeCells(province: Province): string {
+  const trade: ProvinceTrade | null = Accounts.getProvinceTrade(province.i);
+  if (!trade) {
+    return ["exports", "imports", "tradeBalance", "partners"]
+      .map(col => `<div data-tip="${EconomyTerms.noData()}" class="placeholder" data-col="${col}"></div>`)
+      .join("");
+  }
+
+  const balance = trade.exports - trade.imports;
+  const sign = balance > 0 ? "+" : balance < 0 ? "-" : "";
+  const openTip = t("Click to open the province's economy");
+  const exportsTip = sentences(
+    `${t("Exports")}: ${formatPrice(trade.exports)}`,
+    formatTradeGoodsTip(trade.exported, trade.exportedUnits, t("No exports")),
+    openTip
+  );
+  const importsTip = sentences(
+    `${t("Imports")}: ${formatPrice(trade.imports)}`,
+    formatTradeGoodsTip(trade.imported, trade.importedUnits, t("No imports")),
+    openTip
+  );
+  const balanceTip = sentences(`${t("Net trade balance")}: ${sign}${formatPrice(Math.abs(balance))}`, openTip);
+
+  const partnerList = Array.from(trade.partners.entries())
+    .map(([partnerId, row]) => ({
+      name: getPartnerName(partnerId),
+      exports: row.exports,
+      imports: row.imports,
+      volume: row.exports + row.imports
+    }))
+    .sort((a, b) => b.volume - a.volume);
+
+  const partnersHtml = partnerList.length
+    ? `<div data-col="partners" class="provinceEconomy pointer" data-tip="${sentences(
+        partnerList
+          .slice(0, 6)
+          .map(p => `${p.name}: ↑${si(p.exports)} ↓${si(p.imports)}`)
+          .join("; "),
+        openTip
+      )}">${partnerList
+        .slice(0, 3)
+        .map(p => p.name)
+        .join(", ")}</div>`
+    : `<div data-col="partners" data-tip="${t("No external trade partners")}" class="placeholder"></div>`;
+
+  return /* html */ `
+    <div data-col="exports" class="provinceEconomy pointer" data-tip="${exportsTip}">${formatCoin(trade.exports)}</div>
+    <div data-col="imports" class="provinceEconomy pointer" data-tip="${importsTip}">${formatCoin(trade.imports)}</div>
+    <div data-col="tradeBalance" class="provinceEconomy pointer ${tone(balance)}" data-tip="${balanceTip}">${sign}${formatCoin(Math.abs(balance))}</div>
+    ${partnersHtml}`;
 }
 
 /** The province's prosperity, corruption and stability */
@@ -163,7 +522,6 @@ const columns: EditorColumn<Province>[] = [
     key: "corruption",
     label: t("Corruption"),
     width: "6em",
-    hidden: true,
     tip: EconomyTerms.corruption(),
     sortBy: province => getProvinceCorruption(province) ?? -1
   },
@@ -174,6 +532,117 @@ const columns: EditorColumn<Province>[] = [
     mobileHidden: true,
     tip: sentences(EconomyTerms.stability(), t("Click a value to open the stability overview")),
     sortBy: province => Stability.getProvince(province.i)?.stability ?? -1
+  },
+  {
+    key: "product",
+    label: t("GDP"),
+    width: "6em",
+    tip: EconomyTerms.product(),
+    sortBy: province => Accounts.ofProvince(province.i)?.product ?? -1
+  },
+  {
+    key: "wealth",
+    label: t("Wealth"),
+    width: "5.5em",
+    tip: EconomyTerms.wealth(),
+    sortBy: province => Accounts.ofProvince(province.i)?.wealth ?? -1
+  },
+  {
+    key: "ruralOutput",
+    label: t("Rural"),
+    width: "5.5em",
+    tip: t("Rural production value"),
+    sortBy: province => Accounts.ofProvince(province.i)?.rural ?? -1
+  },
+  {
+    key: "manufacturing",
+    label: t("Craft"),
+    width: "5.5em",
+    tip: t("Urban manufacturing value"),
+    sortBy: province => Accounts.ofProvince(province.i)?.manufacturing ?? -1
+  },
+  {
+    key: "tradeIncome",
+    label: t("Margin"),
+    width: "5.5em",
+    tip: t("Market margin earned in the province"),
+    sortBy: province => Accounts.ofProvince(province.i)?.trade ?? -1
+  },
+  {
+    key: "taxes",
+    label: t("Taxes"),
+    width: "5.5em",
+    tip: t("Taxes and market fees collected in the province"),
+    sortBy: province => getProvinceTaxes(Accounts.ofProvince(province.i)) ?? -1
+  },
+  {
+    key: "goodsCount",
+    label: t("Goods"),
+    width: "4.5em",
+    tip: t("Number of distinct goods produced"),
+    sortBy: province => collectProvinceGoodsSummary(province).goodsCount
+  },
+  {
+    key: "goodsOutput",
+    label: t("Output"),
+    width: "6em",
+    tip: t("Total goods production value at base prices"),
+    sortBy: province => collectProvinceGoodsSummary(province).totalOutputValue
+  },
+  {
+    key: "ruralGoods",
+    label: t("Rural goods"),
+    width: "14em",
+    tip: t("Raw and agricultural goods produced by rural cells"),
+    sortBy: province => collectProvinceGoodsSummary(province).ruralGoods[0]?.ruralValue ?? 0
+  },
+  {
+    key: "craftedGoods",
+    label: t("Crafted goods"),
+    width: "14em",
+    tip: t("Manufactured goods produced in burgs"),
+    sortBy: province => collectProvinceGoodsSummary(province).craftedGoods[0]?.urbanValue ?? 0
+  },
+  {
+    key: "topGoods",
+    label: t("Top goods"),
+    width: "16em",
+    tip: t("Leading goods produced by the province"),
+    sortBy: province => {
+      const top = collectProvinceGoodsSummary(province).items[0];
+      return top ? top.value || top.units || top.depositCells : 0;
+    }
+  },
+  {
+    key: "exports",
+    label: t("Exports"),
+    width: "6em",
+    tip: t("Goods exported out of the province"),
+    sortBy: province => Accounts.getProvinceTrade(province.i)?.exports ?? -1
+  },
+  {
+    key: "imports",
+    label: t("Imports"),
+    width: "6em",
+    tip: t("Goods imported into the province"),
+    sortBy: province => Accounts.getProvinceTrade(province.i)?.imports ?? -1
+  },
+  {
+    key: "tradeBalance",
+    label: t("Balance"),
+    width: "6em",
+    tip: t("Net trade balance (exports minus imports)"),
+    sortBy: province => {
+      const tr = Accounts.getProvinceTrade(province.i);
+      return tr ? tr.exports - tr.imports : -Infinity;
+    }
+  },
+  {
+    key: "partners",
+    label: t("Partners"),
+    width: "15em",
+    tip: t("Top trade partners by volume"),
+    sortBy: province => Accounts.getProvinceTrade(province.i)?.partners.size ?? 0
   },
   {
     key: "development",
@@ -205,9 +674,60 @@ const provincesTable = initEditorTable<Province>({
   onUpdate: renderProvincesPage
 });
 
+function appendStyleSheet(): void {
+  if (findEl("provincesEditorStyle")) return;
+  const style = document.createElement("style");
+  style.id = "provincesEditorStyle";
+  style.textContent = /* css */ `
+    #provincesViewModes {
+      display: inline-flex;
+      gap: 2px;
+      margin-left: 8px;
+    }
+    #provincesViewModes > button.pressed {
+      background-color: var(--bg-dark, #d5d0d3);
+      border-color: #666;
+      font-weight: 600;
+    }
+    #provincesBodySection [data-col="ruralGoods"],
+    #provincesBodySection [data-col="craftedGoods"],
+    #provincesBodySection [data-col="topGoods"],
+    #provincesBodySection [data-col="partners"] {
+      justify-content: flex-start;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #provincesBodySection .positive {
+      color: #2c6e31;
+    }
+    #provincesBodySection .negative {
+      color: #9e2a2b;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function applyViewMode(mode: ProvinceViewMode): void {
+  const modeChanged = viewMode !== mode;
+  viewMode = mode;
+  document.querySelectorAll<HTMLButtonElement>("#provincesViewModes > button[data-mode]").forEach(btn => {
+    const active = btn.dataset.mode === mode;
+    btn.classList.toggle("pressed", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  setModeHiddenColumns(dialogId, MODE_HIDDEN_COLUMNS[mode]);
+  if (modeChanged && findEl("provincesBodySection")?.querySelector(":scope > .states")) {
+    provincesTable.refresh();
+    return;
+  }
+  Dialog.update(dialogId, { width: "fit-content", position });
+}
+
 function open(): void {
   if (options.app.mode) return;
   filterState = dialogState.get(dialogId, "filters", () => ({ stateId: 1, search: "" }));
+  viewMode = dialogState.get<ProvinceViewMode>(dialogId, "viewMode", () => "general");
   Dialog.closeAll("#provincesEditor, .stable");
   Layers.show("provinces", "borders");
   Layers.hide("states", "cultures");
@@ -224,12 +744,17 @@ function open(): void {
 }
 
 function onSearchInput(): void {
-  filterState.search = ensureEl<HTMLInputElement>("provincesSearch").value;
-  dialogState.set(dialogId, "filters", filterState);
-  provincesTable.reset();
+  const value = ensureEl<HTMLInputElement>("provincesSearch").value;
+  window.clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => {
+    filterState.search = value;
+    dialogState.set(dialogId, "filters", filterState);
+    provincesTable.reset();
+  }, 120);
 }
 
 function renderDialog(): void {
+  appendStyleSheet();
   Dialog.destroy("provincesEditor");
   const editorHtml = /* html */ `<div id="provincesEditor" class="dialog stable editorDialog">
       <div id="provincesBodySection" class="table" data-type="absolute">
@@ -239,6 +764,12 @@ function renderDialog(): void {
         <label for="provincesSearch" data-tip="${t("Filter by name, form, capital, state, or tag")}">
           ${t("Search")}: <input id="provincesSearch" type="search" />
         </label>
+        <div id="provincesViewModes" data-tip="${t("Switch provinces view mode")}">
+          <button type="button" data-mode="general">${t("General")}</button>
+          <button type="button" data-mode="economy">${t("Economics")}</button>
+          <button type="button" data-mode="goods">${t("Goods")}</button>
+          <button type="button" data-mode="trade">${t("Trade")}</button>
+        </div>
       </div>
       <div id="provincesFooter" class="totalLine">
         <div data-tip="${t("Provinces displayed")}" style="margin-left: 4px">
@@ -275,8 +806,13 @@ function renderDialog(): void {
         ></button>
         <button
           id="provincesExport"
-          data-tip="${t("Save data as a CSV file")}"
+          data-tip="${t("Save selected view as a CSV file")}"
           class="icon-download"
+        ></button>
+        <button
+          id="provincesExportPdf"
+          data-tip="${t("Save selected view as a PDF report")}"
+          class="icon-doc"
         ></button>
         <button id="provincesImport" data-tip="${t("Upload data from a CSV file")}" class="icon-upload"></button>
         <button id="provincesManually" data-tip="${t("Manually re-assign provinces")}" class="icon-brush"></button>
@@ -315,6 +851,14 @@ function renderDialog(): void {
     columns,
     onUpdate: () => Dialog.update(dialogId, { width: "fit-content", position })
   });
+  ensureEl("provincesViewModes").addEventListener("click", ev => {
+    const button = (ev.target as HTMLElement).closest<HTMLButtonElement>("button[data-mode]");
+    const mode = button?.dataset.mode as ProvinceViewMode | undefined;
+    if (!mode || mode === viewMode) return;
+    dialogState.set(dialogId, "viewMode", mode);
+    applyViewMode(mode);
+  });
+  applyViewMode(viewMode);
   applyLineHighlighting("provincesEditor", ({ cellId }) => pack.cells.province[cellId]);
 
   ensureEl("provincesEditorRefresh").addEventListener("click", refreshProvincesEditor);
@@ -328,6 +872,7 @@ function renderDialog(): void {
   ensureEl("provincesChart").addEventListener("click", showChart);
   ensureEl("regenerateProvinceNames").addEventListener("click", regenerateProvinceNames);
   ensureEl("provincesExport").addEventListener("click", downloadProvincesData);
+  ensureEl("provincesExportPdf").addEventListener("click", downloadProvincesPdf);
   ensureEl("provincesImport").addEventListener("click", () => Csv.pick(uploadProvincesCsv));
   ensureEl("provincesRemoveAll").addEventListener("click", removeAllProvinces);
   ensureEl("provincesManually").addEventListener("click", openPaintEditor);
@@ -364,13 +909,29 @@ function renderDialog(): void {
     else if (cl.contains("icon-lock") || cl.contains("icon-lock-open")) updateLockStatus(p, cl);
   });
 
-  ensureEl("provincesBodySection").addEventListener("change", (ev: Event) => {
+  const bodySection = ensureEl("provincesBodySection");
+  bodySection.addEventListener("change", (ev: Event) => {
     const el = ev.target as HTMLSelectElement;
     const cl = el.classList;
     const line = el.closest<HTMLElement>(".states");
     if (!line) return;
     const p = +line.dataset.id!;
     if (cl.contains("cultureBase")) changeCapital(p, line, el.value);
+    else if (cl.contains("provinceTags")) provinceChangeTags(el as unknown as HTMLInputElement);
+  });
+
+  bodySection.addEventListener("mouseover", ev => {
+    const line = (ev.target as HTMLElement).closest<HTMLElement>(".states");
+    const id = line ? Number(line.dataset.id) : null;
+    if (id === hoveredProvinceId) return;
+    if (hoveredProvinceId) setProvinceHighlight(hoveredProvinceId, false);
+    hoveredProvinceId = id;
+    if (id) setProvinceHighlight(id, true);
+  });
+
+  bodySection.addEventListener("mouseleave", () => {
+    if (hoveredProvinceId) setProvinceHighlight(hoveredProvinceId, false);
+    hoveredProvinceId = null;
   });
 }
 
@@ -393,6 +954,9 @@ function regenerateProvinceNames(): void {
 
 function collectStatistics(): void {
   const { cells, provinces, burgs } = pack;
+  provinceCellGoods = new Map();
+  provinceGoodsCache.clear();
+  developmentDirty = true;
 
   provinces.forEach(p => {
     if (!p.i || p.removed) return;
@@ -407,6 +971,16 @@ function collectStatistics(): void {
 
     provinces[p].area! += cells.area[i];
     provinces[p].rural! += cells.pop[i];
+
+    const goodId = cells.good?.[i] || 0;
+    if (goodId) {
+      let counts = provinceCellGoods.get(p);
+      if (!counts) {
+        counts = new Map();
+        provinceCellGoods.set(p, counts);
+      }
+      counts.set(goodId, (counts.get(goodId) || 0) + 1);
+    }
   }
 
   // burg-driven so co-located burgs are all counted (cells.burg only holds the primary)
@@ -439,7 +1013,11 @@ function updateFilter(): void {
 }
 
 function getProvincesData(): Province[] {
-  development = Development.getAverages(pack.cells.province);
+  provinceGoodsCache.clear();
+  if (developmentDirty || development.length === 0) {
+    development = Development.getAverages(pack.cells.province);
+    developmentDirty = false;
+  }
   const provinces = pack.provinces.filter(province => province.i && !province.removed);
   let filtered =
     filterState.stateId === -1 ? provinces : provinces.filter(province => province.state === filterState.stateId);
@@ -466,44 +1044,81 @@ function renderProvincesPage(view: TableView<Province>): void {
     { area: 0, population: 0, burgs: 0 }
   );
   const percentage = body.dataset.type === "percentage";
+  const hiddenByMode = new Set(MODE_HIDDEN_COLUMNS[viewMode]);
+  const showCol = (col: string) => !hiddenByMode.has(col);
+  const showEconomy = showCol("prosperity") || showCol("corruption") || showCol("stability");
+  const showEconomicsDetail = viewMode === "economy";
+  const showGoods = viewMode === "goods";
+  const showTrade = viewMode === "trade";
+  const focusedIds = new Set<number>();
+  document.querySelectorAll('#deftemp #fog [id^="focusProvince"]').forEach(el => {
+    const id = Number(el.id.slice("focusProvince".length));
+    if (id) focusedIds.add(id);
+  });
+
   const lines = view.rows
     .map(p => {
-      const area = getProvinceArea(p);
-      const rural = p.rural! * options.map.units.population.scale;
-      const urban = p.urban! * options.map.units.population.scale * options.map.units.population.urbanization.rate;
-      const population = getProvincePopulation(p);
-      const populationTip = sentences(
-        `${t("Total population")}: ${si(population)}`,
-        `${t("Rural population")}: ${si(rural)}`,
-        `${t("Urban population")}: ${si(urban)}`
-      );
       const stateName = pack.states[p.state].name;
-      const separable = p.burg && p.burg !== pack.states[p.state].capital;
-      const focused = select<SVGElement, unknown>("#deftemp").select(`#fog #focusProvince${p.i}`).size();
-      EmblemRenderer.trigger(`provinceCOA${p.i}`, p.coa);
+      const showBurgs = showCol("burgs");
+      const showArea = showCol("area");
+      const showPopulation = showCol("population");
+      const area = showArea ? getProvinceArea(p) : 0;
+      const population = showPopulation ? getProvincePopulation(p) : 0;
+      let populationTip = "";
+      if (showPopulation) {
+        const rural = p.rural! * options.map.units.population.scale;
+        const urban = p.urban! * options.map.units.population.scale * options.map.units.population.urbanization.rate;
+        populationTip = sentences(
+          `${t("Total population")}: ${si(population)}`,
+          `${t("Rural population")}: ${si(rural)}`,
+          `${t("Urban population")}: ${si(urban)}`
+        );
+      }
+      const separable = showCol("independence") && p.burg && p.burg !== pack.states[p.state].capital;
+      const focused = focusedIds.has(p.i);
+      if (showCol("emblem")) EmblemRenderer.trigger(`provinceCOA${p.i}`, p.coa);
       return /* html */ `<div class="states" data-id=${p.i}>
       <fill-box data-col="color" fill="${p.color}"></fill-box>
       <input data-col="name" data-tip="${sentences(t("Name"), t("Click to change"))}" class="name pointer" value="${p.name}" readonly />
-      <svg data-col="emblem" data-tip="${t("Edit Emblem")}" class="coaIcon pointer" viewBox="0 0 200 200"><use href="#provinceCOA${p.i}"></use></svg>
-      <input data-col="form" data-tip="${sentences(t("Form name"), t("Click to change"))}" class="name pointer" value="${p.formName}" readonly />
-      <div data-col="capital">
+      ${showCol("emblem") ? `<svg data-col="emblem" data-tip="${t("Edit Emblem")}" class="coaIcon pointer" viewBox="0 0 200 200"><use href="#provinceCOA${p.i}"></use></svg>` : ""}
+      ${showCol("form") ? `<input data-col="form" data-tip="${sentences(t("Form name"), t("Click to change"))}" class="name pointer" value="${p.formName}" readonly />` : ""}
+      ${
+        showCol("capital")
+          ? `<div data-col="capital">
         <span data-tip="${sentences(t("Province capital"), t("Click to zoom"))}" class="icon-star-empty pointer ${p.burg ? "" : "placeholder"}"></span>
         <select data-tip="${sentences(t("Province capital"), t("Click to select from burgs within the state"), t("No capital means the province is governed from the state capital"))}" class="cultureBase ${p.burgs!.length ? "" : "placeholder"}">${p.burgs!.length ? getCapitalOptions(p.burgs!, p.burg) : ""}</select>
-      </div>
+      </div>`
+          : ""
+      }
       <input data-col="state" data-tip="${t("Province owner")}" class="provinceOwner" value="${stateName}" disabled>
-      <div data-col="burgs">
+      ${
+        showBurgs
+          ? `<div data-col="burgs">
         <span data-tip="${t("Click to overview province burgs")}" class="icon-dot-circled pointer"></span>
         <span data-tip="${t("Number of burgs")}" class="provinceBurgs">${percentage ? `${rn(totals.burgs ? (p.burgs!.length / totals.burgs) * 100 : 0)}%` : p.burgs!.length}</span>
-      </div>
-      <div data-col="area">
+      </div>`
+          : ""
+      }
+      ${
+        showArea
+          ? `<div data-col="area">
         <span data-tip="${t("Province area")}" class="icon-map-o" style="padding-right: 4px"></span>
         <span data-tip="${t("Province area")}" class="biomeArea">${percentage ? `${rn(totals.area ? (area / totals.area) * 100 : 0)}%` : si(area) + unit}</span>
-      </div>
-      <div data-col="population">
+      </div>`
+          : ""
+      }
+      ${
+        showPopulation
+          ? `<div data-col="population">
         <span data-tip="${populationTip}" class="icon-male"></span>
         <span data-tip="${populationTip}" class="culturePopulation">${percentage ? `${rn(totals.population ? (population / totals.population) * 100 : 0)}%` : si(population)}</span>
-      </div>
-      ${renderEconomyCells(p)}
+      </div>`
+          : ""
+      }
+      ${showEconomy ? renderEconomyCells(p) : ""}
+      ${showEconomicsDetail ? renderEconomicsDetailCells(p) : ""}
+      ${showGoods ? renderGoodsCells(p) : ""}
+      ${showTrade ? renderTradeCells(p) : ""}
       ${
         development[p.i] === undefined
           ? `<div class="placeholder" data-col="development"></div>`
@@ -519,8 +1134,8 @@ function renderProvincesPage(view: TableView<Province>): void {
           spellcheck="false"
         />
       </div>
-      ${noteIcon(t("Edit free text notes (legend)"))}
-      <span data-col="independence" data-tip="${t("Declare province independence (turn non-capital province with burgs into a new state)")}" class="icon-flag-empty ${separable ? "" : "placeholder"}"></span>
+      ${showCol("note") ? noteIcon(t("Edit free text notes (legend)")) : ""}
+      ${showCol("independence") ? `<span data-col="independence" data-tip="${t("Declare province independence (turn non-capital province with burgs into a new state)")}" class="icon-flag-empty ${separable ? "" : "placeholder"}"></span>` : ""}
       <span data-col="locate" data-tip="${t("Locate on map")}" class="icon-target"></span>
       <span data-col="focus" data-tip="${t("Toggle province focus")}" class="icon-pin ${focused ? "" : " inactive"}"></span>
       <span data-col="lock" data-tip="${t("Lock")}" class="icon-lock${p.lock ? "" : "-open"}"></span>
@@ -531,6 +1146,7 @@ function renderProvincesPage(view: TableView<Province>): void {
   body.querySelectorAll(":scope > .states").forEach(line => {
     line.remove();
   });
+  hoveredProvinceId = null;
   body.insertAdjacentHTML("beforeend", lines);
 
   ensureEl("provincesFooterNumber").innerHTML = String(view.all.length);
@@ -541,25 +1157,17 @@ function renderProvincesPage(view: TableView<Province>): void {
   ensureEl("provincesFooterPopulation").dataset.population = String(totals.population);
   renderEditorPagination(ensureEl("provincesFooter"), view, provincesTable.goto);
 
-  body.querySelectorAll("div.states").forEach(el => {
-    el.addEventListener("mouseenter", provinceHighlightOn);
-    el.addEventListener("mouseleave", provinceHighlightOff);
-  });
-  body.querySelectorAll("input.provinceTags").forEach(el => {
-    el.addEventListener("change", provinceChangeTags);
-  });
-
   Dialog.update(dialogId, { width: "fit-content", position });
 }
 
-function provinceChangeTags(this: HTMLInputElement): void {
-  const line = this.closest(".states") as HTMLElement;
+function provinceChangeTags(input: HTMLInputElement): void {
+  const line = input.closest(".states") as HTMLElement;
   const provinceId = Number(line.dataset.id);
   const province = pack.provinces[provinceId];
   if (!province) return;
 
-  Tags.set(province, this.value);
-  this.value = Tags.format(province.tags);
+  Tags.set(province, input.value);
+  input.value = Tags.format(province.tags);
   if (filterState.search) provincesTable.refresh();
 }
 
@@ -571,40 +1179,42 @@ function getCapitalOptions(burgs: number[], capital: number): string {
   return options;
 }
 
-function provinceHighlightOn(event: Event): void {
-  const province = +(event.target as HTMLElement).dataset.id!;
-  const el = ensureEl("provincesBodySection").querySelector(`div[data-id='${province}']`);
-  if (el) el.classList.add("active");
+function setProvinceHighlight(province: number, active: boolean): void {
+  const el = findEl("provincesBodySection")?.querySelector(`div[data-id='${province}']`);
+  if (el) el.classList.toggle("active", active);
 
-  if (!Layers.isOn("provinces")) return;
-  if (options.app.mode) return;
-  const animate = transition().duration(2000).ease(easeSinIn);
-  select<SVGGElement, unknown>("#provs")
-    .select(`#province${province}`)
-    .raise()
-    .transition(animate)
-    .attr("stroke-width", 2.5)
-    .attr("stroke", "#d0240f");
+  if (!Layers.isOn("provinces")) {
+    if (!active) select("#debug").selectAll(".highlight").remove();
+    return;
+  }
+  if (active) {
+    if (options.app.mode) return;
+    const animate = transition().duration(2000).ease(easeSinIn);
+    select<SVGGElement, unknown>("#provs")
+      .select(`#province${province}`)
+      .raise()
+      .transition(animate)
+      .attr("stroke-width", 2.5)
+      .attr("stroke", "#d0240f");
+  } else {
+    select<SVGGElement, unknown>("#provs")
+      .select(`#province${province}`)
+      .transition()
+      .attr("stroke-width", null)
+      .attr("stroke", null);
+    select("#debug").selectAll(".highlight").remove();
+  }
+}
+
+function provinceHighlightOn(event: Event): void {
+  const id = (event.target as HTMLElement | undefined)?.dataset?.id;
+  if (id) setProvinceHighlight(+id, true);
 }
 
 function provinceHighlightOff(event?: Event): void {
   const id = (event?.target as HTMLElement | undefined)?.dataset?.id;
-  const province = id ? +id : null;
-  if (province) {
-    const el = ensureEl("provincesBodySection").querySelector(`div[data-id='${province}']`);
-    if (el) el.classList.remove("active");
-  }
-
-  if (!Layers.isOn("provinces") || !province) {
-    select("#debug").selectAll(".highlight").remove();
-    return;
-  }
-  select<SVGGElement, unknown>("#provs")
-    .select(`#province${province}`)
-    .transition()
-    .attr("stroke-width", null)
-    .attr("stroke", null);
-  select("#debug").selectAll(".highlight").remove();
+  if (id) setProvinceHighlight(+id, false);
+  else select("#debug").selectAll(".highlight").remove();
 }
 
 function changeFill(fillBox: FillBoxElement): void {
@@ -1270,12 +1880,175 @@ function recolorProvinces(): void {
   provincesTable.refresh();
 }
 
+function formatTradeGoodsDetail(values: number[], units: number[]): string {
+  return values
+    .map((value, goodId) => ({ goodId, value, count: units[goodId] || 0 }))
+    .filter(item => item.value > 0 || item.count > 0)
+    .sort((a, b) => b.value - a.value)
+    .map(item => {
+      const good = Goods.get(item.goodId);
+      const name = good?.name ?? `#${item.goodId}`;
+      const unitSuffix = good?.unit ? ` ${good.unit}` : "";
+      return `${name}: ${rn(item.count, 2)}${unitSuffix} (${rn(item.value, 2)})`;
+    })
+    .join("; ");
+}
+
 function downloadProvincesData(): void {
+  const provinces = getProvincesData();
+  if (!provinces.length) {
+    tip(t("No provinces to export"), false, "warn");
+    return;
+  }
+
+  const selectedState = filterState.stateId === -1 ? null : pack.states[filterState.stateId];
+  const statePart = selectedState ? selectedState.name : "All States";
+
+  if (viewMode === "economy") {
+    const headers = [
+      "Id",
+      "Province",
+      "State",
+      "Population",
+      "GDP",
+      "Wealth",
+      "Rural",
+      "Craft",
+      "Margin",
+      "Total Taxes",
+      "Sales Tax",
+      "Tariffs",
+      "Poll Tax",
+      "Market Fees",
+      "State Spending",
+      "Pocketed",
+      "Prosperity %",
+      "Corruption %",
+      "Stability %"
+    ];
+    const rows = provinces.map(p => {
+      const acc = Accounts.ofProvince(p.i);
+      const totalTaxes = getProvinceTaxes(acc);
+      const corr = getProvinceCorruption(p);
+      const stab = Stability.getProvince(p.i)?.stability ?? null;
+      return [
+        p.i,
+        p.name,
+        pack.states[p.state]?.name || "",
+        getProvincePopulation(p),
+        acc ? rn(acc.product, 2) : "",
+        acc ? rn(acc.wealth, 2) : "",
+        acc ? rn(acc.rural, 2) : "",
+        acc ? rn(acc.manufacturing, 2) : "",
+        acc ? rn(acc.trade, 2) : "",
+        totalTaxes != null ? rn(totalTaxes, 2) : "",
+        acc ? rn(acc.taxes.salesTax, 2) : "",
+        acc ? rn(acc.taxes.tariffs, 2) : "",
+        acc ? rn(acc.taxes.pollTax, 2) : "",
+        acc ? rn(acc.taxes.marketFees, 2) : "",
+        acc ? rn(acc.spent, 2) : "",
+        acc ? rn(acc.pocketed, 2) : "",
+        acc?.prosperity != null ? rn(acc.prosperity * 100, 1) : "",
+        corr != null ? rn(corr, 1) : "",
+        stab != null ? rn(stab * 100, 1) : ""
+      ];
+    });
+    Csv.download(`Provinces ${statePart} Economics`, headers, rows);
+    return;
+  }
+
+  if (viewMode === "goods") {
+    const headers = [
+      "Id",
+      "Province",
+      "State",
+      "Burgs",
+      "Distinct Goods",
+      "Total Units",
+      "Total Output Value",
+      "Rural Output",
+      "Manufacturing",
+      "Deposits",
+      "Rural Goods Detail",
+      "Crafted Goods Detail",
+      "All Goods Detail"
+    ];
+    const rows = provinces.map(p => {
+      const acc = Accounts.ofProvince(p.i);
+      const summary = collectProvinceGoodsSummary(p);
+      const ruralDetail = summary.ruralGoods.map(item => formatGoodEntry(item, "rural", false, true)).join("; ");
+      const craftedDetail = summary.craftedGoods.map(item => formatGoodEntry(item, "urban", false, true)).join("; ");
+      const allDetail = summary.items.map(item => formatGoodEntry(item, "all", false, true)).join("; ");
+      const deposits = summary.deposits.map(item => `${item.name} (${item.depositCells})`).join("; ");
+      return [
+        p.i,
+        p.name,
+        pack.states[p.state]?.name || "",
+        p.burgs?.length || 0,
+        summary.goodsCount,
+        rn(summary.totalUnits, 2),
+        rn(summary.totalOutputValue, 2),
+        acc ? rn(acc.rural, 2) : "",
+        acc ? rn(acc.manufacturing, 2) : "",
+        deposits,
+        ruralDetail,
+        craftedDetail,
+        allDetail
+      ];
+    });
+    Csv.download(`Provinces ${statePart} Goods`, headers, rows);
+    return;
+  }
+
+  if (viewMode === "trade") {
+    const headers = [
+      "Id",
+      "Province",
+      "State",
+      "Exports",
+      "Imports",
+      "Net Balance",
+      "Trade Margin",
+      "Total Taxes",
+      "Partner Count",
+      "Exported Goods",
+      "Imported Goods",
+      "Trade Partners"
+    ];
+    const rows = provinces.map(p => {
+      const acc = Accounts.ofProvince(p.i);
+      const totalTaxes = getProvinceTaxes(acc);
+      const trade = Accounts.getProvinceTrade(p.i);
+      const partnerDetail = trade
+        ? Array.from(trade.partners.entries())
+            .sort(([, a], [, b]) => b.exports + b.imports - (a.exports + a.imports))
+            .map(([id, row]) => `${getPartnerName(id)} (+${rn(row.exports, 2)}/-${rn(row.imports, 2)})`)
+            .join("; ")
+        : "";
+      return [
+        p.i,
+        p.name,
+        pack.states[p.state]?.name || "",
+        trade ? rn(trade.exports, 2) : "",
+        trade ? rn(trade.imports, 2) : "",
+        trade ? rn(trade.exports - trade.imports, 2) : "",
+        acc ? rn(acc.trade, 2) : "",
+        totalTaxes != null ? rn(totalTaxes, 2) : "",
+        trade ? trade.partners.size : 0,
+        trade ? formatTradeGoodsDetail(trade.exported, trade.exportedUnits) : "",
+        trade ? formatTradeGoodsDetail(trade.imported, trade.importedUnits) : "",
+        partnerDetail
+      ];
+    });
+    Csv.download(`Provinces ${statePart} Trade`, headers, rows);
+    return;
+  }
+
   const unit =
     options.map.units.area.unit === "square" ? `${options.map.units.distance.unit}2` : options.map.units.area.unit;
   const { scale, urbanization } = options.map.units.population;
   const headers = CSV_COLUMNS.map(column => (column === "Area" ? `Area ${unit}` : column));
-  const rows = getProvincesData().map(province => [
+  const rows = provinces.map(province => [
     province.i,
     province.name,
     province.fullName,
@@ -1291,6 +2064,257 @@ function downloadProvincesData(): void {
     Tags.format(province.tags)
   ]);
   Csv.download("Provinces", headers, rows);
+}
+
+const PDF_MODE_LABELS: Record<ProvinceViewMode, () => string> = {
+  general: () => t("General"),
+  economy: () => t("Economics"),
+  goods: () => t("Goods"),
+  trade: () => t("Trade")
+};
+
+function buildProvincesPdfReport(provinces: Province[], mode: ProvinceViewMode): PdfTableReport {
+  const selectedState = filterState.stateId === -1 ? null : pack.states[filterState.stateId];
+  const stateLabel = selectedState ? selectedState.fullName || selectedState.name : t("All States");
+  const modeLabel = PDF_MODE_LABELS[mode]();
+  const unit = getAreaUnit();
+  const moneyUnit = getMoneyUnit();
+  const fmtSigned = (v: number) => `${v > 0 ? "+" : v < 0 ? "-" : ""}${rn(Math.abs(v), 2)}`;
+  const fmtPct = (v: number | null | undefined) => (v == null ? "-" : `${rn(v * 100)}%`);
+
+  const subtitleParts = [
+    `${t("Map")}: ${options.map.lore.name || t("Fantasy Map")}`,
+    filterState.search?.trim() ? `${t("Search")}: "${filterState.search.trim()}"` : "",
+    `${t("Generated")}: ${new Date().toISOString().slice(0, 10)}`
+  ].filter(Boolean);
+
+  let columns: PdfColumn[];
+  let rows: string[][];
+  let summary: string;
+
+  if (mode === "economy") {
+    columns = [
+      { label: t("Province"), weight: 1.9 },
+      { label: t("State"), weight: 1.4 },
+      { label: t("Population"), weight: 1.1, align: "right" },
+      { label: t("GDP"), weight: 1.1, align: "right" },
+      { label: t("Wealth"), weight: 1.0, align: "right" },
+      { label: t("Rural"), weight: 1.0, align: "right" },
+      { label: t("Craft"), weight: 1.0, align: "right" },
+      { label: t("Margin"), weight: 1.0, align: "right" },
+      { label: t("Taxes"), weight: 1.0, align: "right" },
+      { label: t("Prosperity"), weight: 1.0, align: "right" },
+      { label: t("Corruption"), weight: 1.0, align: "right" },
+      { label: t("Stability"), weight: 1.0, align: "right" }
+    ];
+    let gdp = 0;
+    let rural = 0;
+    let craft = 0;
+    let margin = 0;
+    let taxes = 0;
+    rows = provinces.map(p => {
+      const acc = Accounts.ofProvince(p.i);
+      const tx = getProvinceTaxes(acc);
+      const corr = getProvinceCorruption(p);
+      const stab = Stability.getProvince(p.i)?.stability ?? null;
+      if (acc) {
+        gdp += acc.product;
+        rural += acc.rural;
+        craft += acc.manufacturing;
+        margin += acc.trade;
+        taxes += tx || 0;
+      }
+      return [
+        p.name,
+        pack.states[p.state]?.name || "",
+        si(getProvincePopulation(p)),
+        acc ? si(acc.product) : "-",
+        acc ? String(rn(acc.wealth, 2)) : "-",
+        acc ? si(acc.rural) : "-",
+        acc ? si(acc.manufacturing) : "-",
+        acc ? si(acc.trade) : "-",
+        tx != null ? si(tx) : "-",
+        fmtPct(acc?.prosperity),
+        corr != null ? `${rn(corr)}%` : "-",
+        fmtPct(stab)
+      ];
+    });
+    summary = [
+      `${t("Provinces")}: ${provinces.length}`,
+      `${t("Currency")}: ${moneyUnit}`,
+      `${t("GDP")}: ${si(gdp)}`,
+      `${t("Rural")}: ${si(rural)}`,
+      `${t("Craft")}: ${si(craft)}`,
+      `${t("Margin")}: ${si(margin)}`,
+      `${t("Taxes")}: ${si(taxes)}`
+    ].join(" | ");
+  } else if (mode === "goods") {
+    columns = [
+      { label: t("Province"), weight: 1.6 },
+      { label: t("State"), weight: 1.2 },
+      { label: t("Burgs"), weight: 0.6, align: "right" },
+      { label: t("Goods"), weight: 0.6, align: "right" },
+      { label: t("Output"), weight: 1.0, align: "right" },
+      { label: t("Rural goods"), weight: 2.6 },
+      { label: t("Crafted goods"), weight: 2.3 },
+      { label: t("Deposits"), weight: 1.6 }
+    ];
+    let producing = 0;
+    let totalOutput = 0;
+    let totalUnits = 0;
+    let rural = 0;
+    let craft = 0;
+    rows = provinces.map(p => {
+      const acc = Accounts.ofProvince(p.i);
+      const summary = collectProvinceGoodsSummary(p);
+      if (summary.goodsCount > 0) producing++;
+      totalOutput += summary.totalOutputValue;
+      totalUnits += summary.totalUnits;
+      if (acc) {
+        rural += acc.rural;
+        craft += acc.manufacturing;
+      }
+      const ruralList = summary.ruralGoods.length
+        ? summary.ruralGoods.map(item => formatGoodEntry(item, "rural", false, false)).join(", ")
+        : !summary.craftedGoods.length && summary.items.length
+          ? summary.items.map(item => formatGoodEntry(item, "all", false, false)).join(", ")
+          : "-";
+      const craftedList = summary.craftedGoods.length
+        ? summary.craftedGoods.map(item => formatGoodEntry(item, "urban", false, false)).join(", ")
+        : "-";
+      const depositsList = summary.deposits.length
+        ? summary.deposits.map(item => `${item.name} (${item.depositCells})`).join(", ")
+        : "-";
+      return [
+        p.name,
+        pack.states[p.state]?.name || "",
+        String(p.burgs?.length || 0),
+        String(summary.goodsCount),
+        summary.totalOutputValue > 0 ? si(summary.totalOutputValue) : "-",
+        ruralList,
+        craftedList,
+        depositsList
+      ];
+    });
+    summary = [
+      `${t("Provinces")}: ${provinces.length}`,
+      `${t("Producing provinces")}: ${producing}`,
+      `${t("Currency")}: ${moneyUnit}`,
+      `${t("Output")}: ${si(totalOutput)}`,
+      `${t("Units")}: ${si(totalUnits)}`,
+      `${t("Rural")}: ${si(rural)}`,
+      `${t("Craft")}: ${si(craft)}`
+    ].join(" | ");
+  } else if (mode === "trade") {
+    columns = [
+      { label: t("Province"), weight: 1.8 },
+      { label: t("State"), weight: 1.4 },
+      { label: t("Exports"), weight: 1.1, align: "right" },
+      { label: t("Imports"), weight: 1.1, align: "right" },
+      { label: t("Balance"), weight: 1.2, align: "right" },
+      { label: t("Margin"), weight: 1.0, align: "right" },
+      { label: t("Taxes"), weight: 1.0, align: "right" },
+      { label: t("Partners"), weight: 3.4 }
+    ];
+    let exports = 0;
+    let imports = 0;
+    let margin = 0;
+    rows = provinces.map(p => {
+      const acc = Accounts.ofProvince(p.i);
+      const tx = getProvinceTaxes(acc);
+      const trade = Accounts.getProvinceTrade(p.i);
+      if (acc) margin += acc.trade;
+      if (trade) {
+        exports += trade.exports;
+        imports += trade.imports;
+      }
+      const partnerText = trade?.partners.size
+        ? Array.from(trade.partners.entries())
+            .sort(([, a], [, b]) => b.exports + b.imports - (a.exports + a.imports))
+            .slice(0, 4)
+            .map(([id, row]) => `${getPartnerName(id)} (+${si(row.exports)}/-${si(row.imports)})`)
+            .join(", ")
+        : "-";
+      return [
+        p.name,
+        pack.states[p.state]?.name || "",
+        trade ? si(trade.exports) : "-",
+        trade ? si(trade.imports) : "-",
+        trade ? fmtSigned(trade.exports - trade.imports) : "-",
+        acc ? si(acc.trade) : "-",
+        tx != null ? si(tx) : "-",
+        partnerText
+      ];
+    });
+    summary = [
+      `${t("Provinces")}: ${provinces.length}`,
+      `${t("Currency")}: ${moneyUnit}`,
+      `${t("Exports")}: ${si(exports)}`,
+      `${t("Imports")}: ${si(imports)}`,
+      `${t("Balance")}: ${fmtSigned(exports - imports)}`,
+      `${t("Margin")}: ${si(margin)}`
+    ].join(" | ");
+  } else {
+    columns = [
+      { label: t("Province"), weight: 1.9 },
+      { label: t("Form"), weight: 1.4 },
+      { label: t("Capital"), weight: 1.6 },
+      { label: t("State"), weight: 1.5 },
+      { label: t("Burgs"), weight: 0.8, align: "right" },
+      { label: `${t("Area")} (${unit})`, weight: 1.2, align: "right" },
+      { label: t("Population"), weight: 1.3, align: "right" },
+      { label: t("Prosperity"), weight: 1.0, align: "right" },
+      { label: t("Stability"), weight: 1.0, align: "right" }
+    ];
+    let burgs = 0;
+    let area = 0;
+    let population = 0;
+    rows = provinces.map(p => {
+      const a = getProvinceArea(p);
+      const pop = getProvincePopulation(p);
+      burgs += p.burgs?.length || 0;
+      area += a;
+      population += pop;
+      return [
+        p.name,
+        p.formName || "",
+        p.burg ? pack.burgs[p.burg]?.name || "" : "",
+        pack.states[p.state]?.name || "",
+        String(p.burgs?.length || 0),
+        si(a),
+        si(pop),
+        fmtPct(Accounts.ofProvince(p.i)?.prosperity),
+        fmtPct(Stability.getProvince(p.i)?.stability)
+      ];
+    });
+    summary = [
+      `${t("Provinces")}: ${provinces.length}`,
+      `${t("Burgs")}: ${burgs}`,
+      `${t("Area")}: ${si(area)} ${unit}`,
+      `${t("Population")}: ${si(population)}`
+    ].join(" | ");
+  }
+
+  return {
+    title: `${stateLabel} - ${t("Provinces")} (${modeLabel})`,
+    subtitle: subtitleParts.join(" | "),
+    summary,
+    columns,
+    rows
+  };
+}
+
+function downloadProvincesPdf(): void {
+  const provinces = getProvincesData();
+  if (!provinces.length) {
+    tip(t("No provinces to export"), false, "warn");
+    return;
+  }
+
+  const selectedState = filterState.stateId === -1 ? null : pack.states[filterState.stateId];
+  const statePart = selectedState ? selectedState.name : "All States";
+  const fileLabel = `Provinces ${statePart} ${PDF_MODE_LABELS[viewMode]()}`;
+  downloadTablePdf(fileLabel, buildProvincesPdfReport(provinces, viewMode));
 }
 
 function removeAllProvinces(): void {
@@ -1326,7 +2350,11 @@ function closeProvincesEditor(): void {
   if (options.app.mode === "addProvince") exitAddProvinceMode();
   provincesAnnex.exit();
   Controllers.ColorPicker.close();
+  window.clearTimeout(searchTimer);
+  hoveredProvinceId = null;
   development = [];
+  developmentDirty = true;
+  provinceGoodsCache.clear();
   Dialog.destroy("provincesEditor");
 }
 

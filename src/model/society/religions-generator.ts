@@ -2,6 +2,7 @@ import { quadtree } from "d3";
 import { Goods } from "@/model/economy/goods-generator";
 import { Routes } from "@/model/economy/routes-generator";
 import { Pack } from "@/model/graph/pack-generator";
+import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
 import { getMixedColor, getRandomColor, requireColor } from "@/utils/color-utils";
@@ -656,6 +657,8 @@ class ReligionsModule {
     const activeCultures = pack.cultures.filter(c => c.i && !c.removed);
     const folkReligions: ReligionBase[] = [];
     const ancestryGroups = new Map<string, typeof activeCultures>();
+    const nonAncestryCultures: typeof activeCultures = [];
+    const folkFormByCulture = new Map<number, string>();
 
     for (const culture of activeCultures) {
       const ancestry = culture.ancestry?.trim();
@@ -664,22 +667,53 @@ class ReligionsModule {
         if (group) group.push(culture);
         else ancestryGroups.set(ancestry, [culture]);
       } else {
-        folkReligions.push({
-          type: "Folk" as const,
-          form: rw(forms.Folk),
-          culture: culture.i,
-          center: culture.center!
-        });
+        nonAncestryCultures.push(culture);
       }
     }
 
     for (const group of ancestryGroups.values()) {
       const primary = group[0];
+      const form = rw(forms.Folk);
+      for (const culture of group) folkFormByCulture.set(culture.i, form);
       folkReligions.push({
         type: "Folk" as const,
-        form: rw(forms.Folk),
+        form,
         culture: primary.i,
         center: primary.center!
+      });
+    }
+
+    const getDepth = (cultureId: number): number => {
+      let depth = 0;
+      let cur = cultureId;
+      const seen = new Set<number>([cur]);
+      while (true) {
+        const parent = Cultures.getParent(cur);
+        if (!parent || seen.has(parent)) return depth;
+        seen.add(parent);
+        cur = parent;
+        depth++;
+      }
+    };
+
+    nonAncestryCultures.sort((a, b) => getDepth(a.i) - getDepth(b.i));
+    for (const culture of nonAncestryCultures) {
+      let inheritedForm: string | undefined;
+      let cur = Cultures.getParent(culture.i);
+      const seen = new Set<number>([culture.i]);
+      while (cur && !seen.has(cur)) {
+        inheritedForm = folkFormByCulture.get(cur);
+        if (inheritedForm) break;
+        seen.add(cur);
+        cur = Cultures.getParent(cur);
+      }
+      const form = inheritedForm ?? rw(forms.Folk);
+      folkFormByCulture.set(culture.i, form);
+      folkReligions.push({
+        type: "Folk" as const,
+        form,
+        culture: culture.i,
+        center: culture.center!
       });
     }
 
@@ -889,11 +923,15 @@ class ReligionsModule {
       const haveOrganized =
         namedReligions.some(
           ({ type, culture, expansion }) =>
-            matchingCultures.has(culture) && type === "Organized" && expansion === "culture"
+            (matchingCultures.has(culture) || Cultures.areRelated(cultureId, culture)) &&
+            type === "Organized" &&
+            expansion === "culture"
         ) ||
         lockedReligions.some(
           ({ type, culture, expansion }) =>
-            matchingCultures.has(culture) && type === "Organized" && expansion === "culture"
+            (matchingCultures.has(culture) || Cultures.areRelated(cultureId, culture)) &&
+            type === "Organized" &&
+            expansion === "culture"
         );
       if (haveOrganized && name.slice(0, 3) !== "Old") return `Old ${name}`;
       return name;
@@ -908,6 +946,17 @@ class ReligionsModule {
     };
 
     const religions = [...indexedReligions];
+    const findAncestorFolk = (cultureId: number, excludeId?: number): Religion | undefined => {
+      let cur = Cultures.getParent(cultureId);
+      const seen = new Set<number>([cultureId]);
+      while (cur && !seen.has(cur)) {
+        const folk = religions.find(r => r.i !== excludeId && r.type === "Folk" && !r.removed && r.culture === cur);
+        if (folk) return folk;
+        seen.add(cur);
+        cur = Cultures.getParent(cur);
+      }
+      return undefined;
+    };
 
     for (const religion of indexedReligions) {
       const { i, type, culture: cultureId, expansion, center } = religion;
@@ -917,11 +966,16 @@ class ReligionsModule {
       }
       if (religion.lock || type === "Heresy") continue;
       if (type === "Folk") {
-        religions[i] = { ...religion, origins: [0] }; // folk religions originate from its parent culture only
+        const ancestorFolk = cultureId ? findAncestorFolk(cultureId, i) : undefined;
+        const origins =
+          ancestorFolk && !this.wouldCreateOriginCycle(i, ancestorFolk.i, religions) ? [ancestorFolk.i] : [0];
+        religions[i] = { ...religion, origins }; // folk religions originate from ancestor folk tradition if present
         continue;
       }
 
-      const folkReligion = religions.find(({ culture, type }) => type === "Folk" && culture === cultureId);
+      const folkReligion =
+        religions.find(({ culture, type, removed }) => type === "Folk" && !removed && culture === cultureId) ??
+        findAncestorFolk(cultureId);
       const isFolkBased = folkReligion && cultureId && expansion === "culture" && each(2)(center);
       if (isFolkBased) {
         religions[i] = { ...religion, origins: [folkReligion.i] };
@@ -1084,6 +1138,13 @@ class ReligionsModule {
       });
 
     const religionsMap = new Map(religions.map(r => [r.i, r]));
+    const cultureCount = pack.cultures?.length ?? 0;
+    const cultureParent = new Uint16Array(cultureCount);
+    const cultureRoot = new Uint16Array(cultureCount);
+    for (let cid = 1; cid < cultureCount; cid++) {
+      cultureParent[cid] = Cultures.getParent(cid);
+      cultureRoot[cid] = Cultures.getRootCulture(cid);
+    }
 
     while (queue.length) {
       const { e: cellId, p, r, s: state } = queue.pop();
@@ -1091,11 +1152,28 @@ class ReligionsModule {
       const { culture, expansion, expansionism } = religion;
 
       cells.c[cellId].forEach(nextCell => {
-        if (expansion === "culture" && culture !== cells.culture[nextCell]) return;
+        const nextCulture = cells.culture[nextCell];
+        let kinship: -1 | 0 | 1 | 2 = -1;
+        if (culture === nextCulture) {
+          kinship = 0;
+        } else if (
+          culture > 0 &&
+          nextCulture > 0 &&
+          culture < cultureCount &&
+          nextCulture < cultureCount &&
+          cultureRoot[culture] > 0 &&
+          cultureRoot[culture] === cultureRoot[nextCulture]
+        ) {
+          const pA = cultureParent[culture];
+          const pB = cultureParent[nextCulture];
+          kinship = pA === nextCulture || pB === culture || (pA > 0 && pA === pB) ? 1 : 2;
+        }
+
+        if (expansion === "culture" && culture !== nextCulture && kinship < 0) return;
         if (expansion === "state" && state !== cells.state[nextCell]) return;
         if (religionsMap.get(religionIds[nextCell])?.lock) return;
 
-        const cultureCost = culture !== cells.culture[nextCell] ? 10 : 0;
+        const cultureCost = culture === nextCulture ? 0 : kinship === 1 ? 3 : kinship === 2 ? 6 : 10;
         const stateCost = state !== cells.state[nextCell] ? 10 : 0;
         const passageCost = this.getPassageCost(cellId, nextCell);
 
@@ -1233,6 +1311,20 @@ class ReligionsModule {
             cultureToReligionMap.set(culture.i, religion.i);
           }
         }
+      }
+    }
+    for (const culture of pack.cultures ?? []) {
+      if (!culture?.i || culture.removed || cultureToReligionMap.has(culture.i)) continue;
+      let cur = Cultures.getParent(culture.i);
+      const seen = new Set<number>([culture.i]);
+      while (cur && !seen.has(cur)) {
+        const inherited = cultureToReligionMap.get(cur);
+        if (inherited) {
+          cultureToReligionMap.set(culture.i, inherited);
+          break;
+        }
+        seen.add(cur);
+        cur = Cultures.getParent(cur);
       }
     }
 

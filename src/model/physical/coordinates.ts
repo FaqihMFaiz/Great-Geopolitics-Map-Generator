@@ -37,6 +37,7 @@ const WHOLE_WORLD_CHANCE: Record<string, number> = {
   pangea: 1,
   shattered: 0.7,
   continents: 0.5,
+  continentsAndArcs: 0.6,
   archipelago: 0.35,
   highIsland: 0.25,
   lowIsland: 0.1

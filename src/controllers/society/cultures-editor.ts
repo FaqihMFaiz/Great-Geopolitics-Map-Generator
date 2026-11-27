@@ -4,9 +4,10 @@ import { CULTURE_TYPES } from "@/data/culture-types";
 import { DEFAULT_DEVELOPMENT } from "@/data/development";
 import { CULTURE_TYPE_LABELS, SHIELD_LABELS } from "@/data/id-labels";
 import { Pack } from "@/model/graph/pack-generator";
+import { Options } from "@/model/options/options-model";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Emblems } from "@/model/political/emblems-generator";
-import { type Culture, Cultures } from "@/model/society/cultures-generator";
+import { type Culture, Cultures, type SubcultureOptions } from "@/model/society/cultures-generator";
 import { Development } from "@/model/society/development-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
@@ -42,7 +43,7 @@ import { isLand } from "@/utils/height-utils";
 import { sentences, t } from "@/utils/i18n";
 import { ensureEl, findEl, getPointer } from "@/utils/node-utils";
 import { rn, si } from "@/utils/number-utils";
-import { errorText, parseTransform } from "@/utils/string-utils";
+import { errorText, escapeHtml, parseTransform } from "@/utils/string-utils";
 
 const dialogId = "culturesEditor" as const;
 
@@ -71,7 +72,11 @@ function renderDevelopmentCell(culture: Culture): string {
 }
 const LEGEND_NAME = "Cultures"; // the legend box this editor toggles
 const position = { my: "right top", at: "right-10 top+10", of: "svg" };
-let filterState: { search: string };
+let filterState: { search: string; treeView: boolean };
+let treeView = false;
+const collapsedParents = new Set<number>();
+type TreeRowMeta = { depth: number; childCount: number; descCells: number; descArea: number; descPop: number };
+let treeMeta = new Map<number, TreeRowMeta>();
 let development: (number | undefined)[] = []; // the people's average by culture, as the table was last built
 const CSV_COLUMNS = [
   "Id",
@@ -106,6 +111,17 @@ const columns: EditorColumn<Culture>[] = [
     width: "7.5em",
     mobileHidden: true,
     sortBy: culture => culture.ancestry || "",
+    sortType: "alpha"
+  },
+  {
+    key: "parent",
+    label: t("Parent"),
+    width: "8.5em",
+    mobileHidden: true,
+    sortBy: culture => {
+      const parentId = Cultures.getParent(culture.i);
+      return parentId ? pack.cultures[parentId]?.name || "" : "";
+    },
     sortType: "alpha"
   },
   {
@@ -181,30 +197,106 @@ const columns: EditorColumn<Culture>[] = [
     sortType: "alpha"
   },
   { key: "note", width: "1.1em" },
+  { key: "branch", width: "1.2em" },
   { key: "locate", width: "1.1em" },
   { key: "lock", width: "1.1em" },
   { key: "remove", width: "1.4em", permanent: true }
 ];
 
+function culturePopulation(c: Culture): number {
+  return rn(
+    (c.rural ?? 0) * options.map.units.population.scale +
+      (c.urban ?? 0) * options.map.units.population.scale * options.map.units.population.urbanization.rate
+  );
+}
+
+function computeTreeMeta(): void {
+  treeMeta = new Map();
+  const living = pack.cultures.filter(c => c.i && !c.removed);
+  const childrenMap = new Map<number, number[]>();
+  for (const c of living) {
+    const p = Cultures.getParent(c.i);
+    if (!childrenMap.has(p)) childrenMap.set(p, []);
+    childrenMap.get(p)!.push(c.i);
+  }
+  const visited = new Set<number>();
+  const rollup = (id: number): { count: number; cells: number; area: number; pop: number } => {
+    const c = pack.cultures[id];
+    let count = 0;
+    let cells = c?.cells ?? 0;
+    let area = c?.area ?? 0;
+    let pop = c ? culturePopulation(c) : 0;
+    for (const childId of childrenMap.get(id) ?? []) {
+      if (visited.has(childId)) continue;
+      visited.add(childId);
+      const sub = rollup(childId);
+      count += 1 + sub.count;
+      cells += sub.cells;
+      area += sub.area;
+      pop += sub.pop;
+    }
+    treeMeta.set(id, { depth: 0, childCount: count, descCells: cells, descArea: area, descPop: pop });
+    return { count, cells, area, pop };
+  };
+  for (const c of living) {
+    if (!visited.has(c.i)) {
+      visited.add(c.i);
+      rollup(c.i);
+    }
+  }
+}
+
 function getFilteredCultures(): Culture[] {
+  computeTreeMeta();
   const searchText = filterState?.search?.toLowerCase().trim();
   const cultures = pack.cultures.filter(c => !c.removed);
-  if (!searchText) return cultures;
-  return cultures.filter(c => Tags.matches(searchText, c.name, c.tags, [c.ancestry, c.type]));
+  const filtered = searchText
+    ? cultures.filter(c => Tags.matches(searchText, c.name, c.tags, [c.ancestry, c.type]))
+    : cultures;
+
+  if (!treeView) return sortDataByColumns(dialogId, filtered, columns);
+
+  const wildlands = filtered.find(c => !c.i);
+  const living = filtered.filter(c => c.i);
+  const visibleIds = new Set(living.map(c => c.i));
+  const groups = new Map<number, Culture[]>();
+  for (const c of living) {
+    const p = Cultures.getParent(c.i);
+    const key = p && visibleIds.has(p) ? p : 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(c);
+  }
+
+  const ordered: Culture[] = wildlands ? [wildlands] : [];
+  const seen = new Set<number>();
+  const walk = (parentId: number, depth: number) => {
+    const sorted = sortDataByColumns(dialogId, groups.get(parentId) ?? [], columns);
+    for (const c of sorted) {
+      if (seen.has(c.i)) continue;
+      seen.add(c.i);
+      const meta = treeMeta.get(c.i);
+      if (meta) meta.depth = depth;
+      ordered.push(c);
+      if (!collapsedParents.has(c.i)) walk(c.i, depth + 1);
+    }
+  };
+  walk(0, 0);
+  return ordered;
 }
 
 const culturesTable = initEditorTable<Culture>({
   dialogId,
   getData: () => {
     development = Development.getAverages(pack.cells.culture);
-    return sortDataByColumns(dialogId, getFilteredCultures(), columns);
+    return getFilteredCultures();
   },
   onUpdate: culturesEditorAddLines
 });
 
 function open(): void {
   if (options.app.mode) return;
-  filterState = dialogState.get(dialogId, "filters", () => ({ search: "" }));
+  filterState = dialogState.get(dialogId, "filters", () => ({ search: "", treeView: false }));
+  treeView = filterState.treeView;
   Dialog.closeAll(`#${dialogId}, .stable`);
   Layers.show("cultures");
   Layers.hide("states", "biomes");
@@ -255,10 +347,13 @@ function renderDialog(): void {
       <button id="culturesEditStyle" data-tip="${t("Edit style in Style Editor")}" class="icon-adjust"></button>
       <button id="culturesLegend" data-tip="${t("Toggle Legend box")}" class="icon-list-bullet"></button>
       <button id="culturesPercentage" data-tip="${t("Toggle percentage / absolute values views")}" class="icon-percent"></button>
+      <button id="culturesTreeView" data-tip="${t("Toggle tree view (group by parent)")}" class="icon-indent-right${treeView ? " pressed" : ""}"></button>
+      <button id="culturesCladeView" data-tip="${t("Toggle clade vs subculture map view")}" class="icon-th-large${options.app?.cultures?.groupByClade ? " pressed" : ""}"></button>
       <button id="culturesHeirarchy" data-tip="${t("Cultures tree")}" class="icon-sitemap"></button>
       <button id="culturesManually" data-tip="${t("Manually re-assign cultures")}" class="icon-brush"></button>
       <button id="culturesEditNamesBase" data-tip="${t("Edit a database used for names generation")}" class="icon-font"></button>
       <button id="culturesAdd" data-tip="${sentences(t("Add"), t("Hold Shift to add multiple"))}" class="icon-plus"></button>
+      <button id="culturesSubcultures" data-tip="${t("Generate subcultures branching off parent cultures")}" class="icon-fork"></button>
       <button id="culturesExport" data-tip="${t("Save data as a CSV file")}" class="icon-download"></button>
       <button id="culturesImport" data-tip="${t("Upload data from a CSV file")}" class="icon-upload"></button>
       <button id="culturesRecalculate" data-tip="${t("Recalculate cultures based on current values of growth-related attributes")}" class="icon-retweet"></button>
@@ -288,11 +383,14 @@ function renderDialog(): void {
   ensureEl("culturesEditStyle").addEventListener("click", () => void Controllers.StyleEditor.open("cultures"));
   ensureEl("culturesLegend").addEventListener("click", toggleLegend);
   ensureEl("culturesPercentage").addEventListener("click", togglePercentageMode);
+  ensureEl("culturesTreeView").addEventListener("click", toggleTreeView);
+  ensureEl("culturesCladeView").addEventListener("click", toggleCladeView);
   ensureEl("culturesHeirarchy").addEventListener("click", showHierarchy);
   ensureEl("culturesRecalculate").addEventListener("click", () => recalculateCultures(true));
   ensureEl("culturesManually").addEventListener("click", openPaintEditor);
   ensureEl("culturesEditNamesBase").addEventListener("click", () => Controllers.NamesbaseEditor.open());
   ensureEl("culturesAdd").addEventListener("click", enterAddCulturesMode);
+  ensureEl("culturesSubcultures").addEventListener("click", openSubculturesDialog);
   ensureEl("culturesExport").addEventListener("click", downloadCulturesCsv);
   ensureEl("culturesImport").addEventListener("click", () => Csv.pick(uploadCulturesCsv));
 }
@@ -369,6 +467,7 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
             <span class="icon-cw placeholder"></span>
           </div>
           <div data-col="ancestry"></div>
+          <div data-col="parent"></div>
           <select class="cultureType placeholder" data-col="type">${getTypeOptions(c.type)}</select>
           <div data-col="base">
             <span data-tip="${t("Click to re-generate names for burgs with this culture assigned")}" class="icon-arrows-cw"></span>
@@ -395,6 +494,7 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
           <div data-col="emblems">${getShapeOptions(Emblems.isDiversiform, c.shield)}</div>
           <div data-col="tags"></div>
           <div data-col="note"></div>
+          <div data-col="branch"></div>
           <div data-col="locate"></div>
           <div data-col="lock"></div>
           <div data-col="remove"></div>
@@ -402,22 +502,39 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
       continue;
     }
 
+    const meta = treeMeta.get(c.i);
+    const isCollapsed = treeView && collapsedParents.has(c.i) && (meta?.childCount ?? 0) > 0;
+    const displayCells = isCollapsed ? meta!.descCells : (c.cells ?? 0);
+    const displayArea = isCollapsed ? getArea(meta!.descArea) : area;
+    const displayPopulation = isCollapsed ? meta!.descPop : population;
+    const cladeNote =
+      meta && meta.childCount > 0
+        ? ` | ${t("Clade total (+{{count}})", { count: meta.childCount })}: ${si(meta.descPop)}`
+        : "";
+    const rowPopulationTip = `${populationTip}${cladeNote}`;
+    const treePrefix =
+      treeView && meta
+        ? `${meta.childCount ? `<span class="cultureToggle" data-tip="${t("Collapse / expand subcultures")}" style="cursor:pointer; user-select:none; width:1em; flex:none">${isCollapsed ? "▸" : "▾"}</span>` : '<span style="width:1em; flex:none"></span>'}${meta.depth > 0 ? '<span style="opacity:.6; margin-right:2px; flex:none">└─</span>' : ""}`
+        : "";
+    const namePadding = treeView && meta?.depth ? `padding-left: ${meta.depth * 12}px;` : "";
+
     lines += /* html */ `<div
         class="states"
         data-id="${c.i}"
         data-name="${c.name}"
         data-ancestry="${c.ancestry || ""}"
         data-color="${c.color}"
-        data-cells="${c.cells}"
-        data-area="${area}"
-        data-population="${population}"
+        data-cells="${displayCells}"
+        data-area="${displayArea}"
+        data-population="${displayPopulation}"
         data-base="${c.base}"
         data-type="${c.type}"
         data-expansionism="${c.expansionism}"
         data-emblems="${c.shield}"
       >
         <fill-box fill="${c.color}" data-col="color"></fill-box>
-        <div data-col="name">
+        <div data-col="name" style="display: flex; align-items: center; ${namePadding}">
+          ${treePrefix}
           <input data-tip="${sentences(t("Name"), t("Click and type to change"))}" class="cultureName"
             value="${c.name}" autocorrect="off" spellcheck="false" />
           <span data-tip="${t("Regenerate culture name")}" class="icon-cw hiddenIcon" style="visibility: hidden"></span>
@@ -425,6 +542,9 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
         <div data-col="ancestry">
           <input data-tip="${sentences(t("Ancestry"), t("Culture ancestry or race"), t("Click and type to change"))}" class="cultureAncestry"
             value="${c.ancestry || ""}" autocorrect="off" spellcheck="false" />
+        </div>
+        <div data-col="parent">
+          <select data-tip="${t("Primary parent culture in the hierarchy tree")}" class="cultureParent">${getParentOptions(c)}</select>
         </div>
         <select data-tip="${sentences(t("Culture type"), t("Defines growth model"), t("Click to change"))}"
           class="cultureType" data-col="type">${getTypeOptions(c.type)}</select>
@@ -435,7 +555,7 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
         </div>
         <div data-col="cells">
           <span data-tip="${t("Number of cells")}" class="icon-check-empty"></span>
-          <div data-tip="${t("Number of cells")}" class="cultureCells">${c.cells}</div>
+          <div data-tip="${t("Number of cells")}" class="cultureCells">${displayCells}${isCollapsed ? ` (+${meta!.childCount})` : ""}</div>
         </div>
         <div data-col="expansionism">
           <span data-tip="${sentences(t("Culture expansionism"), t("Defines competitive size"))}" class="icon-resize-full"></span>
@@ -451,11 +571,11 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
         </div>
         <div data-col="area">
           <span data-tip="${t("Culture area")}" class="icon-map-o"></span>
-          <div data-tip="${t("Culture area")}" class="cultureArea">${si(area)} ${unit}</div>
+          <div data-tip="${t("Culture area")}" class="cultureArea">${si(displayArea)} ${unit}</div>
         </div>
         <div data-col="population">
-          <span data-tip="${populationTip}" class="icon-male"></span>
-          <div data-tip="${populationTip}" class="culturePopulation pointer">${si(population)}</div>
+          <span data-tip="${rowPopulationTip}" class="icon-male"></span>
+          <div data-tip="${rowPopulationTip}" class="culturePopulation pointer">${si(displayPopulation)}</div>
         </div>
         ${renderDevelopmentCell(c)}
         <div data-col="emblems">${getShapeOptions(Emblems.isDiversiform, c.shield)}</div>
@@ -464,6 +584,7 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
             value="${Tags.format(c.tags)}" autocorrect="off" spellcheck="false" />
         </div>
         ${noteIcon(t("Edit free text notes (legend)"))}
+        <span data-col="branch" data-tip="${t("Branch a new subculture from this culture")}" class="icon-fork cultureBranch"></span>
         <span data-col="locate" data-tip="${t("Locate on map")}" class="icon-target"></span>
         <span data-col="lock" data-tip="${t("Lock")}" class="icon-lock${c.lock ? "" : "-open"}"></span>
         <span data-col="remove" data-tip="${t("Remove")}" class="icon-trash-empty"></span>
@@ -513,6 +634,9 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
     .querySelectorAll("div > input.cultureDevelopment")
     .forEach($el => void $el.addEventListener("change", cultureChangeDevelopment));
   ensureEl("culturesBody")
+    .querySelectorAll("div > select.cultureParent")
+    .forEach($el => void $el.addEventListener("change", cultureChangeParent));
+  ensureEl("culturesBody")
     .querySelectorAll("div > select.cultureType")
     .forEach($el => void $el.addEventListener("change", cultureChangeType));
   ensureEl("culturesBody")
@@ -530,6 +654,12 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
   ensureEl("culturesBody")
     .querySelectorAll("div > span.icon-book")
     .forEach($el => void $el.addEventListener("click", editCultureNote));
+  ensureEl("culturesBody")
+    .querySelectorAll("div > span.cultureToggle")
+    .forEach($el => void $el.addEventListener("click", toggleParentCollapse));
+  ensureEl("culturesBody")
+    .querySelectorAll("div > span.cultureBranch")
+    .forEach($el => void $el.addEventListener("click", cultureBranchClick));
   ensureEl("culturesBody")
     .querySelectorAll("div > span.icon-target")
     .forEach($el => void $el.addEventListener("click", cultureHighlightElement));
@@ -550,6 +680,19 @@ function culturesEditorAddLines(view: TableView<Culture>): void {
     togglePercentageMode();
   }
   Dialog.update(dialogId, { width: "fit-content", position });
+}
+
+function getParentOptions(culture: Culture): string {
+  const currentParent = Cultures.getParent(culture.i);
+  const forbidden = new Set([culture.i, ...Cultures.getDescendants(culture.i)]);
+  const optionsHtml = [`<option value="0"${currentParent === 0 ? " selected" : ""}>${t("Top level")}</option>`];
+  for (const other of pack.cultures) {
+    if (!other.i || other.removed || forbidden.has(other.i)) continue;
+    optionsHtml.push(
+      `<option value="${other.i}"${currentParent === other.i ? " selected" : ""}>${escapeHtml(other.name)}</option>`
+    );
+  }
+  return optionsHtml.join("");
 }
 
 function getTypeOptions(type: string): string {
@@ -613,8 +756,9 @@ const cultureHighlightOn = debounce((event: HighlightSource) => {
   }
 
   const cultureId = highlightedId(event);
+  const pathTargetId = options.app?.cultures?.groupByClade ? Cultures.getRootCulture(cultureId) : cultureId;
   select("#cults")
-    .select(`#culture${cultureId}`)
+    .select(`#culture${pathTargetId}`)
     .raise()
     .transition(animate)
     .attr("stroke-width", 2.5)
@@ -625,6 +769,24 @@ const cultureHighlightOn = debounce((event: HighlightSource) => {
     .transition(animate)
     .attr("r", "6em")
     .attr("stroke", "#d0240f");
+
+  for (const descId of Cultures.getDescendants(cultureId)) {
+    if (!options.app?.cultures?.groupByClade) {
+      select("#cults")
+        .select(`#culture${descId}`)
+        .raise()
+        .transition(animate)
+        .attr("stroke-width", 1.4)
+        .attr("stroke-opacity", 0.85)
+        .attr("stroke", "#e87a4a");
+    }
+    select("#debug")
+      .select(`#cultureCenter${descId}`)
+      .raise()
+      .transition(animate)
+      .attr("r", "5em")
+      .attr("stroke", "#e87a4a");
+  }
 }, 200);
 
 function cultureHighlightOff(event: HighlightSource): void {
@@ -641,8 +803,26 @@ function cultureHighlightOff(event: HighlightSource): void {
   }
 
   const cultureId = highlightedId(event);
-  select("#cults").select(`#culture${cultureId}`).transition().attr("stroke-width", null).attr("stroke", null);
+  const pathTargetId = options.app?.cultures?.groupByClade ? Cultures.getRootCulture(cultureId) : cultureId;
+  select("#cults")
+    .select(`#culture${pathTargetId}`)
+    .transition()
+    .attr("stroke-width", null)
+    .attr("stroke-opacity", null)
+    .attr("stroke", null);
   select("#debug").select(`#cultureCenter${cultureId}`).transition().attr("r", "4em").attr("stroke", null);
+
+  for (const descId of Cultures.getDescendants(cultureId)) {
+    if (!options.app?.cultures?.groupByClade) {
+      select("#cults")
+        .select(`#culture${descId}`)
+        .transition()
+        .attr("stroke-width", null)
+        .attr("stroke-opacity", null)
+        .attr("stroke", null);
+    }
+    select("#debug").select(`#cultureCenter${descId}`).transition().attr("r", "4em").attr("stroke", null);
+  }
 }
 
 function cultureChangeColor(this: FillBoxElement): void {
@@ -716,6 +896,68 @@ function cultureChangeType(this: HTMLSelectElement): void {
   const type = this.value as (typeof pack.cultures)[number]["type"];
   pack.cultures[culture].type = type;
   recalculateCultures();
+}
+
+function cultureChangeParent(this: HTMLSelectElement): void {
+  const row = this.closest(".states") as HTMLElement;
+  const cultureId = +row.dataset.id!;
+  const nextParent = +this.value;
+  const existing = pack.cultures[cultureId]?.origins ?? [];
+  const secondary = existing.slice(1).filter((o): o is number => Boolean(o && o !== nextParent));
+  try {
+    Cultures.setOrigins(cultureId, nextParent ? [nextParent, ...secondary] : secondary.length ? secondary : [0]);
+  } catch (error) {
+    tip(errorText(error), false, "error");
+    culturesTable.refresh();
+    return;
+  }
+  recalculateCultures();
+  Layers.draw("cultures");
+  refreshCulturesEditor();
+}
+
+function toggleParentCollapse(this: HTMLElement): void {
+  const cultureId = +(this.closest(".states") as HTMLElement).dataset.id!;
+  if (collapsedParents.has(cultureId)) collapsedParents.delete(cultureId);
+  else collapsedParents.add(cultureId);
+  culturesTable.refresh();
+}
+
+function branchSubculture(parentId: number, mode?: SubcultureOptions["mode"]): number | null {
+  const created = Cultures.generateSubcultures(1, parentId, mode ? { mode } : undefined);
+  if (!created.length) {
+    tip(t("Not enough territory to place a new subculture"), false, "warn");
+    return null;
+  }
+  for (const burg of pack.burgs) {
+    if (burg?.i && !burg.removed) burg.culture = pack.cells.culture[burg.cell];
+  }
+  Layers.draw("cultures");
+  if (findEl(dialogId)) refreshCulturesEditor();
+  tip(t("Generated subculture: {{name}}", { name: pack.cultures[created[0]].name }), false, "success");
+  return created[0];
+}
+
+function cultureBranchClick(this: HTMLElement): void {
+  if (options.app.mode) return;
+  const cultureId = +(this.closest(".states") as HTMLElement).dataset.id!;
+  branchSubculture(cultureId);
+}
+
+function toggleTreeView(): void {
+  treeView = !treeView;
+  filterState.treeView = treeView;
+  dialogState.set(dialogId, "filters", filterState);
+  ensureEl("culturesTreeView").classList.toggle("pressed", treeView);
+  culturesTable.reset();
+}
+
+function toggleCladeView(): void {
+  options.app.cultures ??= { groupByClade: false };
+  options.app.cultures.groupByClade = !options.app.cultures.groupByClade;
+  Options.persist();
+  ensureEl("culturesCladeView").classList.toggle("pressed", options.app.cultures.groupByClade);
+  Layers.draw("cultures");
 }
 
 function cultureChangeBase(this: HTMLSelectElement): void {
@@ -976,16 +1218,35 @@ async function showHierarchy(): Promise<void> {
     data: pack.cultures,
     onNodeEnter: cultureHighlightOn,
     onNodeLeave: cultureHighlightOff,
+    onOriginsChanged: () => {
+      recalculateCultures();
+      if (findEl(dialogId)) refreshCulturesEditor();
+    },
+    onBranch: id => branchSubculture(id),
+    onMergeToParent: (id, parentId) => {
+      Cultures.merge(id, parentId);
+      Layers.draw("cultures");
+      if (findEl(dialogId)) refreshCulturesEditor();
+      tip(
+        t("Merged {{child}} into {{parent}}", {
+          child: pack.cultures[id]?.name || String(id),
+          parent: pack.cultures[parentId]?.name || String(parentId)
+        }),
+        false,
+        "success"
+      );
+      return true;
+    },
     getDescription,
     getShape
   });
 }
 
 function recalculateCultures(force?: boolean): void {
-  if (force || ensureEl<HTMLInputElement>("culturesAutoChange").checked) {
+  if (force || (findEl<HTMLInputElement>("culturesAutoChange")?.checked ?? false)) {
     Cultures.recalculate();
     Layers.draw("cultures");
-    refreshCulturesEditor();
+    if (findEl(dialogId)) refreshCulturesEditor();
   }
 }
 
@@ -1063,6 +1324,80 @@ function addCulture(this: SVGElement, event: MouseEvent): void {
   culturesTable.refresh();
 }
 
+function openSubculturesDialog(): void {
+  if (options.app.mode) return;
+  const parents = pack.cultures.filter(c => c.i && !c.removed);
+  if (!parents.length) {
+    tip(t("No cultures available to branch subcultures from"), false, "error");
+    return;
+  }
+
+  const subDialogId = "culturesSubculturesDialog";
+  Dialog.destroy(subDialogId);
+
+  const parentOptions = [
+    `<option value="0">${t("All cultures")}</option>`,
+    ...parents.map(c => `<option value="${c.i}">${escapeHtml(c.name)}</option>`)
+  ].join("");
+  const defaultCount = options.generation.cultures.subcultures || Math.min(6, Math.max(1, parents.length));
+
+  const html = /* html */ `<div id="${subDialogId}" class="dialog stable">
+    <div style="display: grid; grid-template-columns: auto 1fr; gap: 0.5em 0.8em; align-items: center; padding: 0.4em 0">
+      <label for="subculturesParent">${t("Parent culture")}:</label>
+      <select id="subculturesParent">${parentOptions}</select>
+      <label for="subculturesCount">${t("Subcultures")}:</label>
+      <input id="subculturesCount" type="number" min="0" max="50" step="1" value="${defaultCount}" />
+      <label for="subculturesMode">${t("Placement mode")}:</label>
+      <select id="subculturesMode">
+        <option value="branch" selected>${t("Branch beside parent")}</option>
+        <option value="split">${t("Split parent territory")}</option>
+      </select>
+      <label for="hybridsCount">${t("Borderland hybrids")}:</label>
+      <input id="hybridsCount" type="number" min="0" max="20" step="1" value="0" />
+    </div>
+  </div>`;
+
+  ensureEl("dialogs").insertAdjacentHTML("beforeend", html);
+  Dialog.open(subDialogId, {
+    title: t("Generate subcultures"),
+    width: "fit-content",
+    onClose: () => Dialog.destroy(subDialogId),
+    buttons: [
+      {
+        label: t("Generate"),
+        onClick: () => {
+          const parentId = +ensureEl<HTMLSelectElement>("subculturesParent").value;
+          const count = Math.max(
+            0,
+            Math.min(50, Math.round(+ensureEl<HTMLInputElement>("subculturesCount").value || 0))
+          );
+          const mode = ensureEl<HTMLSelectElement>("subculturesMode").value === "split" ? "split" : "branch";
+          const hybridsCount = Math.max(
+            0,
+            Math.min(20, Math.round(+ensureEl<HTMLInputElement>("hybridsCount").value || 0))
+          );
+          const created = count > 0 ? Cultures.generateSubcultures(count, parentId || undefined, { mode }) : [];
+          const createdHybrids = hybridsCount > 0 ? Cultures.generateHybrids(hybridsCount) : [];
+          const totalCreated = created.length + createdHybrids.length;
+          if (!totalCreated) {
+            tip(t("Not enough territory to place new subcultures"), false, "warn");
+            Dialog.close(subDialogId);
+            return;
+          }
+          for (const burg of pack.burgs) {
+            if (burg?.i && !burg.removed) burg.culture = pack.cells.culture[burg.cell];
+          }
+          Layers.draw("cultures");
+          refreshCulturesEditor();
+          tip(t("Generated subcultures: {{count}}", { count: totalCreated }), false, "success");
+          Dialog.close(subDialogId);
+        }
+      },
+      { label: t("Cancel"), onClick: () => Dialog.close(subDialogId) }
+    ]
+  });
+}
+
 function downloadCulturesCsv(): void {
   const unit = getAreaUnit("2");
   const headers = CSV_COLUMNS.map(column => (column === "Area" ? `Area ${unit}` : column));
@@ -1102,6 +1437,7 @@ function closeCulturesEditor(): void {
   select("#debug #cultureCenters").remove();
   if (options.app.mode === "addCulture") exitAddCultureMode();
   development = [];
+  Dialog.destroy("culturesSubculturesDialog");
   Dialog.destroy("culturesEditor");
 }
 

@@ -836,7 +836,7 @@ async function downloadGallery(): Promise<void> {
         .join("")}</div>`
     : "";
 
-  const FMG = `<a href="https://azgaar.github.io/Fantasy-Map-Generator" target="_blank">${t("Azgaar's Fantasy Map Generator")}</a>`;
+  const FMG = `<a href="https://github.com/FaqihMFaiz/Fantasy-Map-Generator" target="_blank">${t("Great Geopolitics Map Generator")}</a>`;
   const license = `<a target="_blank" href="https://github.com/Azgaar/Armoria#license">${t("the license")}</a>`;
   const html = /* html */ `<!DOCTYPE html>
     <html>

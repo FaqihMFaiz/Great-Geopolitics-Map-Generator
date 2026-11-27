@@ -158,6 +158,48 @@ const globeWorld = `Hill 1 60-70 22-38 20-80
   Mask 2 0 0 0
   Smooth 3 0 0 0`;
 
+const continentsAndArcs = `Hill 1 52-62 14-22 24-36
+  Hill 2 18-26 11-26 16-42
+  Hill 1 52-62 57-66 16-28
+  Hill 2 18-26 52-69 12-34
+  Multiply 0.42 land 0 0
+  Hill 3 4-7 11-25 16-40
+  Hill 3 4-7 53-68 12-32
+  Arc 1 42-52 24-56 20-24
+  Smooth 2 0 0 0
+  Arc 1 46-58 20-9 20-7
+  Pit 3-4 24-36 12-26 10-19
+  Arc 1 44-56 22-29 38-49
+  Pit 2-3 20-30 22-31 41-50
+  Arc 3-4 36-46 31-40 50-42
+  Arc 1-2 40-66 11-25 18-40
+  Arc 1-2 40-66 69-54 12-34
+  Arc 0.7 36-56 14-28 22-38
+  Arc 0.7 36-56 54-70 14-32
+  Arc 1 38-56 38-44 14-28
+  Pit 1-3 22-38 14-26 24-38
+  Pit 1-3 22-38 55-68 15-32
+  Trough 0.7 20-34 12-26 18-38
+  Trough 0.7 20-34 54-69 13-32
+  Pit 4-5 36-48 34-49 30-46
+  Pit 2-3 30-42 32-46 5-13
+  Arc 3-5 52-64 83-90 52-11
+  Arc 3-5 52-64 45-85 72-81
+  Arc 2-4 52-64 69-89 60-67
+  Arc 1 56-68 50-61 60-54
+  Arc 1 56-68 9-22 66-75
+  Arc 1 56-68 28-41 69-78
+  Pit 0-1 12-20 50-61 54-61
+  Pit 0-1 12-20 9-22 66-75
+  Pit 0-1 12-20 28-41 69-78
+  Arc 3-6 40-54 3-8 28-54
+  Arc 3-6 40-56 15-52 84-89
+  Arc 3-5 40-54 91-97 50-82
+  Arc 0-3 38-50 76-94 82-91
+  Smooth 3 0 0 0
+  Mask 4 0 0 0
+  Invert 0.35 x 0 0`;
+
 // all-ocean canvas for manual painting; probability 0 keeps it out of random rotation
 const blank = "Add 0 all 0 0";
 
@@ -184,7 +226,8 @@ export const heightmapTemplates: Record<string, HeightmapTemplate> = {
   oldWorld: { id: 12, name: "Old World", template: oldWorld, probability: 8 },
   fractious: { id: 13, name: "Fractious", template: fractious, probability: 3 },
   globeWorld: { id: 14, name: "Globe World", template: globeWorld, probability: 5 },
-  blank: { id: 15, name: "Blank", template: blank, probability: 0 }
+  blank: { id: 15, name: "Blank", template: blank, probability: 0 },
+  continentsAndArcs: { id: 16, name: "Continents & Arcs", template: continentsAndArcs, probability: 6 }
 };
 
 // temp legacy compatibility

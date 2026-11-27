@@ -108,6 +108,18 @@ const OPTION_BINDINGS: Record<string, OptionBinding> = {
     pin: "cultures",
     effect: syncCultures
   }),
+  subcultures: option({
+    read: o => o.generation.cultures.subcultures,
+    write: (o, value) => (o.generation.cultures.subcultures = value),
+    parse: Number,
+    pin: "subcultures"
+  }),
+  hybrids: option({
+    read: o => o.generation.cultures.hybrids,
+    write: (o, value) => (o.generation.cultures.hybrids = value),
+    parse: Number,
+    pin: "hybrids"
+  }),
   culturesSet: option({
     read: o => o.generation.cultures.set,
     write: (o, value) => {
@@ -295,6 +307,24 @@ const TEMPLATE = /* html */ `
       </td>
       <td>
         <input id="culturesOutput" data-option="cultures" type="number" min="1" />
+      </td>
+    </tr>
+    <tr data-tip="${t("Define how many regional subcultures should branch off from parent cultures")}">
+      <td>
+        <i data-locked="0" id="lock_subcultures" class="icon-lock-open"></i>
+      </td>
+      <td>${t("Subcultures")}</td>
+      <td colspan="2">
+        <slider-input id="subculturesNumber" data-option="subcultures" min="0" max="50" step="1"></slider-input>
+      </td>
+    </tr>
+    <tr data-tip="${t("Define how many borderland hybrid cultures should form along cultural frontiers")}">
+      <td>
+        <i data-locked="0" id="lock_hybrids" class="icon-lock-open"></i>
+      </td>
+      <td>${t("Hybrid cultures")}</td>
+      <td colspan="2">
+        <slider-input id="hybridsNumber" data-option="hybrids" min="0" max="20" step="1"></slider-input>
       </td>
     </tr>
     <tr data-tip="${t("Select a set of cultures to be used for names and cultures generation")}">

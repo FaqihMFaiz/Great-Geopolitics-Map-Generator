@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator)) are documented here.
+
+Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
+
+## [v0.1] — 2026-11-27
+
+![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
+
+![Provinces Editor with Economics, Goods, Trade Views and Exports](docs/images/v0.1-provinces-editor-economics.jpg)
+
+### What Changed from the Original Baazgar Fork
+
+#### 1. Branding & Fork Identity
+- Rebranded the application, window/splash titles, PWA manifest, JSON/PDF metadata, assistant context, About/Release Notes dialogs, and desktop updater to **Great Geopolitics Map Generator** (`v0.1` / package `0.1.0`), crediting both **Baazgar's Fantasy Map Generator** and **Azgaar's Fantasy Map Generator**.
+
+#### 2. Heightmap Generation & `Continents & Arcs` Template
+- Added a curved **Arc** heightmap primitive (`HeightmapGenerator.addArc()`) generating meandering island chains, varied island widths/lengths, asymmetric multi-lobe ridges, and coastal peninsula/bay spurs across 10K–100K+ cell densities.
+- Added the built-in **`Continents & Arcs`** heightmap template featuring two linked landmasses (evoking Afro-Eurasia with a Mediterranean/Suez-style bottleneck), a Greek-like segmented southern peninsula, Scandinavian-like fjords, two large offshore island complexes, multiple randomized archipelagos, and coastal pits.
+- Guaranteed placement and initial subculture branching for core Eurasian/East Asian/Mediterranean cultures (`Hantzu`, `Koryo`, `Yamoto`, `Romian`/`Roman`, `Angshire`, `Shwazen`/`Germanic`) alongside other generated cultures when using `Continents & Arcs`.
+
+#### 3. Hierarchical Subcultures, Curated Presets & Hybrid (Creole) Cultures
+- Enabled subcultures to spawn naturally by default (`subcultures: 8`) clustered inside parent kin territories before bordering foreign cultures.
+- Added curated regional subculture presets in `src/data/subculture-presets.ts` (e.g., `Yamoto` → Kanto/Kansai/Tohoku/Kyushu/Ryukyu; `Hantzu` → Wu/Shu/Hakka/Min/Zhongyuan; `Guantzu` → Guangfu/Taishan/Teochew/Yuehai; `Elladan`, `Keltan`, `Norse`, `Shwazen`, `Angshire`, `Romian`, `Koryo`, and more) with automatic Markov name fallback for custom/fantasy cultures or after presets are exhausted.
+- Expanded East Asian name bases (Japanese, Chinese, Cantonese) and regional `NAME_BASE_FAMILIES` groupings (`Romance`, `Germanic`, `Slavic`, `Celtic`, `Arabic/Berber`, `Turkic/Mongolic`, etc.) and fixed regional name bases missing cultural state titles.
+- Added multi-depth 3rd-tier dialect branching (`maxDepth`), parent-core protection radius (`"Branch beside parent"` vs. `"Split parent into subcultures"`), borderland **Creole / Hybrid cultures** (`origins: [cultureA, cultureB]`) with blended colors and averaged traits, locked subculture origin remapping on `Cultures.regenerate()`, and grandparent origin promotion when removing a culture.
+
+#### 4. Geopolitical & Kinship Mechanics
+- **State Expansion:** shared clade/parent kinship affinity lowers expansion costs into kin-culture cells.
+- **Cultural Friction & Diversity:** reduced instability/diversity penalties for related subcultures compared to unrelated foreign cultures.
+- **Religions:** clade-aware religion expansion and linked folk traditions across kin cultures.
+- **Diplomacy:** kinship relationship modifiers between states sharing cultural ancestry or clades.
+
+#### 5. Cultures Map Rendering, Editor & Interactive Tree
+- **Map Rendering:** distinct dashed/thinner internal borders between sibling/parent cultures vs. solid clade borders between unrelated clades, plus an **Individual Subcultures vs. Parent Clades** display toggle in Layers/Options.
+- **Cultures Editor:** added **Parent** column with inline reparenting, **Tree View / Group by Parent** (`└─` indentation with rolled-up clade area and population totals), and a one-click **Branch subculture** row action.
+- **Interactive Cultures Tree:** hovering a parent node highlights its entire clade on the map; added inline **Branch**, **Merge into parent**, and **Edit origins / Reparent** actions directly in the tree, plus a vertically scrollable `#hierarchyTree_scroll` viewport with pinned details footer.
+
+#### 6. Provinces Editor Multi-Mode Views, Detailed Goods, CSV & PDF Reports
+- **4 Viewing Modes:** added `General`, `Economics`, `Goods`, and `Trade` views in Provinces Editor backed by `setModeHiddenColumns()`.
+- **Detailed Goods & Trade Accounting:** added `Accounts.getProvinceTrade(provinceId)` (exports, imports, trade balance, and top partner provinces excluding intra-province deals) and `Accounts.getProvinceGoods(provinceId)` (units, base value, and rural vs. crafted breakdown per good plus deposit cells).
+- **Mode-Specific CSV Exports:** updated CSV export (`#provincesExport`) to output tailored columns and filenames per active view mode (`Provinces ...csv`, `Provinces <State> Economics ...csv`, `Provinces <State> Goods ...csv`, `Provinces <State> Trade ...csv`).
+- **Zero-Dependency PDF Reports:** added `#provincesExportPdf` (`src/services/io/pdf.ts`) generating multi-page Landscape A4 PDF 1.4 reports for the selected state filter and active view mode.
+
+#### 7. Performance & Smoothness
+- Rendered only active mode cells per row in Provinces Editor, cached per-province goods summaries (`provinceGoodsCache`) and cached cell development averages (`developmentDirty`), debounced search (`120 ms`), and replaced per-row listeners with delegated handlers.
+- Reused frozen `EMPTY_RURAL_OUTPUT` objects, streamed rural goods in `Accounts`, reused `addArc()` typed-array scratch buffers across all `Arc` template steps, maintained $O(1)$ eligible cell counts during subculture branching, added a 256-entry lookup table for PDF text widths, and enabled GPU compositing hints on `#hierarchyTree_viewbox`.

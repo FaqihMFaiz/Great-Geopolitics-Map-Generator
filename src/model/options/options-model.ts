@@ -94,7 +94,7 @@ class OptionsModel {
         template: "",
         resolveDepressionsSteps: 250,
         lakeElevationLimit: 20,
-        cultures: { limit: 12, set: "world", sizeVariety: 4, growthRate: 1 },
+        cultures: { limit: 12, subcultures: 8, hybrids: 2, set: "world", sizeVariety: 4, growthRate: 1 },
         states: { limit: 18, sizeVariety: 4, growthRate: 1 },
         provinces: { ratio: 20 },
         religions: { limit: 6 },
@@ -104,6 +104,7 @@ class OptionsModel {
         mode: null,
         notesPinned: false,
         emblems: { showAll: false, shape: "culture" },
+        cultures: { groupByClade: false },
         labels: { showAll: false },
         heightmapEditor: { renderOcean: false, showDrainage: false, allowErosion: true },
         performance: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "settled" }, // "speed"
@@ -259,8 +260,20 @@ class OptionsModel {
     states.growthRate = cultures.growthRate = growth;
 
     cultures.limit = Pins.rolls("cultures") ? gauss(12, 3, 5, 30) : Pins.valueOr("cultures", cultures.limit);
+    if (generation.template === "continentsAndArcs" && Pins.rolls("cultures")) {
+      cultures.limit = Math.max(cultures.limit, 10);
+    }
     cultures.set = Pins.rolls("culturesSet") ? this.randomCultureSet() : Pins.valueOr("culturesSet", cultures.set);
     this.capCultures();
+    cultures.subcultures = Pins.rolls("subcultures")
+      ? gauss(Math.max(4, Math.round(cultures.limit * 0.75)), 3, 2, 24)
+      : Pins.valueOr("subcultures", cultures.subcultures);
+    if (generation.template === "continentsAndArcs" && Pins.rolls("subcultures")) {
+      cultures.subcultures = Math.max(cultures.subcultures, 8);
+    }
+    cultures.hybrids = Pins.rolls("hybrids")
+      ? gauss(Math.min(4, Math.floor(cultures.limit / 5)), 1, 0, 6)
+      : Pins.valueOr("hybrids", cultures.hybrids);
 
     // keep the resolved seed, the active style preset and the user's definition sets
     const previous = options.map;

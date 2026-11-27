@@ -3,11 +3,13 @@ import { mean, median, quadtree, sum } from "d3";
 import { CULTURE_TYPES } from "@/data/culture-types";
 import { getInverseRelation, RELATIONS } from "@/data/diplomacy";
 import { EXPENSES, type Expense, noExpenses } from "@/data/expenses";
+import { getCanonicalNameBase } from "@/data/name-bases";
 import type { Label } from "@/model/annotations/labels-generator";
 import { Goods } from "@/model/economy/goods-generator";
 import { Pack } from "@/model/graph/pack-generator";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Emblems } from "@/model/political/emblems-generator";
+import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
 import { Tags } from "@/model/tags";
@@ -474,6 +476,13 @@ class StatesModule {
     const cellsFl = cells.fl;
     const packFeatures = pack.features;
     const biomeCostTable = pack.biomes.map(biome => biome.cost);
+    const cultureCount = cultures?.length ?? 0;
+    const cultureParent = new Uint16Array(cultureCount);
+    const cultureRoot = new Uint16Array(cultureCount);
+    for (let cid = 1; cid < cultureCount; cid++) {
+      cultureParent[cid] = Cultures.getParent(cid);
+      cultureRoot[cid] = Cultures.getRootCulture(cid);
+    }
 
     while (queue.length) {
       const priority = queue.peekValue() as number;
@@ -509,7 +518,25 @@ class StatesModule {
         const rEn = cellsR[en];
         const biomeEn = cellsBiome[en];
 
-        const cultureCost = culture === cellsCulture[en] ? -9 : 100;
+        const enCulture = cellsCulture[en];
+        let cultureCost: number;
+        if (culture === enCulture) {
+          cultureCost = -9;
+        } else if (
+          culture > 0 &&
+          enCulture > 0 &&
+          culture < cultureCount &&
+          enCulture < cultureCount &&
+          cultureRoot[culture] > 0 &&
+          cultureRoot[culture] === cultureRoot[enCulture]
+        ) {
+          const pA = cultureParent[culture];
+          const pB = cultureParent[enCulture];
+          const isCloseKin = pA === enCulture || pB === culture || (pA > 0 && pA === pB);
+          cultureCost = isCloseKin ? 20 : 45;
+        } else {
+          cultureCost = 100;
+        }
         const populationCost = hEn < 20 ? 0 : sEn ? (sEn < 20 ? 20 - sEn : 0) : 5000;
 
         // biomeCost
@@ -772,6 +799,12 @@ class StatesModule {
     const far = { Friendly: 1, Neutral: 12, Suspicion: 2, Unknown: 6 }; // relations to other
     const navals = { Neutral: 1, Suspicion: 2, Rival: 1, Unknown: 1 }; // relations of naval powers
 
+    const neibsKin = { Ally: 6, Friendly: 8, Neutral: 3, Suspicion: 4, Rival: 5 };
+    const neibsClade = { Ally: 3, Friendly: 5, Neutral: 3, Suspicion: 7, Rival: 6 };
+    const neibsOfNeibsKin = { Ally: 14, Friendly: 10, Neutral: 3, Suspicion: 1 };
+    const farKin = { Ally: 1, Friendly: 6, Neutral: 10, Suspicion: 1, Unknown: 3 };
+    const navalsKin = { Ally: 1, Friendly: 3, Neutral: 2, Suspicion: 1, Rival: 1 };
+
     states[0].economy.tariffs = [];
     valid.forEach(s => {
       s.diplomacy = new Array(states.length).fill("x"); // clear all relationships
@@ -820,10 +853,33 @@ class StatesModule {
         const neib = naval ? false : states[f].neighbors!.includes(t);
         const neibOfNeib = naval || neib ? false : states[f].neighbors!.some(n => states[n].neighbors!.includes(t));
 
-        let status = naval ? rw(navals) : neib ? rw(neibs) : neibOfNeib ? rw(neibsOfNeibs) : rw(far);
+        const kinship = Cultures.getKinship(states[f].culture, states[t].culture);
+        const neibsWeights = kinship === 0 || kinship === 1 ? neibsKin : kinship === 2 ? neibsClade : neibs;
+        const table = naval
+          ? kinship >= 0
+            ? navalsKin
+            : navals
+          : neib
+            ? neibsWeights
+            : neibOfNeib
+              ? kinship >= 0
+                ? neibsOfNeibsKin
+                : neibsOfNeibs
+              : kinship >= 0
+                ? farKin
+                : far;
+        let status = rw(table);
 
         // add Vassal
-        if (neib && P(0.8) && statePops[f] > popMean && statePops[t] < popMean && statePops[f] / statePops[t] > 2)
+        const vassalChance = kinship === 0 || kinship === 1 ? 0.9 : 0.8;
+        const vassalRatio = kinship === 0 || kinship === 1 ? 1.75 : 2;
+        if (
+          neib &&
+          P(vassalChance) &&
+          statePops[f] > popMean &&
+          statePops[t] < popMean &&
+          statePops[f] / statePops[t] > vassalRatio
+        )
           status = "Vassal";
         states[f].diplomacy![t] = status === "Vassal" ? "Suzerain" : status;
         states[t].diplomacy![f] = status;
@@ -1053,7 +1109,7 @@ class StatesModule {
       else s.form = s.type === "Naval" ? rw(naval) : rw(generic);
 
       const selectForm = (s: State, tier: number) => {
-        const base = pack.cultures[s.culture].base;
+        const base = getCanonicalNameBase(pack.cultures[s.culture].base);
 
         if (s.form === "Monarchy") {
           const form = monarchy[tier];
@@ -1214,13 +1270,23 @@ class StatesModule {
   getDiversity(state: State): number {
     const { cells, burgs } = pack;
     const religion = cells.religion?.[burgs[state.capital]?.cell ?? -1] || 0;
+    const frictionCache = new Map<number, number>();
+    const getCultureFriction = (cellCulture: number): number => {
+      if (cellCulture === state.culture) return 0;
+      const cached = frictionCache.get(cellCulture);
+      if (cached !== undefined) return cached;
+      const kinship = Cultures.getKinship(state.culture, cellCulture);
+      const friction = kinship === 1 ? 0.2 : kinship === 2 ? 0.45 : 1;
+      frictionCache.set(cellCulture, friction);
+      return friction;
+    };
     let people = 0;
     let strangers = 0;
     for (let i = 0; i < cells.i.length; i++) {
       if (cells.state[i] !== state.i) continue;
       const weight = (cells.pop[i] || 0) + (cells.burg[i] ? burgs[cells.burg[i]]?.population || 0 : 0);
       people += weight;
-      if (cells.culture[i] !== state.culture) strangers += weight / 2;
+      strangers += (weight / 2) * getCultureFriction(cells.culture[i]);
       if ((cells.religion?.[i] || 0) !== religion) strangers += weight / 2;
     }
     return people ? strangers / people : 0;

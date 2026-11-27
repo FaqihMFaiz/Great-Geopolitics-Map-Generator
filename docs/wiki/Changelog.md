@@ -1,3 +1,17 @@
+**[0.1.0](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.0) - 2026-11-27**:
+
+![Great Geopolitics Map Generator v0.1 — Cultures Editor & Interactive Cultures Tree](../images/v0.1-cultures-tree-and-editor.jpg)
+![Great Geopolitics Map Generator v0.1 — Provinces Editor Economics View](../images/v0.1-provinces-editor-economics.jpg)
+
+- Rebranded project to **Great Geopolitics Map Generator** v0.1 (fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), forked from [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator)) while preserving `.map` v1.157.0 compatibility
+- Added the curved `Arc` heightmap primitive and new `Continents & Arcs` template (Afro-Eurasian land bridge, Greek-like peninsula, Scandinavian-like fjords, varied random islands, and guaranteed core Eurasian/East Asian/Mediterranean cultures with subcultures)
+- Added procedural & curated subculture branching, 3rd-tier dialects, parent-core protection, borderland Creole hybrids, regional name-base families (including expanded Japanese, Chinese, Cantonese, and regional families), and fixed regional state titles
+- Enabled kin-clustered subculture spawning by default, locked origin remapping on regenerate, and child promotion to grandparent on culture removal
+- Added clade-aware geopolitical mechanics across state expansion affinity, reduced kinship cultural diversity penalties, clade-aware religion expansion & folk traditions, and diplomacy kinship modifiers
+- Upgraded Cultures rendering (dashed kin borders vs. solid clade borders and Individual vs. Clade view mode), Cultures Editor (Parent selector, Tree view with rolled-up clade stats, inline Branch action), and interactive Cultures Tree (clade hover highlights, Branch/Merge/Reparent actions, and vertical scroll viewport)
+- Upgraded Provinces Editor with `General`, `Economics`, `Goods`, and `Trade` views, detailed rural vs. crafted goods accounting, inter-province trade accounting, mode-specific CSV downloads, and multi-page PDF report export
+- Optimized Provinces Editor rendering/sorting/search, rural goods streaming, heightmap `addArc` scratch buffers, subculture eligibility tracking, PDF generation, and Culture Tree scrolling
+
 ## Bazgaars upstream sync — 2026-11-10
 
 - Updated to upstream v1.157.0 and its latest fixes, including the economy and development rework.

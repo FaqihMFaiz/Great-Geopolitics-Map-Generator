@@ -248,7 +248,7 @@ function confirmOnClose(window: BrowserWindow): void {
         defaultId: 1,
         cancelId: 1,
         title: "Quit",
-        message: "Quit the Fantasy Map Generator?",
+        message: "Quit Great Geopolitics Map Generator?",
         detail: "The map is autosaved to the app storage, but save it to a file to be safe"
       })
       .then(({ response }) => {

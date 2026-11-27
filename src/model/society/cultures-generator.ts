@@ -1,7 +1,9 @@
-import { max, quadtree, range } from "d3";
+import { color as d3Color, interpolateRgb, max, quadtree, range } from "d3";
 import { CULTURE_SETS } from "@/data/culture-sets";
 import { CULTURE_TYPES, type CultureType, DEFAULT_CULTURE_TYPE } from "@/data/culture-types";
 import { DEFAULT_DEVELOPMENT } from "@/data/development";
+import { NAME_BASE_DIALECT_FAMILIES, NAME_BASE_FAMILIES } from "@/data/name-bases";
+import { getSubculturePresets, type SubculturePreset } from "@/data/subculture-presets";
 import { Goods } from "@/model/economy/goods-generator";
 import { Pack } from "@/model/graph/pack-generator";
 import { Emblems } from "@/model/political/emblems-generator";
@@ -10,7 +12,7 @@ import { Population } from "@/model/society/population-generator";
 import type { Emblem } from "@/types/emblems";
 import type { PackedGraph } from "@/types/packed-graph";
 import { Dialog } from "@/ui/dialog/dialog";
-import { getColors, getRandomColor, requireColor } from "@/utils/color-utils";
+import { getColors, getMixedColor, getRandomColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
 import { t } from "@/utils/i18n";
 import { abbreviate } from "@/utils/language-utils";
@@ -45,6 +47,12 @@ export interface Culture {
   note?: string;
   tags?: string[];
 }
+
+export type SubcultureOptions = {
+  mode?: "branch" | "split";
+  deepBranchChance?: number;
+  maxDepth?: number;
+};
 
 /** A random culture's level by name, 15–42: drawing a number would shift the random sequence */
 function getNameDevelopment(name: string): number {
@@ -1253,6 +1261,7 @@ class CulturesGenerator {
       }
     }
 
+    const prioritizeCore = options.generation.template === "continentsAndArcs";
     const selectCultures = (culturesNumber: number): Culture[] => {
       const defaultCultures = this.getDefault(culturesNumber);
       const cultures: Culture[] = [];
@@ -1260,6 +1269,19 @@ class CulturesGenerator {
       pack.cultures?.forEach(culture => {
         if (culture.lock && !culture.removed) cultures.push(culture);
       });
+
+      if (prioritizeCore) {
+        const pickedNames = new Set(cultures.map(c => c.name));
+        for (let idx = defaultCultures.length - 1; idx >= 0; idx--) {
+          if (cultures.length >= culturesNumber) break;
+          const candidate = defaultCultures[idx];
+          if (this.isCoreContinentsAndArcsCulture(candidate.name) && !pickedNames.has(candidate.name)) {
+            cultures.push(candidate as Culture);
+            pickedNames.add(candidate.name);
+            defaultCultures.splice(idx, 1);
+          }
+        }
+      }
 
       if (!cultures.length) {
         if (culturesNumber === defaultCultures.length) return defaultCultures as Culture[];
@@ -1278,7 +1300,23 @@ class CulturesGenerator {
       return cultures;
     };
 
+    const previousCultures = pack.cultures;
     const cultures = selectCultures(count);
+    const lockedIdMap = new Map<number, number>();
+    cultures.forEach((c: Culture, i: number) => {
+      if (c.lock && c.i) lockedIdMap.set(c.i, i + 1);
+    });
+    const resolveKeptOrigin = (oldOriginId: number): number => {
+      let cur = oldOriginId;
+      const seen = new Set<number>();
+      while (cur > 0 && !seen.has(cur)) {
+        const keptId = lockedIdMap.get(cur);
+        if (keptId !== undefined) return keptId;
+        seen.add(cur);
+        cur = previousCultures?.[cur]?.origins?.[0] ?? 0;
+      }
+      return 0;
+    };
     pack.cultures = cultures;
     const centers = quadtree<[number, number]>();
     const colors = getColors(count);
@@ -1303,34 +1341,6 @@ class CulturesGenerator {
       return cellId;
     };
 
-    // set culture type based on culture center position
-    const defineCultureType = (i: number) => {
-      if (this.cells.h[i] < 70 && [1, 2, 4].includes(this.cells.biome[i])) return "Nomadic"; // high penalty in forest biomes and near coastline
-      if (this.cells.h[i] > 50) return "Highland"; // no penalty for hills and mountains, high for other elevations
-      const f = pack.features[this.cells.f[this.cells.haven[i]]]; // opposite feature
-      if (f.type === "lake" && f.cells > 5) return "Lake"; // low water cross penalty and high for growth not along coastline
-      if (
-        (this.cells.harbor[i] && f.type !== "lake" && P(0.1)) ||
-        (this.cells.harbor[i] === 1 && P(0.6)) ||
-        (pack.features[this.cells.f[i]].subtype === "isle" && P(0.4))
-      )
-        return "Naval"; // low water cross penalty and high for non-along-coastline growth
-      if (this.cells.r[i] && this.cells.fl[i] > 100) return "River"; // no River cross penalty, penalty for non-River growth
-      if (this.cells.t[i] > 2 && [3, 7, 8, 9, 10, 12].includes(this.cells.biome[i])) return "Hunting"; // high penalty in non-native biomes
-      return DEFAULT_CULTURE_TYPE;
-    };
-
-    const defineCultureExpansionism = (type: CultureType) => {
-      let base = 1; // Generic
-      if (type === "Lake") base = 0.8;
-      else if (type === "Naval") base = 1.5;
-      else if (type === "River") base = 0.9;
-      else if (type === "Nomadic") base = 1.5;
-      else if (type === "Hunting") base = 0.7;
-      else if (type === "Highland") base = 1.2;
-      return rn(((Math.random() * options.generation.cultures.sizeVariety) / 2 + 1) * base, 1);
-    };
-
     cultures.forEach((c: Culture, i: number) => {
       const newId = i + 1;
 
@@ -1344,6 +1354,10 @@ class CulturesGenerator {
         }
 
         c.i = newId;
+        const remapped = (c.origins ?? [])
+          .map(origin => (origin ? resolveKeptOrigin(origin) : 0))
+          .filter(origin => origin > 0 && origin !== newId);
+        c.origins = remapped.length ? [...new Set(remapped)] : [0];
         return;
       }
 
@@ -1356,8 +1370,8 @@ class CulturesGenerator {
       delete c.odd;
       delete c.sort;
       c.color = colors[i];
-      c.type = defineCultureType(center);
-      c.expansionism = defineCultureExpansionism(c.type);
+      c.type = this.defineCultureType(center);
+      c.expansionism = this.defineCultureExpansionism(c.type);
       c.development ??= DEFAULT_DEVELOPMENT;
       c.origins = [0];
       c.code = abbreviate(c.name, codes);
@@ -1389,6 +1403,654 @@ class CulturesGenerator {
     cultures.forEach((c: Culture) => {
       c.base = c.base % Names.nameBases.length;
     });
+  }
+
+  private defineCultureType(i: number): CultureType {
+    if (this.cells.h[i] < 70 && [1, 2, 4].includes(this.cells.biome[i])) return "Nomadic";
+    if (this.cells.h[i] > 50) return "Highland";
+    const f = pack.features[this.cells.f[this.cells.haven[i]]];
+    if (f?.type === "lake" && f.cells > 5) return "Lake";
+    if (
+      (this.cells.harbor[i] && f?.type !== "lake" && P(0.1)) ||
+      (this.cells.harbor[i] === 1 && P(0.6)) ||
+      (pack.features[this.cells.f[i]]?.subtype === "isle" && P(0.4))
+    )
+      return "Naval";
+    if (this.cells.r[i] && this.cells.fl[i] > 100) return "River";
+    if (this.cells.t[i] > 2 && [3, 7, 8, 9, 10, 12].includes(this.cells.biome[i])) return "Hunting";
+    return DEFAULT_CULTURE_TYPE;
+  }
+
+  private defineCultureExpansionism(type: CultureType): number {
+    let base = 1;
+    if (type === "Lake") base = 0.8;
+    else if (type === "Naval") base = 1.5;
+    else if (type === "River") base = 0.9;
+    else if (type === "Nomadic") base = 1.5;
+    else if (type === "Hunting") base = 0.7;
+    else if (type === "Highland") base = 1.2;
+    return rn(((Math.random() * options.generation.cultures.sizeVariety) / 2 + 1) * base, 1);
+  }
+
+  /** Primary parent culture id from the culture tree (`origins[0]`), or `0` for top-level / wildlands */
+  getParent(cultureId: number): number {
+    const culture = pack?.cultures?.[cultureId];
+    if (!culture?.i || culture.removed) return 0;
+    const parentId = culture.origins?.[0] ?? 0;
+    if (!parentId || parentId === cultureId) return 0;
+    const parent = pack?.cultures?.[parentId];
+    return parent?.i && !parent.removed ? parentId : 0;
+  }
+
+  /** Top-level ancestor culture id in the culture tree (`0` for wildlands or missing culture) */
+  getRootCulture(cultureId: number): number {
+    const culture = pack?.cultures?.[cultureId];
+    if (!culture?.i || culture.removed) return 0;
+    let cur = cultureId;
+    const seen = new Set<number>([cur]);
+    while (true) {
+      const parentId = this.getParent(cur);
+      if (!parentId || seen.has(parentId)) return cur;
+      seen.add(parentId);
+      cur = parentId;
+    }
+  }
+
+  /** Direct living child subcultures of `parentId` in the culture tree */
+  getSubcultures(parentId: number): Culture[] {
+    if (!parentId) return [];
+    return pack.cultures.filter(c => Boolean(c?.i && !c.removed && this.getParent(c.i) === parentId));
+  }
+
+  /** Living sibling culture ids sharing the same primary parent in the culture tree */
+  getSiblings(cultureId: number): number[] {
+    const parentId = this.getParent(cultureId);
+    if (!parentId) return [];
+    return this.getSubcultures(parentId)
+      .map(c => c.i)
+      .filter(id => id !== cultureId);
+  }
+
+  /** Depth of a living culture in the primary culture tree (0 = top-level, 1 = subculture, 2+ = deeper dialect) */
+  getDepth(cultureId: number): number {
+    const culture = pack?.cultures?.[cultureId];
+    if (!culture?.i || culture.removed) return 0;
+    let depth = 0;
+    let cur = cultureId;
+    const seen = new Set<number>([cur]);
+    while (true) {
+      const parentId = this.getParent(cur);
+      if (!parentId || seen.has(parentId)) return depth;
+      seen.add(parentId);
+      cur = parentId;
+      depth++;
+    }
+  }
+
+  /** All living descendant culture ids beneath `cultureId` in the primary culture tree */
+  getDescendants(cultureId: number): number[] {
+    if (!cultureId || !pack?.cultures?.[cultureId] || pack.cultures[cultureId].removed) return [];
+    const descendants: number[] = [];
+    const seen = new Set<number>([cultureId]);
+    const queue = [cultureId];
+    for (let head = 0; head < queue.length; head++) {
+      const cur = queue[head];
+      for (const child of this.getSubcultures(cur)) {
+        if (seen.has(child.i)) continue;
+        seen.add(child.i);
+        descendants.push(child.i);
+        queue.push(child.i);
+      }
+    }
+    return descendants;
+  }
+
+  private getOriginRoots(cultureId: number): number[] {
+    const culture = pack?.cultures?.[cultureId];
+    if (!culture?.i || culture.removed) return [];
+    const roots = new Set<number>();
+    const root = this.getRootCulture(cultureId);
+    if (root) roots.add(root);
+    for (const origin of culture.origins ?? []) {
+      if (origin && origin > 0) {
+        const originRoot = this.getRootCulture(origin);
+        if (originRoot) roots.add(originRoot);
+      }
+    }
+    return [...roots];
+  }
+
+  /** True when two living cultures belong to the same lineage in the culture tree */
+  areRelated(a: number, b: number): boolean {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const cultureA = pack?.cultures?.[a];
+    const cultureB = pack?.cultures?.[b];
+    if (!cultureA?.i || !cultureB?.i || cultureA.removed || cultureB.removed) return false;
+    if (cultureA.origins?.includes(b) || cultureB.origins?.includes(a)) return true;
+    const rootsA = this.getOriginRoots(a);
+    const rootsB = new Set(this.getOriginRoots(b));
+    return rootsA.some(r => rootsB.has(r));
+  }
+
+  /** Kinship tier between two cultures: 0 same, 1 parent/child/sibling, 2 same clade, -1 unrelated */
+  getKinship(a: number, b: number): -1 | 0 | 1 | 2 {
+    if (!a || !b) return -1;
+    if (a === b) return 0;
+    const cultureA = pack?.cultures?.[a];
+    const cultureB = pack?.cultures?.[b];
+    if (!cultureA?.i || !cultureB?.i || cultureA.removed || cultureB.removed) return -1;
+    const parentA = this.getParent(a);
+    const parentB = this.getParent(b);
+    if (
+      parentA === b ||
+      parentB === a ||
+      (parentA > 0 && parentA === parentB) ||
+      cultureA.origins?.includes(b) ||
+      cultureB.origins?.includes(a)
+    )
+      return 1;
+    return this.areRelated(a, b) ? 2 : -1;
+  }
+
+  private pickSubcultureBase(parentBase: number, usedBases: Set<number>): number {
+    const dialect = NAME_BASE_DIALECT_FAMILIES.find(group => group.includes(parentBase));
+    if (dialect) {
+      const valid = dialect.filter(id => id < Names.nameBases.length);
+      const unused = valid.filter(id => id !== parentBase && !usedBases.has(id));
+      if (unused.length && P(0.8)) return unused[rand(unused.length - 1)];
+      if (valid.length > 1 && P(0.6)) return valid[rand(valid.length - 1)];
+    }
+
+    const family = NAME_BASE_FAMILIES.find(group => group.includes(parentBase));
+    if (!family) return parentBase;
+    const valid = family.filter(id => id < Names.nameBases.length);
+    const unused = valid.filter(id => id !== parentBase && !usedBases.has(id));
+    if (unused.length && P(0.55)) return unused[rand(unused.length - 1)];
+    if (valid.length > 1 && P(0.35)) return valid[rand(valid.length - 1)];
+    return parentBase;
+  }
+
+  /** Hop distance inside same-clade cells from the nearest unrelated-culture border (`-1` if isolated) */
+  private computeForeignBorderDistance(): Int16Array {
+    const { cells } = pack;
+    const dist = new Int16Array(cells.i.length).fill(-1);
+    const queue: number[] = [];
+
+    for (const cell of cells.i) {
+      const owner = cells.culture[cell];
+      if (!owner || cells.s[cell] <= 0) continue;
+      for (const neib of cells.c[cell]) {
+        const neibOwner = cells.culture[neib];
+        if (neibOwner > 0 && !this.areRelated(owner, neibOwner)) {
+          dist[cell] = 0;
+          queue.push(cell);
+          break;
+        }
+      }
+    }
+
+    for (let head = 0; head < queue.length; head++) {
+      const q = queue[head];
+      const nextDist = dist[q] + 1;
+      const owner = cells.culture[q];
+      for (const neib of cells.c[q]) {
+        if (dist[neib] !== -1) continue;
+        const neibOwner = cells.culture[neib];
+        if (neibOwner > 0 && cells.s[neib] > 0 && this.areRelated(owner, neibOwner)) {
+          dist[neib] = nextDist;
+          queue.push(neib);
+        }
+      }
+    }
+
+    return dist;
+  }
+
+  private isCoreContinentsAndArcsCulture(name: string): boolean {
+    return (
+      name === "Hantzu" ||
+      name === "Koryo" ||
+      name === "Yamoto" ||
+      name === "Romian" ||
+      name === "Roman" ||
+      name === "Angshire" ||
+      name === "Shwazen" ||
+      name === "Germanic"
+    );
+  }
+
+  /** Branch regional subcultures inside existing culture territories and expand them. Returns created ids */
+  generateSubcultures(
+    count = options.generation.cultures.subcultures,
+    parentId?: number,
+    opts?: SubcultureOptions
+  ): number[] {
+    if (count < 1) return [];
+    if (parentId !== undefined) {
+      if (!parentId) throw new Error("Wildlands cannot have subcultures");
+      this.living(parentId);
+    }
+
+    const mode = opts?.mode ?? "branch";
+    const deepBranchChance = opts?.deepBranchChance ?? 0.22;
+    const maxDepth = opts?.maxDepth ?? 3;
+
+    this.cells = pack.cells;
+    const { cells, cultures } = pack;
+    const centers = quadtree<[number, number]>();
+    const usedCenters = new Set<number>();
+    const usedNames = new Set<string>();
+    const codes: string[] = [];
+    const cellsByCulture = new Map<number, number[]>();
+    const eligibleCounts = new Map<number, number>();
+
+    for (const culture of cultures) {
+      if (!culture.i || culture.removed) continue;
+      usedNames.add(culture.name);
+      if (culture.code) codes.push(culture.code);
+      if (culture.center !== undefined) {
+        usedCenters.add(culture.center);
+        centers.add(cells.p[culture.center]);
+      }
+      cellsByCulture.set(culture.i, []);
+      eligibleCounts.set(culture.i, 0);
+    }
+
+    const rebuildTerritories = () => {
+      for (const c of cultures) {
+        if (c?.i && !c.removed) {
+          if (!cellsByCulture.has(c.i)) cellsByCulture.set(c.i, []);
+          eligibleCounts.set(c.i, 0);
+        }
+      }
+      for (const list of cellsByCulture.values()) list.length = 0;
+      for (const cell of cells.i) {
+        const owner = cells.culture[cell];
+        if (owner && cells.s[cell] > 0 && !usedCenters.has(cell)) {
+          cellsByCulture.get(owner)?.push(cell);
+          eligibleCounts.set(owner, (eligibleCounts.get(owner) || 0) + 1);
+        }
+      }
+    };
+    rebuildTerritories();
+
+    const minCellsRequired = parentId !== undefined ? 4 : 12;
+    const prioritizeCore = parentId === undefined && options.generation.template === "continentsAndArcs";
+    const cellFloor = (c: Culture) =>
+      prioritizeCore && this.isCoreContinentsAndArcsCulture(c.name) ? 4 : minCellsRequired;
+    const subMinCellsRequired = Math.max(minCellsRequired, 16);
+    const sMax = (max(cells.s) as number) || 1;
+    let foreignDist = this.computeForeignBorderDistance();
+    const usedBases = new Map<number, Set<number>>();
+    const approxStep = Math.sqrt((options.map.graph.width * options.map.graph.height) / Math.max(cells.i.length, 1));
+    const baseSpacing = (options.map.graph.width + options.map.graph.height) / 2 / Math.max(cultures.length + count, 8);
+    const created: number[] = [];
+    let batchParentId = 0;
+    let batchRemaining = 0;
+    const midExpandAt =
+      parentId === undefined &&
+      count >= 6 &&
+      deepBranchChance > 0 &&
+      maxDepth >= 3 &&
+      !cultures.some(c => c.i && !c.removed && this.getParent(c.i) > 0)
+        ? Math.ceil(count * 0.7)
+        : 0;
+
+    const eligibleCount = (id: number) => eligibleCounts.get(id) ?? 0;
+    const eligibleCells = (id: number) => (cellsByCulture.get(id) ?? []).filter(c => !usedCenters.has(c));
+
+    const pickWeighted = (pool: Culture[]): Culture => {
+      const weights = pool.map(c => eligibleCount(c.i));
+      const totalWeight = weights.reduce((a, b) => a + b, 0);
+      let roll = Math.random() * totalWeight;
+      for (let i = 0; i < pool.length; i++) {
+        roll -= weights[i];
+        if (roll <= 0) return pool[i];
+      }
+      return pool[pool.length - 1];
+    };
+
+    const pickParent = (remaining: number): Culture | undefined => {
+      if (parentId !== undefined) {
+        return eligibleCount(parentId) >= minCellsRequired ? cultures[parentId] : undefined;
+      }
+      if (
+        batchParentId &&
+        batchRemaining > 0 &&
+        this.getDepth(batchParentId) < maxDepth - 1 &&
+        eligibleCount(batchParentId) >= cellFloor(cultures[batchParentId])
+      ) {
+        batchRemaining--;
+        return cultures[batchParentId];
+      }
+      const eligible = cultures.filter(
+        c => c.i && !c.removed && !c.lock && this.getDepth(c.i) < maxDepth - 1 && eligibleCount(c.i) >= cellFloor(c)
+      );
+      if (!eligible.length) return undefined;
+      if (prioritizeCore) {
+        const unbranchedCore = eligible.filter(
+          c =>
+            this.getDepth(c.i) === 0 && this.isCoreContinentsAndArcsCulture(c.name) && !this.getSubcultures(c.i).length
+        );
+        if (unbranchedCore.length) {
+          batchParentId = 0;
+          batchRemaining = 0;
+          return pickWeighted(unbranchedCore);
+        }
+      }
+      const topLevel = eligible.filter(c => this.getDepth(c.i) === 0);
+      const subEligible = eligible.filter(c => this.getDepth(c.i) > 0 && eligibleCount(c.i) >= subMinCellsRequired);
+      const useSub = subEligible.length > 0 && (!topLevel.length || P(deepBranchChance));
+      const pool = useSub ? subEligible : topLevel.length ? topLevel : eligible;
+      const chosen = pickWeighted(pool);
+      const chosenFloor = cellFloor(chosen);
+      const maxBatch = useSub
+        ? Math.max(1, Math.min(2, Math.floor(eligibleCount(chosen.i) / subMinCellsRequired)))
+        : Math.max(2, Math.min(4, Math.floor(eligibleCount(chosen.i) / chosenFloor)));
+      batchParentId = chosen.i;
+      batchRemaining = Math.min(remaining - 1, maxBatch - 1);
+      return chosen;
+    };
+
+    for (let step = 0; step < count; step++) {
+      if (midExpandAt && step === midExpandAt && created.length) {
+        this.expand();
+        rebuildTerritories();
+        foreignDist = this.computeForeignBorderDistance();
+        batchParentId = 0;
+        batchRemaining = 0;
+      }
+
+      const parent = pickParent(count - step);
+      if (!parent) break;
+      const parentCells = eligibleCells(parent.i);
+      if (parentCells.length < cellFloor(parent)) break;
+
+      const parentCenter = parent.center ?? parentCells[0];
+      const [px, py] = cells.p[parentCenter];
+      const parentFeature = cells.f[parentCenter];
+      const parentBiome = cells.biome[parentCenter];
+
+      const unusedPresets = getSubculturePresets(parent.name).filter(p => !usedNames.has(p.name));
+      const preset: SubculturePreset | undefined = unusedPresets.length
+        ? unusedPresets[rand(unusedPresets.length - 1)]
+        : undefined;
+
+      const siblings = this.getSubcultures(parent.i);
+      const siblingPoints = siblings.flatMap(s => (s.center !== undefined ? [cells.p[s.center]] : []));
+      const targetSpacing = minmax(
+        (Math.sqrt(parentCells.length) * approxStep) / Math.max(2, Math.sqrt(siblings.length + 2)),
+        approxStep * 1.6,
+        Math.max(approxStep * 2, baseSpacing * 1.4)
+      );
+      const coreRadius =
+        mode === "branch"
+          ? Math.max(approxStep * 1.5, Math.min(targetSpacing * 0.85, Math.sqrt(parentCells.length) * approxStep * 0.3))
+          : 0;
+      const hasOuterCell =
+        mode === "branch" &&
+        parentCells.some(cell => Math.hypot(cells.p[cell][0] - px, cells.p[cell][1] - py) >= coreRadius);
+
+      const ranked = parentCells
+        .map(cell => {
+          const [cx, cy] = cells.p[cell];
+          const fd = foreignDist[cell] < 0 ? 99 : foreignDist[cell];
+          const interiorWeight = fd === 0 ? 0.18 : fd === 1 ? 0.75 : Math.min(3.5, 1.4 + fd * 0.45);
+          const parentDist = Math.hypot(cx - px, cy - py);
+
+          let minDist = parentDist;
+          if (siblingPoints.length) {
+            minDist = Infinity;
+            for (const [sx, sy] of siblingPoints) {
+              const d = Math.hypot(cx - sx, cy - sy);
+              if (d < minDist) minDist = d;
+            }
+          }
+          const ideal = targetSpacing * (siblingPoints.length ? 1.35 : 1.4);
+          const spread = targetSpacing * (siblingPoints.length ? 0.9 : 1.1);
+          const peak = siblingPoints.length ? 4.5 : 3.0;
+          const adjacencyWeight = 1 + peak * Math.exp(-(((minDist - ideal) / spread) ** 2));
+
+          const nicheWeight =
+            (cells.f[cell] !== parentFeature ? 1.35 : 1) * (cells.biome[cell] !== parentBiome ? 1.2 : 1);
+          const corePenalty = mode === "branch" && hasOuterCell && parentDist < coreRadius ? 0.05 : 1;
+          let presetBonus = 1;
+          if (preset) {
+            if (preset.biomes?.includes(cells.biome[cell])) presetBonus *= 1.4;
+            if (preset.coastal && cells.harbor[cell]) presetBonus *= 1.4;
+            if (preset.highland && cells.h[cell] >= 50) presetBonus *= 1.4;
+          }
+          return {
+            cell,
+            score:
+              interiorWeight *
+              adjacencyWeight *
+              nicheWeight *
+              corePenalty *
+              presetBonus *
+              (1 + 0.5 * (cells.s[cell] / sMax))
+          };
+        })
+        .sort((a, b) => b.score - a.score);
+
+      const topSpan = Math.max(0, Math.floor(ranked.length / 5));
+      let center = ranked[0].cell;
+      let spacing = Math.min(baseSpacing, targetSpacing * 0.9);
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const candidate = ranked[biased(0, topSpan, 5)].cell;
+        const [x, y] = cells.p[candidate];
+        if (!centers.find(x, y, spacing)) {
+          center = candidate;
+          break;
+        }
+        spacing *= 0.85;
+      }
+
+      usedCenters.add(center);
+      const centerOwner = cells.culture[center];
+      if (centerOwner) eligibleCounts.set(centerOwner, Math.max(0, (eligibleCounts.get(centerOwner) || 0) - 1));
+      centers.add(cells.p[center]);
+
+      const parentBases = usedBases.get(parent.i) ?? new Set<number>();
+      usedBases.set(parent.i, parentBases);
+      const base =
+        preset?.base !== undefined && preset.base < Names.nameBases.length
+          ? preset.base
+          : this.pickSubcultureBase(parent.base, parentBases) % Names.nameBases.length;
+      parentBases.add(base);
+
+      let name = preset ? preset.name : Names.getBase(base, 5, 9, "");
+      if (!preset) {
+        for (let t = 0; t < 15 && usedNames.has(name); t++) name = Names.getBase(base, 5, 9, "");
+      }
+      if (usedNames.has(name)) name = `${name} ${created.length + 1}`;
+      usedNames.add(name);
+
+      const code = abbreviate(name, codes);
+      codes.push(code);
+
+      const canAdoptPresetType = (presetType: CultureType | undefined, cell: number): boolean => {
+        if (!presetType) return false;
+        if (presetType === "Highland") return cells.h[cell] >= 50;
+        if (presetType === "Naval") return Boolean(cells.harbor[cell]) || cells.t[cell] === 1;
+        if (presetType === "Lake") return pack.features[cells.f[cells.haven[cell]]]?.type === "lake";
+        if (presetType === "River") return Boolean(cells.r[cell]);
+        if (presetType === "Nomadic") return cells.h[cell] < 70 && [1, 2, 4].includes(cells.biome[cell]);
+        return true;
+      };
+      const type = canAdoptPresetType(preset?.type, center) ? preset!.type! : this.defineCultureType(center);
+      const color = getMixedColor(parent.color || getRandomColor(), 0.28, (Math.random() - 0.5) * 0.5);
+      const expansionism = rn(minmax((parent.expansionism ?? 1) * (0.45 + Math.random() * 0.35), 0.4, 2.0), 1);
+      const development = minmax((parent.development ?? DEFAULT_DEVELOPMENT) + rand(-5, 5), 1, 100);
+      const shield = Emblems.shape === "random" ? this.getRandomShield() : parent.shield;
+
+      const id = cultures.length;
+      const subculture: Culture = {
+        name,
+        i: id,
+        base,
+        shield,
+        center,
+        color,
+        type,
+        expansionism,
+        development,
+        origins: [parent.i],
+        code,
+        tags: []
+      };
+      if (parent.ancestry) subculture.ancestry = parent.ancestry;
+
+      cultures.push(subculture);
+      cells.culture[center] = id;
+      created.push(id);
+    }
+
+    if (created.length) this.expand();
+    return created;
+  }
+
+  /** Spawn rare borderland hybrid (creole) cultures along frontiers between unrelated cultures. Returns created ids */
+  generateHybrids(count = options.generation.cultures.hybrids): number[] {
+    if (count < 1) return [];
+    this.cells = pack.cells;
+    const { cells, cultures } = pack;
+    const centers = quadtree<[number, number]>();
+    const usedCenters = new Set<number>();
+    const usedNames = new Set<string>();
+    const codes: string[] = [];
+    const existingPairs = new Set<string>();
+
+    for (const culture of cultures) {
+      if (!culture.i || culture.removed) continue;
+      usedNames.add(culture.name);
+      if (culture.code) codes.push(culture.code);
+      if (culture.center !== undefined) {
+        usedCenters.add(culture.center);
+        centers.add(cells.p[culture.center]);
+      }
+      const origins = (culture.origins ?? []).filter((o): o is number => Boolean(o && o > 0));
+      if (origins.length >= 2) {
+        for (let i = 0; i < origins.length; i++) {
+          for (let j = i + 1; j < origins.length; j++) {
+            const a = origins[i];
+            const b = origins[j];
+            existingPairs.add(`${Math.min(a, b)}-${Math.max(a, b)}`);
+          }
+        }
+      }
+    }
+
+    const frontierPairs = new Map<string, { a: number; b: number; cells: number[] }>();
+    for (const cell of cells.i) {
+      if (cells.h[cell] < 20 || cells.s[cell] <= 0 || usedCenters.has(cell)) continue;
+      const ownerA = cells.culture[cell];
+      const cultureA = cultures[ownerA];
+      if (!ownerA || !cultureA || cultureA.removed || cultureA.lock) continue;
+
+      for (const neib of cells.c[cell]) {
+        const ownerB = cells.culture[neib];
+        const cultureB = cultures[ownerB];
+        if (!ownerB || !cultureB || cultureB.removed || cultureB.lock || ownerA === ownerB) continue;
+        if (this.areRelated(ownerA, ownerB)) continue;
+
+        const lo = Math.min(ownerA, ownerB);
+        const hi = Math.max(ownerA, ownerB);
+        const key = `${lo}-${hi}`;
+        if (existingPairs.has(key)) continue;
+
+        let entry = frontierPairs.get(key);
+        if (!entry) {
+          entry = { a: lo, b: hi, cells: [] };
+          frontierPairs.set(key, entry);
+        }
+        entry.cells.push(cell);
+        break;
+      }
+    }
+
+    const candidates = [...frontierPairs.values()].filter(p => p.cells.length >= 2);
+    if (!candidates.length) return [];
+
+    const spacing = (options.map.graph.width + options.map.graph.height) / 2 / Math.max(cultures.length + count, 8);
+    const created: number[] = [];
+
+    for (let step = 0; step < count && candidates.length; step++) {
+      const weights = candidates.map(c => c.cells.length);
+      const total = weights.reduce((a, b) => a + b, 0);
+      let roll = Math.random() * total;
+      let pickedIdx = candidates.length - 1;
+      for (let i = 0; i < candidates.length; i++) {
+        roll -= weights[i];
+        if (roll <= 0) {
+          pickedIdx = i;
+          break;
+        }
+      }
+
+      const [pair] = candidates.splice(pickedIdx, 1);
+      const sorted = pair.cells.filter(c => !usedCenters.has(c)).sort((a, b) => cells.s[b] - cells.s[a]);
+      if (!sorted.length) continue;
+
+      const center =
+        sorted.find(cell => {
+          const [x, y] = cells.p[cell];
+          return !centers.find(x, y, spacing * 0.65);
+        }) ?? sorted[0];
+
+      usedCenters.add(center);
+      centers.add(cells.p[center]);
+
+      const parentA = cultures[pair.a];
+      const parentB = cultures[pair.b];
+      const base = (P(0.5) ? parentA.base : parentB.base) % Names.nameBases.length;
+
+      let name = Names.getBase(base, 5, 9, "");
+      for (let t = 0; t < 15 && usedNames.has(name); t++) name = Names.getBase(base, 5, 9, "");
+      if (usedNames.has(name)) name = `${name} ${created.length + 1}`;
+      usedNames.add(name);
+
+      const code = abbreviate(name, codes);
+      codes.push(code);
+
+      const blended = d3Color(
+        interpolateRgb(parentA.color || getRandomColor(), parentB.color || getRandomColor())(0.5)
+      );
+      const color = blended ? blended.formatHex() : getMixedColor(parentA.color || getRandomColor(), 0.5, 0);
+      const development = minmax(
+        Math.round(((parentA.development ?? DEFAULT_DEVELOPMENT) + (parentB.development ?? DEFAULT_DEVELOPMENT)) / 2),
+        1,
+        100
+      );
+      const expansionism = rn(minmax(((parentA.expansionism ?? 1) + (parentB.expansionism ?? 1)) * 0.35, 0.4, 1.3), 1);
+      const shield = Emblems.shape === "random" ? this.getRandomShield() : P(0.5) ? parentA.shield : parentB.shield;
+      const type = this.defineCultureType(center);
+
+      const id = cultures.length;
+      const hybrid: Culture = {
+        name,
+        i: id,
+        base,
+        shield,
+        center,
+        color,
+        type,
+        expansionism,
+        development,
+        origins: [pair.a, pair.b],
+        code,
+        tags: ["hybrid"]
+      };
+      if (parentA.ancestry && parentA.ancestry === parentB.ancestry) hybrid.ancestry = parentA.ancestry;
+
+      cultures.push(hybrid);
+      cells.culture[center] = id;
+      created.push(id);
+    }
+
+    if (created.length) this.expand();
+    return created;
   }
 
   /** Found a culture centered at a map point; it takes land when cultures are recalculated. Returns its id */
@@ -1443,9 +2105,14 @@ class CulturesGenerator {
     return i;
   }
 
-  expand() {
+  private runExpansion(
+    seedCultures: Culture[],
+    target: PackedGraph["cells"]["culture"],
+    hasLocked: boolean,
+    cladeOwner?: Uint16Array,
+    allowedRootsByCulture?: Map<number, Set<number>>
+  ): void {
     const { cells, cultures } = pack;
-
     const n = cells.i.length;
     const queue = new FlatQueue();
     // Float64Array — Float32 rounding breaks the staleness check (see equivalent
@@ -1456,23 +2123,14 @@ class CulturesGenerator {
     const growthRate = options.generation.cultures.growthRate;
     const maxExpansionCost = cells.i.length * 0.6 * growthRate; // limit cost for culture growth
 
-    // remove culture from all cells except of locked
-    const hasLocked = cultures.some(c => !c.removed && c.lock);
-    if (hasLocked) {
-      for (const cellId of cells.i) {
-        const culture = cultures[cells.culture[cellId]];
-        if (culture.lock) continue;
-        cells.culture[cellId] = 0;
-      }
-    } else {
-      cells.culture = new Uint16Array(n);
-    }
-
     // Seed BFS. Push with priority 1 to match the cost[center] = 1 sentinel
     // that protects seed cells from being overwritten by reverse expansion.
-    for (const culture of cultures) {
+    for (const culture of seedCultures) {
       if (!culture.i || culture.removed || culture.lock) continue;
       const center = culture.center as number;
+      if (cells.pop[center] > 0 && (!target[center] || !cultures[target[center]]?.lock)) {
+        target[center] = culture.i;
+      }
       cost[center] = 1;
       cellCulture[center] = culture.i as number;
       queue.push(center, 1);
@@ -1539,19 +2197,69 @@ class CulturesGenerator {
         const heightCost = getHeightCost(neibCellId, cells.h[neibCellId], type);
         const riverCost = getRiverCost(cells.r[neibCellId], neibCellId, type);
         const typeCost = getTypeCost(cells.t[neibCellId], type);
-        const cellCost = (biomeCost + biomeChangeCost + heightCost + riverCost + typeCost) / expansionism;
+        let cellCost = (biomeCost + biomeChangeCost + heightCost + riverCost + typeCost) / expansionism;
+        if (cladeOwner && allowedRootsByCulture) {
+          const neibClade = cladeOwner[neibCellId];
+          const myRoots = allowedRootsByCulture.get(cultureId);
+          if (neibClade && myRoots?.size && !myRoots.has(neibClade)) cellCost *= 3.5; // prefer kin territory before crossing foreign clades
+        }
         const totalCost = priority + cellCost;
 
         if (totalCost > maxExpansionCost) continue;
 
         if (!cost[neibCellId] || totalCost < cost[neibCellId]) {
-          if (cells.pop[neibCellId] > 0) cells.culture[neibCellId] = cultureId; // assign culture to populated cell
+          if (cells.pop[neibCellId] > 0) target[neibCellId] = cultureId; // assign culture to populated cell
           cost[neibCellId] = totalCost;
           cellCulture[neibCellId] = cultureId;
           queue.push(neibCellId, totalCost);
         }
       }
     }
+  }
+
+  expand() {
+    const { cells, cultures } = pack;
+    const n = cells.i.length;
+
+    // remove culture from all cells except of locked
+    const hasLocked = cultures.some(c => !c.removed && c.lock);
+    if (hasLocked) {
+      for (const cellId of cells.i) {
+        const culture = cultures[cells.culture[cellId]];
+        if (culture.lock) continue;
+        cells.culture[cellId] = 0;
+      }
+    } else {
+      cells.culture = new Uint16Array(n);
+    }
+
+    const hasSubcultures = cultures.some(c => c.i && !c.removed && this.getParent(c.i) > 0);
+    if (!hasSubcultures) {
+      this.runExpansion(cultures, cells.culture, hasLocked);
+      return;
+    }
+
+    const rootByCulture = new Uint16Array(cultures.length);
+    const allowedRootsByCulture = new Map<number, Set<number>>();
+    for (const c of cultures) {
+      if (!c?.i || c.removed) continue;
+      rootByCulture[c.i] = this.getRootCulture(c.i);
+      allowedRootsByCulture.set(c.i, new Set(this.getOriginRoots(c.i)));
+    }
+
+    // Pass 1: partition map into top-level clade homelands via the culture tree
+    const cladeOwner = new Uint16Array(n);
+    if (hasLocked) {
+      for (const cellId of cells.i) {
+        const owner = cells.culture[cellId];
+        if (owner) cladeOwner[cellId] = rootByCulture[owner];
+      }
+    }
+    const rootCultures = cultures.filter(c => c?.i && !c.removed && !c.lock && this.getParent(c.i) === 0);
+    this.runExpansion(rootCultures, cladeOwner, hasLocked);
+
+    // Pass 2: expand all cultures while penalizing expansion across foreign culture-tree clades
+    this.runExpansion(cultures, cells.culture, hasLocked, cladeOwner, allowedRootsByCulture);
   }
 
   /** Rename a culture; its code is recomputed */
@@ -1609,6 +2317,33 @@ class CulturesGenerator {
     for (const burg of pack.burgs) if (burg?.i && !burg.removed) burg.culture = pack.cells.culture[burg.cell];
   }
 
+  /** Merge `sourceId` culture into `targetId`, transferring territory, entities, and child origins */
+  merge(sourceId: number, targetId: number): void {
+    if (!sourceId || !targetId) throw new Error("Wildlands cannot be merged");
+    if (sourceId === targetId) throw new Error("Cannot merge a culture into itself");
+    const source = this.living(sourceId);
+    this.living(targetId);
+
+    const { burgs, states, religions, cells, cultures } = pack;
+    for (const burg of burgs) if (burg?.i && burg.culture === sourceId) burg.culture = targetId;
+    for (const state of states) if (state.culture === sourceId) state.culture = targetId;
+    for (const religion of religions) if (religion.culture === sourceId) religion.culture = targetId;
+    cells.culture.forEach((owner, cell) => {
+      if (owner === sourceId) cells.culture[cell] = targetId;
+    });
+
+    source.lock = false;
+    source.removed = true;
+    for (const other of cultures) {
+      if (!other.i || other.removed || !other.origins?.includes(sourceId)) continue;
+      const promoted = other.origins.map(origin => (origin === sourceId ? targetId : origin));
+      const deduped = [
+        ...new Set(promoted.filter((origin): origin is number => Boolean(origin && origin !== other.i)))
+      ];
+      other.origins = deduped.length ? deduped : [0];
+    }
+  }
+
   /** Remove a culture; its lands, burgs, states and religions fall to the wildlands */
   remove(cultureId: number): void {
     const culture = this.living(cultureId);
@@ -1620,11 +2355,17 @@ class CulturesGenerator {
     cells.culture.forEach((owner, cell) => {
       if (owner === cultureId) cells.culture[cell] = 0;
     });
+    const inheritedOrigins = (culture.origins ?? []).filter((origin): origin is number =>
+      Boolean(origin && origin !== cultureId && cultures[origin] && !cultures[origin].removed)
+    );
     culture.removed = true;
     for (const other of cultures) {
-      if (!other.i || other.removed || !other.origins) continue;
-      other.origins = other.origins.filter(origin => origin !== cultureId);
-      if (!other.origins.length) other.origins = [0];
+      if (!other.i || other.removed || !other.origins?.includes(cultureId)) continue;
+      const promoted = other.origins.flatMap(origin => (origin === cultureId ? inheritedOrigins : [origin]));
+      const deduped = [
+        ...new Set(promoted.filter((origin): origin is number => Boolean(origin && origin !== other.i)))
+      ];
+      other.origins = deduped.length ? deduped : [0];
     }
   }
 
@@ -1708,6 +2449,8 @@ class CulturesGenerator {
     const previousIds = kept.map(culture => culture.i!);
     this.generate();
     this.expand();
+    if (options.generation.cultures.subcultures > 0) this.generateSubcultures();
+    if (options.generation.cultures.hybrids > 0) this.generateHybrids();
     Goods.remapEntityMultipliers(
       "culture",
       new Map([[0, 0], ...kept.map((culture, at): [number, number] => [previousIds[at], culture.i!])])

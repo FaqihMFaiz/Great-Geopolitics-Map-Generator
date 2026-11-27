@@ -164,7 +164,7 @@ export function warnIfServerless(): boolean {
     title: t("Loading error"),
     width: "28em",
     message: t(
-      "Fantasy Map Generator cannot run serverless. Follow the {{- instructions}} on how you can easily run a local web-server",
+      "Great Geopolitics Map Generator cannot run serverless. Follow the {{- instructions}} on how you can easily run a local web-server",
       {
         instructions: `<a href="${wiki}" target="_blank">${t("instructions")}</a>`
       }

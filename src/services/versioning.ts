@@ -26,7 +26,9 @@ import { isElectron } from "@/utils/environment";
 import { sentences, t } from "@/utils/i18n";
 import { findEl } from "@/utils/node-utils";
 
-export const VERSION = "1.157.0";
+export const VERSION = "1.157.0"; // upstream .map format compatibility version
+export const FORK_VERSION = "0.1.0";
+export const DISPLAY_VERSION = "0.1";
 
 export function parseMapVersion(version: string): string {
   let [major, minor, patch] = version.split(".");
@@ -116,9 +118,9 @@ export async function cleanupData(): Promise<void> {
 function announceVersion(): void {
   if (parseMapVersion(VERSION) !== VERSION) log.error("versioning: Invalid format or parsing function");
 
-  document.title += ` v${VERSION}`;
+  document.title += ` v${DISPLAY_VERSION}`;
   const loadingScreenVersion = findEl("versionText");
-  if (loadingScreenVersion) loadingScreenVersion.textContent = `v${VERSION}`;
+  if (loadingScreenVersion) loadingScreenVersion.textContent = `v${DISPLAY_VERSION}`;
 
   const storedVersion = localStorage.getItem("version");
   if (!storedVersion || compareVersions(storedVersion, VERSION, { major: true, minor: true, patch: false }).isOlder) {
@@ -128,7 +130,12 @@ function announceVersion(): void {
     }, 6000);
   } else if (compareVersions(storedVersion, VERSION).isOlder) {
     localStorage.setItem("version", VERSION);
-    tip(t("Updated to v{{version}}. Reload the page if you get errors", { version: VERSION }), true, "success", 6000);
+    tip(
+      t("Updated to v{{version}}. Reload the page if you get errors", { version: DISPLAY_VERSION }),
+      true,
+      "success",
+      6000
+    );
   }
 }
 

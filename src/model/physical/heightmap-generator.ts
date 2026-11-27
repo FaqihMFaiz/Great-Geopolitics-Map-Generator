@@ -44,6 +44,7 @@ type Tool =
   | "Pit"
   | "Range"
   | "Trough"
+  | "Arc"
   | "Strait"
   | "Mask"
   | "Invert"
@@ -59,6 +60,10 @@ class HeightmapModule {
   linePower: number = 0;
   private width = 0;
   private height = 0;
+  private arcChange = new Float32Array(0);
+  private arcMax = new Float32Array(0);
+  private arcSeen = new Uint8Array(0);
+  private arcSpineUsed = new Uint8Array(0);
 
   /** drop the graph and heights copy; the caller owns the grid, keeping it here pins a replaced world */
   clearData() {
@@ -119,6 +124,46 @@ class HeightmapModule {
     };
 
     return linePowerMap[cells] || 0.81;
+  }
+
+  private parseSpan(range: string, length: number): [number, number] | undefined {
+    if (typeof range !== "string") {
+      log.error("Range should be a string");
+      return;
+    }
+    const [rawStart, rawEnd] = range.split("-");
+    const start = parseFloat(rawStart);
+    if (Number.isNaN(start)) return;
+    const end = rawEnd !== undefined ? parseFloat(rawEnd) : start;
+    if (Number.isNaN(end)) return;
+    return [(start / 100) * length, (end / 100) * length];
+  }
+
+  private walkSpine(start: number, end: number, used: Uint8Array, randomness = 0.15): number[] {
+    const grid = this.grid!;
+    const p = grid.points;
+    const spine = [start];
+    let cur = start;
+    used[cur] = 1;
+
+    while (cur !== end) {
+      let min = Infinity;
+      let next = cur;
+      for (const e of grid.cells.c[cur]) {
+        if (used[e]) continue;
+        let diff = (p[end][0] - p[e][0]) ** 2 + (p[end][1] - p[e][1]) ** 2;
+        if (Math.random() > 1 - randomness) diff /= 2;
+        if (diff < min) {
+          min = diff;
+          next = e;
+        }
+      }
+      if (min === Infinity) return spine;
+      cur = next;
+      spine.push(cur);
+      used[cur] = 1;
+    }
+    return spine;
   }
 
   private getPointInRange(range: string, length: number): number | undefined {
@@ -447,6 +492,190 @@ class HeightmapModule {
     }
   }
 
+  /** Curved tectonic chain of islands from span start to end, bowing along the right-hand normal */
+  addArc(count: string, height: string, rangeX: string, rangeY: string): void {
+    const { grid } = this;
+    if (!this.heights || !grid) return;
+
+    const islands = getNumberInRange(count);
+    if (islands < 1) return;
+
+    const spanX = this.parseSpan(rangeX, this.width);
+    const spanY = this.parseSpan(rangeY, this.height);
+    if (!spanX || !spanY) return;
+
+    const jitter = (value: number, size: number) =>
+      minmax(value + (Math.random() * 2 - 1) * size * 0.02, size * 0.02, size * 0.98);
+    let x0 = jitter(spanX[0], this.width);
+    let y0 = jitter(spanY[0], this.height);
+    let x2 = jitter(spanX[1], this.width);
+    let y2 = jitter(spanY[1], this.height);
+
+    const spacing = grid.spacing || Math.sqrt((this.width * this.height) / grid.points.length);
+    let dx = x2 - x0;
+    let dy = y2 - y0;
+    let chord = Math.hypot(dx, dy);
+
+    if (chord < spacing * 4) {
+      const half = 0.1 * Math.min(this.width, this.height);
+      const angle = Math.random() * Math.PI * 2;
+      const cx = (x0 + x2) / 2;
+      const cy = (y0 + y2) / 2;
+      x0 = minmax(cx - Math.cos(angle) * half, this.width * 0.04, this.width * 0.96);
+      y0 = minmax(cy - Math.sin(angle) * half, this.height * 0.04, this.height * 0.96);
+      x2 = minmax(cx + Math.cos(angle) * half, this.width * 0.04, this.width * 0.96);
+      y2 = minmax(cy + Math.sin(angle) * half, this.height * 0.04, this.height * 0.96);
+      dx = x2 - x0;
+      dy = y2 - y0;
+      chord = Math.hypot(dx, dy);
+    }
+
+    const bulge = chord * (0.18 + Math.random() * 0.22);
+    const x1 = minmax((x0 + x2) / 2 + (-dy / chord) * bulge, this.width * 0.04, this.width * 0.96);
+    const y1 = minmax((y0 + y2) / 2 + (dx / chord) * bulge, this.height * 0.04, this.height * 0.96);
+
+    const bezier = (t: number): [number, number] => {
+      const u = 1 - t;
+      return [u * u * x0 + 2 * u * t * x1 + t * t * x2, u * u * y0 + 2 * u * t * y1 + t * t * y2];
+    };
+    const cellAt = ([x, y]: [number, number]) =>
+      Lattice.findSlot(minmax(x, 0, this.width - 1), minmax(y, 0, this.height - 1), grid);
+
+    const total = this.heights.length;
+    if (this.arcChange.length !== total) {
+      this.arcChange = new Float32Array(total);
+      this.arcMax = new Float32Array(total);
+      this.arcSeen = new Uint8Array(total);
+      this.arcSpineUsed = new Uint8Array(total);
+    }
+    const change = this.arcChange;
+    const arcMax = this.arcMax;
+    const seen = this.arcSeen;
+    const spineUsed = this.arcSpineUsed;
+    const touched: number[] = [];
+    const arcTouched: number[] = [];
+    const slot = 1 / islands;
+
+    for (let k = 0; k < islands; k++) {
+      const fill = islands === 1 ? 0.65 + Math.random() * 0.25 : 0.38 + Math.random() * 0.3;
+      const margin = Math.max(0.05, 1 - fill) * slot;
+      const tStart = minmax(k * slot + Math.random() * margin * 0.85, 0.02, 0.96);
+      const slotCap = islands > 1 ? Math.min(0.98, (k + 1) * slot - 0.015 * slot) : 0.98;
+      const tEnd = minmax(tStart + fill * slot, tStart + 0.01, Math.max(tStart + 0.015, slotCap));
+      const startPt = bezier(tStart);
+      const endPt = bezier(tEnd);
+      const segLen = Math.hypot(endPt[0] - startPt[0], endPt[1] - startPt[1]);
+      const rawMid = bezier((tStart + tEnd) / 2);
+      const segAngle = Math.atan2(endPt[1] - startPt[1], endPt[0] - startPt[0]) + Math.PI / 2;
+      const meander = (Math.random() - 0.5) * segLen * 0.38;
+      const midPt: [number, number] = [
+        minmax(rawMid[0] + Math.cos(segAngle) * meander, 2, this.width - 2),
+        minmax(rawMid[1] + Math.sin(segAngle) * meander, 2, this.height - 2)
+      ];
+
+      const startCell = cellAt(startPt);
+      const midCell = cellAt(midPt);
+      const endCell = cellAt(endPt);
+
+      const spine = this.walkSpine(startCell, midCell, spineUsed);
+      spineUsed[midCell] = 0;
+      const secondHalf = this.walkSpine(midCell, endCell, spineUsed);
+      for (let j = 1; j < secondHalf.length; j++) spine.push(secondHalf[j]);
+      for (const c of spine) spineUsed[c] = 0;
+
+      const h = lim(getNumberInRange(height));
+      if (h < 2) continue;
+
+      const minDim = Math.min(this.width, this.height);
+      const minRadius = Math.max(spacing * 1.6, minDim * 0.018);
+      const widthMult = 0.78 + Math.random() * 0.52;
+      const landRadius = minmax(segLen * (0.26 + Math.random() * 0.14) * widthMult, minRadius, minDim * 0.068);
+      const landRings = Math.max(1.5, landRadius / spacing);
+      const target = Math.min(h * 0.42, 17);
+      const decay = (target / h) ** (1 / landRings);
+
+      const peakPos = 0.2 + Math.random() * 0.6;
+      const lobeFreq = 1 + Math.floor(Math.random() * 3);
+      const lobePhase = Math.random() * Math.PI;
+      const denom = Math.max(spine.length - 1, 1);
+      const queue: number[] = [];
+      for (let idx = 0; idx < spine.length; idx++) {
+        const c = spine[idx];
+        const u = idx / denom;
+        const arch = 1 - Math.abs(u - peakPos) * 0.28;
+        const lobe = 0.88 + 0.12 * Math.abs(Math.sin(Math.PI * u * lobeFreq + lobePhase));
+        const taper = minmax(arch * lobe, 0.72, 1);
+        const val = h * taper * (0.9 + Math.random() * 0.1);
+        if (!seen[c]) {
+          seen[c] = 1;
+          queue.push(c);
+          touched.push(c);
+        }
+        if (val > change[c]) change[c] = val;
+      }
+
+      if (spine.length >= 6 && P(0.55)) {
+        const spurs = P(0.4) ? 2 : 1;
+        for (let s = 0; s < spurs; s++) {
+          const branchIdx = Math.floor(spine.length * (0.2 + Math.random() * 0.6));
+          const originPt = grid.points[spine[branchIdx]];
+          const spurAngle = segAngle + (Math.random() < 0.5 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.8;
+          const spurLen = landRadius * (0.55 + Math.random() * 0.55);
+          const spurTarget = cellAt([
+            minmax(originPt[0] + Math.cos(spurAngle) * spurLen, 2, this.width - 2),
+            minmax(originPt[1] + Math.sin(spurAngle) * spurLen, 2, this.height - 2)
+          ]);
+          const spur = this.walkSpine(spine[branchIdx], spurTarget, spineUsed);
+          for (const c of spur) spineUsed[c] = 0;
+          const spurDenom = Math.max(spur.length - 1, 1);
+          const spurHeight = h * (0.62 + Math.random() * 0.28);
+          for (let j = 0; j < spur.length; j++) {
+            const c = spur[j];
+            const val = spurHeight * (1 - 0.35 * (j / spurDenom));
+            if (!seen[c]) {
+              seen[c] = 1;
+              queue.push(c);
+              touched.push(c);
+            }
+            if (val > change[c]) change[c] = val;
+          }
+        }
+      }
+
+      for (let head = 0; head < queue.length; head++) {
+        const q = queue[head];
+        const base = change[q];
+        for (const c of grid.cells.c[q]) {
+          if (seen[c]) continue;
+          // Apply noise to (1 - decay) so high-density decays near 1.0 never exceed 1.0
+          const stepDecay = Math.max(0.05, 1 - (1 - decay) * (0.55 + Math.random() * 0.9));
+          const next = base * stepDecay;
+          if (next > 1.5) {
+            change[c] = next;
+            seen[c] = 1;
+            queue.push(c);
+            touched.push(c);
+          }
+        }
+      }
+
+      for (const c of touched) {
+        if (change[c] > arcMax[c]) {
+          if (arcMax[c] === 0) arcTouched.push(c);
+          arcMax[c] = change[c];
+        }
+        change[c] = 0;
+        seen[c] = 0;
+      }
+      touched.length = 0;
+    }
+
+    for (const c of arcTouched) {
+      this.heights[c] = lim(this.heights[c] + Math.round(arcMax[c]));
+      arcMax[c] = 0;
+    }
+  }
+
   addStrait(width: string, direction = "vertical"): void {
     const { grid } = this;
     if (!this.heights || !grid) return;
@@ -587,6 +816,10 @@ class HeightmapModule {
     }
     if (tool === "Trough") {
       this.addTrough(a2, a3, a4, a5);
+      return;
+    }
+    if (tool === "Arc") {
+      this.addArc(a2, a3, a4, a5);
       return;
     }
     if (tool === "Strait") {

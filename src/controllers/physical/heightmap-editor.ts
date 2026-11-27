@@ -107,6 +107,7 @@ function renderTemplateEditor(): void {
           <option value="taklamakan">${t("Taklamakan")}</option>
           <option value="oldWorld">${t("Old World")}</option>
           <option value="fractious">${t("Fractious")}</option>
+          <option value="continentsAndArcs">${t("Continents & Arcs")}</option>
         </select>
       </div>
       <div id="templateTools">
@@ -114,6 +115,7 @@ function renderTemplateEditor(): void {
         <button data-type="Pit" data-tip="${t("Pit: round depression")}">P</button>
         <button data-type="Range" data-tip="${t("Range: elongated elevation")}">R</button>
         <button data-type="Trough" data-tip="${t("Trough: elongated depression")}">T</button>
+        <button data-type="Arc" data-tip="${t("Arc: curved chain of islands")}">A</button>
         <button data-type="Strait" data-tip="${t("Strait: centered vertical or horizontal depression")}">S</button>
         <button data-type="Mask" data-tip="${t("Mask: lower cells near edges or in map center")}">M</button>
         <button data-type="Invert" data-tip="${t("Invert heightmap along the axes")}">I</button>
@@ -1350,6 +1352,7 @@ const STEP_LABELS: Record<string, string> = {
   Pit: t("Pit"),
   Range: t("Range"),
   Trough: t("Trough"),
+  Arc: t("Arc"),
   Strait: t("Strait"),
   Mask: t("Mask"),
   Invert: t("Invert"),
@@ -1364,31 +1367,32 @@ function getStepHTML(type: string, count?: string, arg3?: string, arg4?: string,
   const Reorder = /* html */ `<i class="icon-resize-vertical" data-tip="${t("Drag to reorder")}"></i>`;
   const common = /* html */ `<div data-type="${type}">${Hide}<div style="width:4em">${STEP_LABELS[type] ?? type}</div>${Trash}${Reorder}`;
 
+  const isArc = type === "Arc";
   const TempY = /* html */ `<span>y:
       <input class="templateY" data-tip="${t("Placement range percentage along Y axis (minY-maxY)")}" value=${
-        arg5 || "20-80"
+        arg5 || (isArc ? "65-78" : "20-80")
       } />
     </span>`;
 
   const TempX = /* html */ `<span>x:
       <input class="templateX" data-tip="${t("Placement range percentage along X axis (minX-maxX)")}" value=${
-        arg4 || "15-85"
+        arg4 || (isArc ? "25-75" : "15-85")
       } />
     </span>`;
 
   const Height = /* html */ `<span>h:
       <input class="templateHeight" data-tip="${t("Blob maximum height, use hyphen to get a random number in range")}" value=${
-        arg3 || "40-50"
+        arg3 || (isArc ? "38-48" : "40-50")
       } />
     </span>`;
 
   const Count = /* html */ `<span>n:
       <input class="templateCount" data-tip="${t("Blobs to add, use hyphen to get a random number in range")}" value=${
-        count || "1-2"
+        count || (isArc ? "3-5" : "1-2")
       } />
     </span>`;
 
-  if (type === "Hill" || type === "Pit" || type === "Range" || type === "Trough") {
+  if (type === "Hill" || type === "Pit" || type === "Range" || type === "Trough" || isArc) {
     return /* html */ `${common}${TempY}${TempX}${Height}${Count}</div>`;
   }
 
@@ -1566,7 +1570,8 @@ function executeTemplate(): void {
     else if (type === "Range") HeightmapGenerator.addRange(count, height, x, y);
     else if (type === "Trough") {
       HeightmapGenerator.addTrough(count, height, x, y);
-    } else if (type === "Strait") HeightmapGenerator.addStrait(count, dist);
+    } else if (type === "Arc") HeightmapGenerator.addArc(count, height, x, y);
+    else if (type === "Strait") HeightmapGenerator.addStrait(count, dist);
     else if (type === "Mask") HeightmapGenerator.mask(+count);
     else if (type === "Invert") HeightmapGenerator.invert(+count, dist);
     else if (type === "Add") HeightmapGenerator.modify(dist, +count, 1);

@@ -215,7 +215,7 @@ class NamesGenerator {
 
     if (base === 5 && ["sk", "ev", "ov"].includes(name.slice(-2))) name = name.slice(0, -2);
     // remove -sk/-ev/-ov for Ruthenian
-    else if (base === 12) return isVowel(name.slice(-1)) ? name : `${name}u`;
+    else if (base === 12 || (base >= 43 && base <= 45)) return isVowel(name.slice(-1)) ? name : `${name}u`;
     // Japanese ends on any vowel or -u
     else if (base === 18 && P(0.4))
       name = isVowel(name.slice(0, 1).toLowerCase()) ? `Al${name.toLowerCase()}` : `Al ${name}`; // Arabic starts with -Al
@@ -263,8 +263,10 @@ class NamesGenerator {
     // Turkish
     else if (base === 10) suffix = "guk";
     // Korean
-    else if (base === 11) suffix = " Guo";
+    else if (base === 11 || (base >= 46 && base <= 48)) suffix = " Guo";
     // Chinese
+    else if (base === 30 || (base >= 49 && base <= 51)) suffix = " Gwok";
+    // Cantonese
     else if (base === 14) suffix = rnd < 0.5 && l < 6 ? "tlan" : "co";
     // Nahuatl
     else if (base === 17 && rnd < 0.8) suffix = "a";

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { stratify } from "d3";
-import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 let cleanupOrigins: typeof import("./hierarchy-tree").cleanupOrigins;
 
@@ -145,5 +145,134 @@ describe("hierarchy tree ancestry shadow nodes", () => {
     const elfishShadow = result.find(c => c.shadow && c.name === "Elfish")!;
     expect(elfishShadow.code).not.toBe("El");
     expect(elfishShadow.code).toBeTruthy();
+  });
+});
+
+describe("hierarchy tree interactive actions", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("triggers onBranch, onMergeToParent, and onOriginsChanged from selected node actions", async () => {
+    document.body.innerHTML = `<div id="dialogs"></div><svg width="800" height="600"></svg>`;
+    const { HierarchyTree } = await import("./hierarchy-tree");
+    const cultures: any[] = [
+      { i: 0, name: "Wildlands", origins: [null], cells: 10 },
+      { i: 1, name: "RootA", code: "RA", origins: [0], cells: 20, color: "#cc3333" },
+      { i: 2, name: "SubA", code: "SA", origins: [1], cells: 10, color: "#dd6666" },
+      { i: 3, name: "RootB", code: "RB", origins: [0], cells: 15, color: "#3333cc" }
+    ];
+    vi.stubGlobal("pack", { cultures });
+
+    let originsChangedFor = 0;
+    let branchedFrom = 0;
+    let mergedArgs: [number, number] | null = null;
+
+    HierarchyTree.open({
+      type: "cultures",
+      data: cultures,
+      onNodeEnter: () => {},
+      onNodeLeave: () => {},
+      onOriginsChanged: id => {
+        originsChangedFor = id;
+      },
+      onBranch: id => {
+        branchedFrom = id;
+        const nextId = cultures.length;
+        cultures.push({ i: nextId, name: "SubA2", code: "S2", origins: [id], cells: 5, color: "#ee9999" });
+        return nextId;
+      },
+      onMergeToParent: (id, parentId) => {
+        mergedArgs = [id, parentId];
+        cultures[id].removed = true;
+        return true;
+      },
+      getDescription: d => d.name,
+      getShape: () => "circle"
+    });
+
+    const nodeSub = document.querySelector<SVGGElement>('#hierarchyTree_nodes g[data-id="2"]')!;
+    expect(nodeSub).not.toBeNull();
+    nodeSub.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    const branchBtn = document.getElementById("hierarchyTree_branchButton") as HTMLButtonElement;
+    const mergeBtn = document.getElementById("hierarchyTree_mergeButton") as HTMLButtonElement;
+    expect(branchBtn.style.display).not.toBe("none");
+    expect(mergeBtn.style.display).not.toBe("none");
+
+    // Branch a child from node 2
+    branchBtn.click();
+    expect(branchedFrom).toBe(2);
+    expect(document.querySelector('#hierarchyTree_nodes g[data-id="4"]')).not.toBeNull();
+
+    // Remove origin pill on selected node 4 to trigger onOriginsChanged
+    const originPill = document.querySelector<HTMLButtonElement>("#hierarchyTree_selectedOrigins button")!;
+    originPill.click();
+    expect(originsChangedFor).toBe(4);
+
+    // Click node 2 again and merge it into parent 1
+    document
+      .querySelector<SVGGElement>('#hierarchyTree_nodes g[data-id="2"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    (document.getElementById("hierarchyTree_mergeButton") as HTMLButtonElement).click();
+    expect(mergedArgs).toEqual([2, 1]);
+    expect(document.querySelector('#hierarchyTree_nodes g[data-id="2"]')).toBeNull();
+  });
+
+  test("wraps the tree SVG in a vertical scroll viewport and grows SVG height on deep branching", async () => {
+    document.body.innerHTML = `<div id="dialogs"></div><svg width="800" height="600"></svg>`;
+    const { HierarchyTree } = await import("./hierarchy-tree");
+    const cultures: any[] = [
+      { i: 0, name: "Wildlands", origins: [null], cells: 10 },
+      { i: 1, name: "Root", code: "RT", origins: [0], cells: 20, color: "#cc3333" },
+      { i: 2, name: "Tier1", code: "T1", origins: [1], cells: 15, color: "#dd6666" }
+    ];
+    vi.stubGlobal("pack", { cultures });
+
+    HierarchyTree.open({
+      type: "cultures",
+      data: cultures,
+      onNodeEnter: () => {},
+      onNodeLeave: () => {},
+      onBranch: (id: number) => {
+        const nextId = cultures.length;
+        cultures.push({
+          i: nextId,
+          name: `Node${nextId}`,
+          code: `N${nextId}`,
+          origins: [id],
+          cells: 5,
+          color: "#ee9999"
+        });
+        return nextId;
+      },
+      getDescription: (d: { name: string }) => d.name,
+      getShape: () => "circle"
+    });
+
+    const scroll = document.getElementById("hierarchyTree_scroll");
+    const svgEl = scroll?.querySelector("svg");
+    const details = document.getElementById("hierarchyTree_details");
+    const styleText = document.getElementById("hierarchyTreeStyle")?.textContent ?? "";
+
+    expect(scroll).not.toBeNull();
+    expect(svgEl).not.toBeNull();
+    expect(details?.parentElement?.id).toBe("hierarchyTree");
+    expect(scroll?.contains(details!)).toBe(false);
+    expect(styleText).toContain("overflow-y: scroll");
+
+    const initialHeight = Number(svgEl!.getAttribute("height"));
+    expect(initialHeight).toBeGreaterThanOrEqual(200);
+
+    // Branch several levels deeper to verify SVG height scales beyond the initial 200px minimum
+    for (let parentId = 2; parentId <= 5; parentId++) {
+      document
+        .querySelector<SVGGElement>(`#hierarchyTree_nodes g[data-id="${parentId}"]`)!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      (document.getElementById("hierarchyTree_branchButton") as HTMLButtonElement).click();
+    }
+
+    const grownHeight = Number(svgEl!.getAttribute("height"));
+    expect(grownHeight).toBeGreaterThan(initialHeight);
   });
 });

@@ -5,7 +5,7 @@ import { Corruption } from "./corruption";
 import { DEAL_KINDS, Deals } from "./deals";
 import { Goods } from "./goods-generator";
 import { Markets } from "./markets-generator";
-import { Output } from "./output";
+import { EMPTY_RURAL_OUTPUT, Output } from "./output";
 import { type Living, PROSPERITY_LEVELS, Prosperity } from "./prosperity";
 import { Taxes } from "./taxes";
 
@@ -42,7 +42,7 @@ export type ProvinceAccounts = PeopleAccounts & {
   pocketed: number; // what officials took of the spending meant for it
 };
 
-type StateTrade = {
+export type StateTrade = {
   exports: number;
   imports: number;
   partners: Map<number, { exports: number; imports: number }>;
@@ -52,12 +52,26 @@ type StateTrade = {
   importedUnits: number[];
 };
 
+export type ProvinceTrade = StateTrade;
+
+export type ProvinceGoodProduction = {
+  goodId: number;
+  units: number;
+  value: number;
+  ruralUnits: number;
+  ruralValue: number;
+  urbanUnits: number;
+  urbanValue: number;
+};
+
 /** The economy summed from the last run: by state, by province and the world's */
 class AccountsModule {
   private sources: Record<string, unknown[]> = {}; // what each cache below describes
   private states = new Map<number, StateAccounts>();
   private world: StateAccounts | null = null;
   private provinces = new Map<number, ProvinceAccounts>();
+  private provinceTrades = new Map<number, ProvinceTrade>();
+  private provinceGoods = new Map<number, ProvinceGoodProduction[]>();
   private outputs = new Map<number, number[]>();
   private worldOutput: number[] = [];
   private consumption = new Map<number, number[]>();
@@ -100,21 +114,23 @@ class AccountsModule {
       const isExport = kind === DEAL_KINDS.sale ? burgState === stateId : market === stateId;
       const partner = burgState === stateId ? market : burgState;
       const value = Deals.getGoodsValue(deal);
-      const row = trade.partners.get(partner) ?? { exports: 0, imports: 0 };
-      if (isExport) {
-        trade.exports += value;
-        row.exports += value;
-        trade.exported[goodId] = (trade.exported[goodId] || 0) + value;
-        trade.exportedUnits[goodId] = (trade.exportedUnits[goodId] || 0) + units;
-      } else {
-        trade.imports += value;
-        row.imports += value;
-        trade.imported[goodId] = (trade.imported[goodId] || 0) + value;
-        trade.importedUnits[goodId] = (trade.importedUnits[goodId] || 0) + units;
-      }
-      trade.partners.set(partner, row);
+      recordTradeEntry(trade, partner, goodId, units, value, isExport);
     }
     return trade;
+  }
+
+  /** External trade crossing province boundaries, keyed by partner province (0 for neutral) */
+  getProvinceTrade(provinceId: number): ProvinceTrade | null {
+    const accounts = this.ofProvince(provinceId);
+    if (!accounts) return null;
+    return this.provinceTrades.get(provinceId) ?? emptyTrade();
+  }
+
+  /** Detailed per-good production (units and value, split into rural and urban) for a province */
+  getProvinceGoods(provinceId: number): ProvinceGoodProduction[] | null {
+    const accounts = this.ofProvince(provinceId);
+    if (!accounts) return null;
+    return this.provinceGoods.get(provinceId) ?? [];
   }
 
   /** Last run's taxes and fees collected, poll tax owed, and what officials pocketed */
@@ -278,6 +294,7 @@ class AccountsModule {
   private indexProvinces(): void {
     if (!this.isStale("provinces", pack.provinces)) return;
     this.provinces.clear();
+    this.provinceGoods.clear();
     if (!pack.deals?.length || !pack.provinces?.length) return;
     const { cells, burgs, provinces } = pack;
     for (const province of provinces)
@@ -296,17 +313,54 @@ class AccountsModule {
       living.add(accounts, "urban", burg.population!, Prosperity.getBurg(burg.i!));
     }
 
-    const make = (accounts: ProvinceAccounts | undefined, goodId: number, units: number) => {
+    const goodsByProvince = new Map<number, Map<number, ProvinceGoodProduction>>();
+    const make = (cellId: number | undefined, goodId: number, units: number, source: "rural" | "urban") => {
+      const provinceId = cellId === undefined ? 0 : cells.province[cellId] || 0;
+      const accounts = provinceId ? this.provinces.get(provinceId) : undefined;
       const good = Goods.get(goodId);
-      if (accounts && good) accounts.output[goodId] = (accounts.output[goodId] || 0) + units * good.value;
+      if (!accounts || !good || !units) return;
+      const value = units * good.value;
+      accounts.output[goodId] = (accounts.output[goodId] || 0) + value;
+
+      let byGood = goodsByProvince.get(provinceId);
+      if (!byGood) {
+        byGood = new Map();
+        goodsByProvince.set(provinceId, byGood);
+      }
+      const row = byGood.get(goodId) ?? {
+        goodId,
+        units: 0,
+        value: 0,
+        ruralUnits: 0,
+        ruralValue: 0,
+        urbanUnits: 0,
+        urbanValue: 0
+      };
+      row.units += units;
+      row.value += value;
+      if (source === "rural") {
+        row.ruralUnits += units;
+        row.ruralValue += value;
+      } else {
+        row.urbanUnits += units;
+        row.urbanValue += value;
+      }
+      byGood.set(goodId, row);
     };
     for (const burg of burgs)
       if (burg.i && !burg.removed)
-        for (const [goodId, units] of burg.production ?? []) make(of(burg.cell), goodId, units);
+        for (const [goodId, units] of burg.production ?? []) make(burg.cell, goodId, units, "urban");
     Output.getRural().forEach((produced, cellId) => {
-      if (!cells.market[cellId]) return;
-      for (const [goodId, units] of Object.entries(produced)) make(of(Output.getWorkingCell(cellId)), +goodId, units);
+      if (!cells.market[cellId] || produced === EMPTY_RURAL_OUTPUT) return;
+      const workingCell = Output.getWorkingCell(cellId);
+      for (const goodId in produced) make(workingCell, +goodId, produced[+goodId], "rural");
     });
+    for (const [provinceId, byGood] of goodsByProvince) {
+      this.provinceGoods.set(
+        provinceId,
+        Array.from(byGood.values()).sort((a, b) => b.value - a.value || b.units - a.units)
+      );
+    }
 
     // rural people share what their market paid of their state's poll tax in the run, by head
     const heads = new Map<number, number[]>(); // by market: people by state
@@ -340,9 +394,35 @@ class AccountsModule {
 
     // a tax counts where its state's own taxpayer is, or at the market where a foreigner paid it
     const center = (marketId: number) => pack.burgs[Markets.get(marketId)?.centerBurgId ?? 0];
+    this.provinceTrades.clear();
+    const recordProvinceTrade = (
+      provinceId: number,
+      partnerId: number,
+      goodId: number,
+      units: number,
+      value: number,
+      isExport: boolean
+    ) => {
+      const trade = this.provinceTrades.get(provinceId) ?? emptyTrade();
+      this.provinceTrades.set(provinceId, trade);
+      recordTradeEntry(trade, partnerId, goodId, units, value, isExport);
+    };
+
     for (const deal of pack.deals) {
-      const [burgId, marketId, , kind, units, price, tax, tariff] = deal;
+      const [burgId, marketId, goodId, kind, units, price, tax, tariff] = deal;
       const burg = burgs[burgId];
+      if (kind !== DEAL_KINDS.kept) {
+        const burgProv = burg && !burg.removed ? cells.province[burg.cell] || 0 : 0;
+        const marketBurg = center(marketId);
+        const marketProv = marketBurg && !marketBurg.removed ? cells.province[marketBurg.cell] || 0 : 0;
+        if (burgProv !== marketProv && (burgProv > 0 || marketProv > 0)) {
+          const value = Deals.getGoodsValue(deal);
+          const exporterProv = kind === DEAL_KINDS.sale ? burgProv : marketProv;
+          const importerProv = kind === DEAL_KINDS.sale ? marketProv : burgProv;
+          if (exporterProv > 0) recordProvinceTrade(exporterProv, importerProv, goodId, units, value, true);
+          if (importerProv > 0) recordProvinceTrade(importerProv, exporterProv, goodId, units, value, false);
+        }
+      }
       if (kind === DEAL_KINDS.order) {
         const accounts = of(burg?.cell);
         if (accounts) accounts.spent += units * price; // its taxes and margin count below like any deal's
@@ -406,6 +486,41 @@ function emptyPeople(): PeopleAccounts {
     prosperity: null,
     living: { urban: null, rural: null },
     levels: { urban: PROSPERITY_LEVELS.map(() => 0), rural: PROSPERITY_LEVELS.map(() => 0) }
+  };
+}
+
+function recordTradeEntry(
+  trade: StateTrade,
+  partnerId: number,
+  goodId: number,
+  units: number,
+  value: number,
+  isExport: boolean
+): void {
+  const row = trade.partners.get(partnerId) ?? { exports: 0, imports: 0 };
+  if (isExport) {
+    trade.exports += value;
+    row.exports += value;
+    trade.exported[goodId] = (trade.exported[goodId] || 0) + value;
+    trade.exportedUnits[goodId] = (trade.exportedUnits[goodId] || 0) + units;
+  } else {
+    trade.imports += value;
+    row.imports += value;
+    trade.imported[goodId] = (trade.imported[goodId] || 0) + value;
+    trade.importedUnits[goodId] = (trade.importedUnits[goodId] || 0) + units;
+  }
+  trade.partners.set(partnerId, row);
+}
+
+function emptyTrade(): ProvinceTrade {
+  return {
+    exports: 0,
+    imports: 0,
+    partners: new Map(),
+    exported: [],
+    imported: [],
+    exportedUnits: [],
+    importedUnits: []
   };
 }
 

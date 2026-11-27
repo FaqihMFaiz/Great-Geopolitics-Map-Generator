@@ -1,5 +1,5 @@
 {
-  description = "Azgaar's Fantasy Map Generator";
+  description = "Great Geopolitics Map Generator (fork of Baazgar's Fantasy Map Generator and Azgaar's Fantasy Map Generator)";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
@@ -36,7 +36,7 @@
 
           shellHook = ''
             echo ""
-            echo "=== Fantasy Map Generator ==="
+            echo "=== Great Geopolitics Map Generator ==="
             echo ""
             echo "Available commands:"
             echo "  npm run dev         - Start dev server (http://localhost:5173)"

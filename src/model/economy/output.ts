@@ -7,6 +7,7 @@ import { rn } from "@/utils/number-utils";
 import { Goods } from "./goods-generator";
 
 const RURAL_OUTPUT_FACTOR = 0.9;
+export const EMPTY_RURAL_OUTPUT = Object.freeze({}) as Record<number, number>;
 export const DEPOSIT_RICHNESS = 2.2; // units a day per population point of its cell, on a map of DEPOSIT_MAP_CELLS
 const DEPOSIT_MAP_CELLS = 5000; // deposit counts are per map, so their yield grows with the map's cells
 const DEPOSIT_MAX_POPULATION = 10; // a deposit's yield stops growing past this population
@@ -40,25 +41,30 @@ class OutputModule {
   }
 
   private getCell(cellId: number, biomes: ReturnType<typeof Goods.getBiomesProduction>): Record<number, number> {
+    const pop = this.getCellPopulation(cellId);
+    if (pop <= 0) return EMPTY_RURAL_OUTPUT;
+
     const produced: Record<number, number> = {};
+    let hasOutput = false;
 
     const modifier = (good: Good) => this.getModifiers(good, cellId);
     const add = (goodId: number, amount: number) => {
       produced[goodId] = rn((produced[goodId] || 0) + amount * RURAL_OUTPUT_FACTOR, 2);
+      hasOutput = true;
     };
 
-    const pop = this.getCellPopulation(cellId);
-    if (pop > 0) {
-      for (const { goodId, production } of biomes[pack.cells.biome[cellId]] || []) {
-        const good = Goods.get(goodId);
-        if (good) add(goodId, pop * production * modifier(good));
-      }
-
-      const deposit = Goods.get(pack.cells.good[cellId]);
-      if (deposit) produced[deposit.i] = rn((produced[deposit.i] || 0) + this.getDeposit(deposit, cellId), 2);
+    for (const { goodId, production } of biomes[pack.cells.biome[cellId]] || []) {
+      const good = Goods.get(goodId);
+      if (good) add(goodId, pop * production * modifier(good));
     }
 
-    return produced;
+    const deposit = Goods.get(pack.cells.good[cellId]);
+    if (deposit) {
+      produced[deposit.i] = rn((produced[deposit.i] || 0) + this.getDeposit(deposit, cellId), 2);
+      hasOutput = true;
+    }
+
+    return hasOutput ? produced : EMPTY_RURAL_OUTPUT;
   }
 
   /** Units a day, capped by people; more on bigger maps, as their deposits are as few */

@@ -9,6 +9,7 @@ interface TestableReligionsModule {
   combineReligions(namedReligions: Religion[], lockedReligions: Religion[]): Religion[];
   createHeresy(parent: Religion, center: number, i: number, codes: string[]): Religion;
   defineOrigins(religionIds: Uint16Array, indexedReligions: Religion[]): Religion[];
+  expandReligions(religions: Religion[]): Uint16Array;
   generateHeresies(religions: Religion[], religionIds: Uint16Array): Religion[];
   generateReligionName(variety: string, form: string, deity: string, center: number): [string, string];
   normalizeHeresiesForExpansion(religions: Religion[], religionIds: Uint16Array): Religion[];
@@ -489,5 +490,123 @@ describe("ReligionsModule ancestral folk religions", () => {
     expect(religionIds[0]).not.toBe(0);
     expect(religionIds[3]).not.toBe(religionIds[0]);
     expect(religionIds[3]).not.toBe(0);
+  });
+});
+
+describe("ReligionsModule subculture linking and clade expansion", () => {
+  beforeAll(async () => {
+    await import("./religions-generator");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("links subculture folk religions to parent form and origin, and inherits parent folk when missing", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.1);
+    globalThis.options = {
+      generation: { religions: { limit: 0 }, cultures: { growthRate: 1 } },
+      map: { graph: { width: 100, height: 100 } }
+    } as any;
+    globalThis.pack = {
+      cells: {
+        i: [0, 1, 2],
+        c: [[1], [0, 2], [1]],
+        p: [
+          [0, 0],
+          [1, 0],
+          [2, 0]
+        ],
+        culture: Uint16Array.from([1, 2, 3]),
+        state: Uint16Array.from([0, 0, 0]),
+        burg: Uint16Array.from([0, 0, 0]),
+        religion: new Uint16Array(3)
+      },
+      cultures: [
+        { i: 0, name: "Wildlands", origins: [null] },
+        { i: 1, name: "Parent", origins: [0], center: 0, color: "#224466" },
+        { i: 2, name: "SubA", origins: [1], center: 1, color: "#335577" },
+        { i: 3, name: "SubB", origins: [1], center: 2, color: "#446688" }
+      ],
+      religions: [],
+      states: [],
+      burgs: [],
+      biomes: []
+    } as any;
+
+    const folk = Religions.generateFolkReligions();
+    expect(folk).toHaveLength(3);
+    expect(folk[1].form).toBe(folk[0].form);
+    expect(folk[2].form).toBe(folk[0].form);
+
+    const indexed = folk.map((r, idx) => ({
+      ...r,
+      i: idx + 1,
+      name: `Folk${idx + 1}`,
+      expansion: "culture",
+      expansionism: 0,
+      deity: null,
+      color: "#111111"
+    }));
+    indexed.unshift({ i: 0, name: "No religion" } as any);
+    const withOrigins = Religions.defineOrigins(Uint16Array.from([1, 2, 3]), indexed as Religion[]);
+    expect(withOrigins[1].origins).toEqual([0]);
+    expect(withOrigins[2].origins).toEqual([1]);
+    expect(withOrigins[3].origins).toEqual([1]);
+
+    // When subcultures have no dedicated folk religion, they inherit the parent's folk religion
+    const parentOnlySpread = Religions.spreadFolkReligions([
+      { i: 0, name: "No religion" } as any,
+      indexed[1] as Religion
+    ]);
+    expect([...parentOnlySpread]).toEqual([1, 1, 1]);
+  });
+
+  it("lets culture-restricted organized religions expand across kin subcultures while blocking unrelated ones", () => {
+    globalThis.options = {
+      generation: { religions: { limit: 1 }, cultures: { growthRate: 200 } },
+      map: { graph: { width: 100, height: 100 } }
+    } as any;
+    globalThis.pack = {
+      cells: {
+        i: [0, 1, 2, 3],
+        c: [[1, 3], [0, 2], [1], [0]],
+        h: Uint8Array.from([30, 30, 30, 30]),
+        biome: Uint8Array.from([5, 5, 5, 5]),
+        culture: Uint16Array.from([1, 2, 3, 4]),
+        state: Uint16Array.from([0, 0, 0, 0]),
+        routes: [{}, {}, {}, {}],
+        religion: new Uint16Array(4)
+      },
+      cultures: [
+        { i: 0, name: "Wildlands", origins: [null] },
+        { i: 1, name: "Parent", origins: [0], center: 0 },
+        { i: 2, name: "Child", origins: [1], center: 1 },
+        { i: 3, name: "Grandchild", origins: [2], center: 2 },
+        { i: 4, name: "Foreign", origins: [0], center: 3 }
+      ],
+      biomes: Array.from({ length: 13 }, () => ({ cost: 10 })),
+      routes: []
+    } as any;
+
+    const religions = [
+      { i: 0, name: "No religion" },
+      {
+        i: 1,
+        name: "Parent Church",
+        type: "Organized",
+        form: "Monotheism",
+        culture: 1,
+        center: 0,
+        expansion: "culture",
+        expansionism: 5
+      }
+    ] as Religion[];
+
+    const result = Religions.expandReligions(religions);
+    expect(result[0]).toBe(1);
+    expect(result[1]).toBe(1);
+    expect(result[2]).toBe(1);
+    expect(result[3]).toBe(0);
   });
 });

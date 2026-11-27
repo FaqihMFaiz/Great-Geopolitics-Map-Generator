@@ -23,20 +23,24 @@ const GUIDES = {
   video: link("https://youtube.com/playlist?list=PLtgiuDC8iVR2gIG8zMTRn7T_L0arl9h1C", t("Video tutorial"))
 };
 
+const FORK_REPOSITORY = "https://github.com/FaqihMFaiz/Fantasy-Map-Generator";
+const BAAZGAR_REPOSITORY = "https://github.com/barrulus/Fantasy-Map-Generator";
+const UPSTREAM_REPOSITORY = "https://github.com/Azgaar/Fantasy-Map-Generator";
+
 const LINKS = [
-  link("https://github.com/Azgaar/Fantasy-Map-Generator", t("GitHub repository")),
-  link("https://github.com/Azgaar/Fantasy-Map-Generator/blob/master/LICENSE", t("License")),
-  link(`${WIKI}/Changelog`, t("Changelog")),
+  link(FORK_REPOSITORY, t("GitHub repository")),
+  link(`${FORK_REPOSITORY}/blob/main/CHANGELOG.md`, t("Changelog")),
+  link(`${FORK_REPOSITORY}/blob/main/LICENSE`, t("License")),
   link(`${WIKI}/Hotkeys`, t("Hotkeys")),
-  link("https://trello.com/b/7x832DG4/fantasy-map-generator", t("Devboard")),
-  `<a href="mailto:azgaar.fmg@yandex.by" target="_blank">${t("Contact Azgaar")}</a>`
+  link(BAAZGAR_REPOSITORY, t("Baazgar's fork")),
+  link(UPSTREAM_REPOSITORY, t("Azgaar's upstream"))
 ];
 
 function render(): string {
-  return /* html */ `${t("Fantasy Map Generator (FMG) is a free open-source application. It means that you own all created maps and can use them as you wish.")}
+  return /* html */ `${t("Great Geopolitics Map Generator is a free open-source application. It is a fork of {{- baazgar}}, which in turn is a fork of {{- azgaar}}. You own all created maps and can use them as you wish.", { baazgar: link(BAAZGAR_REPOSITORY, t("Baazgar's Fantasy Map Generator")), azgaar: link(UPSTREAM_REPOSITORY, t("Azgaar's Fantasy Map Generator")) })}
 
     <p>
-      ${t("The development is community-backed, you can donate on {{- patreon}}. You can also help creating overviews, tutorials and spreding the word about the Generator.", { patreon: COMMUNITY.patreon })}
+      ${t("The development of the upstream generator is community-backed, you can donate on {{- patreon}}. You can also help creating overviews, tutorials and spreding the word about the Generator.", { patreon: COMMUNITY.patreon })}
     </p>
 
     <p>
