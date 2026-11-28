@@ -8,8 +8,8 @@ afterEach(() => {
 });
 
 describe("versioning & release changelog announcement", () => {
-  it("tracks v0.1.1 as fork version while keeping v1.157.0 map serialization compatibility", () => {
-    expect(FORK_VERSION).toBe("0.1.1");
+  it("tracks v0.1.2 as fork version while keeping v1.157.0 map serialization compatibility", () => {
+    expect(FORK_VERSION).toBe("0.1.2");
     expect(VERSION).toBe("1.157.0");
   });
 

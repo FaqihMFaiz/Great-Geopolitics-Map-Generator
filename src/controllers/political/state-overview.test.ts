@@ -1,0 +1,570 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { csvDownloadMock, pdfDownloadMock } = vi.hoisted(() => ({
+  csvDownloadMock: vi.fn(),
+  pdfDownloadMock: vi.fn()
+}));
+
+vi.mock("@/ui/tooltips", () => ({ tip: vi.fn(), clearMainTip: vi.fn(), loadingTip: { start: vi.fn(), end: vi.fn() } }));
+vi.mock("@/ui/map/zoom", () => ({ zoomTo: vi.fn() }));
+vi.mock("@/renderers/emblems/renderer", () => ({ EmblemRenderer: { trigger: vi.fn() } }));
+vi.mock("@/services/io/csv", () => ({ Csv: { download: csvDownloadMock } }));
+vi.mock("@/services/io/pdf", () => ({ downloadTablePdf: pdfDownloadMock }));
+vi.mock("@/controllers", () => ({
+  Controllers: {
+    StatesEditor: { open: vi.fn() },
+    ProvincesEditor: { open: vi.fn() },
+    DiplomacyEditor: { open: vi.fn() },
+    MilitaryOverview: { open: vi.fn() },
+    StateBudgetEditor: { open: vi.fn() },
+    EconomyOverview: { open: vi.fn() },
+    MarketOverview: { open: vi.fn() },
+    RiverEditor: { open: vi.fn() },
+    BurgEditor: { open: vi.fn() },
+    BurgEconomyOverview: { open: vi.fn() },
+    RegimentEditor: { open: vi.fn() }
+  }
+}));
+vi.mock("@/model/economy/accounts", () => ({
+  Accounts: {
+    ofState: (id: number) =>
+      id === 1
+        ? {
+            people: 100,
+            urbanPeople: 20,
+            rural: 300,
+            manufacturing: 220,
+            trade: 80,
+            product: 600,
+            wealth: 6,
+            prosperity: 0.58,
+            living: {
+              urban: { needs: 1, comfort: 2.5, variety: 4, infrastructure: 0.7, prosperity: 0.62, people: 20 },
+              rural: { needs: 0.9, comfort: 1.5, variety: 3, infrastructure: 0.5, prosperity: 0.54, people: 80 }
+            },
+            levels: {
+              urban: [0, 0, 0, 0, 0, 10, 10, 0, 0, 0],
+              rural: [0, 0, 0, 0, 20, 40, 20, 0, 0, 0]
+            },
+            taxes: 95,
+            burgWealth: [12, 8]
+          }
+        : id === 2
+          ? { product: 420 }
+          : null,
+    getWorld: () => ({
+      people: 300,
+      urbanPeople: 50,
+      rural: 600,
+      manufacturing: 400,
+      trade: 200,
+      product: 1200,
+      wealth: 4,
+      prosperity: 0.48,
+      living: { urban: null, rural: null },
+      levels: { urban: [], rural: [] },
+      taxes: 180,
+      burgWealth: [10]
+    }),
+    getTrade: (id: number) =>
+      id === 1
+        ? {
+            exports: 150,
+            imports: 90,
+            partners: new Map([[2, { exports: 150, imports: 90 }]]),
+            exported: [0, 150],
+            imported: [0, 0, 90],
+            exportedUnits: [0, 30],
+            importedUnits: [0, 0, 15]
+          }
+        : {
+            exports: 0,
+            imports: 0,
+            partners: new Map(),
+            exported: [],
+            imported: [],
+            exportedUnits: [],
+            importedUnits: []
+          },
+    getBudget: () => ({
+      salesTax: 40,
+      tariffs: 20,
+      pollTax: 25,
+      pollTaxOwed: 30,
+      marketFees: 10,
+      markets: 1,
+      corruption: 8,
+      pocketed: 5
+    }),
+    getOutput: () => [0, 320, 180],
+    ofProvince: (id: number) => ({
+      people: 50,
+      urbanPeople: 10,
+      rural: 150,
+      manufacturing: id === 1 ? 140 : 80,
+      trade: 40,
+      product: id === 1 ? 330 : 270,
+      wealth: 5.5,
+      prosperity: 0.56,
+      living: { urban: null, rural: null },
+      levels: { urban: [], rural: [] },
+      output: [0, 160, 90],
+      taxes: { salesTax: 20, tariffs: 10, pollTax: 12, marketFees: 5 },
+      spent: 35,
+      pocketed: 2
+    }),
+    getProvinceGoods: (id: number) => [
+      {
+        goodId: 1,
+        units: id === 1 ? 40 : 25,
+        value: id === 1 ? 200 : 120,
+        ruralUnits: 25,
+        ruralValue: 125,
+        urbanUnits: 15,
+        urbanValue: 75
+      },
+      {
+        goodId: 2,
+        units: 12,
+        value: 140,
+        ruralUnits: 0,
+        ruralValue: 0,
+        urbanUnits: 12,
+        urbanValue: 140
+      }
+    ],
+    getProvinceTrade: () => ({
+      exports: 85,
+      imports: 40,
+      partners: new Map([[3, { exports: 85, imports: 40 }]]),
+      exported: [0, 85],
+      imported: [0, 0, 40],
+      exportedUnits: [0, 15],
+      importedUnits: [0, 0, 8]
+    })
+  }
+}));
+vi.mock("@/model/political/stability", () => ({
+  Stability: {
+    get: () => ({ stability: 0.78 }),
+    getProvince: () => ({ province: 1, stability: 0.8 })
+  }
+}));
+vi.mock("@/model/economy/corruption", () => ({
+  Corruption: {
+    ofState: () => 9,
+    ofProvince: () => 7
+  }
+}));
+vi.mock("@/model/economy/prosperity", () => ({
+  PROSPERITY_LEVELS: [
+    "Desolate",
+    "Destitute",
+    "Poor",
+    "Modest",
+    "Comfortable",
+    "Thriving",
+    "Affluent",
+    "Opulent",
+    "Splendid",
+    "Peerless"
+  ],
+  Prosperity: {
+    getBurg: () => ({ needs: 1, comfort: 2.2, variety: 4, infrastructure: 0.7, prosperity: 0.62 }),
+    getLevel: () => "Thriving"
+  }
+}));
+
+import { Deals } from "@/model/economy/deals";
+import { Goods } from "@/model/economy/goods-generator";
+import { Markets } from "@/model/economy/markets-generator";
+import { noFinance } from "@/model/political/states-generator";
+import { rn } from "@/utils/number-utils";
+import { StateOverview } from "./state-overview";
+
+describe("StateOverview", () => {
+  beforeEach(() => {
+    csvDownloadMock.mockReset();
+    pdfDownloadMock.mockReset();
+    StateOverview.close();
+    document.body.innerHTML = `<div id="dialogs"></div><svg id="viewbox"></svg>`;
+
+    vi.stubGlobal("options", {
+      app: { mode: null },
+      map: {
+        lore: { name: "Test World", calendar: { year: 1000, eraShort: "AE" } },
+        eras: [{ name: "Classical Era", level: 0 }],
+        goods: [
+          { i: 0, name: "None", value: 0, unit: "", icon: "" },
+          { i: 1, name: "Grain", value: 5, unit: "bu", icon: "🌾" },
+          { i: 2, name: "Steel", value: 12, unit: "ingots", icon: "⚒️" }
+        ],
+        military: {
+          units: [
+            { name: "Infantry", icon: "⚔️", power: 1 },
+            { name: "Cavalry", icon: "🐎", power: 2 }
+          ]
+        },
+        units: {
+          distance: { scale: 1, unit: "mi" },
+          population: { scale: 1000, urbanization: { rate: 0.2 } },
+          area: { scale: 1, unit: "square" },
+          height: { unit: "m", exponent: 1 },
+          temperature: { unit: "°C" },
+          money: { unit: "uncia" }
+        }
+      }
+    });
+
+    vi.stubGlobal("grid", {
+      spacing: 10,
+      cells: {
+        temp: [12, 18, 8],
+        prec: [8, 12, 6]
+      }
+    });
+
+    Goods.sync();
+
+    vi.stubGlobal("pack", {
+      vertices: {
+        p: [
+          [0, 0],
+          [0, 10],
+          [10, 0],
+          [10, 10]
+        ]
+      },
+      cells: {
+        i: [0, 1, 2, 3, 4],
+        state: [1, 1, 1, 0, 2],
+        h: [25, 45, 72, 10, 30],
+        area: [100, 120, 80, 100, 90],
+        pop: [40, 30, 10, 0, 20],
+        culture: [1, 1, 2, 0, 3],
+        religion: [1, 1, 2, 0, 1],
+        province: [1, 1, 2, 0, 3],
+        biome: [1, 2, 2, 0, 1],
+        development: [35, 38, 28, 0, 22],
+        good: [1, 2, 0, 0, 1],
+        g: [0, 1, 2, 0, 1],
+        r: [1, 1, 0, 0, 0],
+        burg: [1, 0, 2, 0, 0],
+        market: [1, 1, 1, 0, 0],
+        c: [[1, 3], [0, 2], [1], [0], []],
+        v: [[0, 1, 2], [1, 2, 3], [2, 3], [0, 1], []]
+      },
+      cultures: [
+        { i: 0, name: "Wildlands", color: "#999", type: "Generic" },
+        { i: 1, name: "Valorian", color: "#d44", type: "Generic", origins: [0] },
+        { i: 2, name: "Highlander", color: "#48a", type: "Highland", origins: [1] },
+        { i: 3, name: "Sunnish", color: "#cc4", type: "Nomadic", origins: [0] }
+      ],
+      religions: [
+        { i: 0, name: "No religion", color: "#aaa", type: "Folk", form: "Animism" },
+        { i: 1, name: "Solar Faith", color: "#ec3", type: "Organized", form: "Monotheism" },
+        { i: 2, name: "Mountain Spirits", color: "#59c", type: "Folk", form: "Shamanism" }
+      ],
+      biomes: [
+        { i: 0, name: "Marine", color: "#369", habitability: 0 },
+        { i: 1, name: "Temperate Forest", color: "#494", habitability: 85 },
+        { i: 2, name: "Alpine", color: "#89a", habitability: 35 }
+      ],
+      rivers: [{ i: 1, name: "Valer River", type: "River", length: 140, discharge: 220, width: 0.45, cells: [0, 1] }],
+      provinces: [
+        { i: 0 },
+        {
+          i: 1,
+          name: "Heartland",
+          formName: "Duchy",
+          state: 1,
+          burg: 1,
+          color: "#f66"
+        },
+        {
+          i: 2,
+          name: "Northreach",
+          formName: "March",
+          state: 1,
+          burg: 2,
+          color: "#66f"
+        },
+        {
+          i: 3,
+          name: "Borderlands",
+          formName: "County",
+          state: 2,
+          burg: 0,
+          color: "#6f6",
+          area: 90,
+          rural: 20,
+          urban: 0,
+          burgs: []
+        }
+      ],
+      burgs: [
+        { i: 0 },
+        {
+          i: 1,
+          name: "Valora",
+          state: 1,
+          cell: 0,
+          x: 5,
+          y: 5,
+          population: 50,
+          capital: 1,
+          port: 1,
+          citadel: 1,
+          walls: 1,
+          plaza: 1,
+          group: "capital",
+          product: 260,
+          treasury: 40,
+          production: [
+            [1, 18],
+            [2, 9]
+          ]
+        },
+        {
+          i: 2,
+          name: "Ironhold",
+          state: 1,
+          cell: 2,
+          x: 20,
+          y: 25,
+          population: 15,
+          group: "town",
+          product: 110,
+          production: [[2, 12]]
+        }
+      ],
+      markets: [
+        {
+          i: 1,
+          centerBurgId: 1,
+          color: "#fa3",
+          name: "Valora Grand Market",
+          goods: { 1: { stock: 45, price: 6 }, 2: { stock: 20, price: 14 } },
+          rural: { earned: 120, spent: 80, bought: [] },
+          feePaid: 10
+        }
+      ],
+      deals: [
+        [1, 1, 2, 0, 10, 12, 1, 0, 0.5], // sale by burg 1
+        [2, 1, 1, 1, 8, 5, 0.5, 0, 0.4] // purchase by burg 2
+      ],
+      states: [
+        { i: 0, name: "Neutrals", economy: noFinance() },
+        {
+          i: 1,
+          name: "Valoria",
+          fullName: "Kingdom of Valoria",
+          formName: "Kingdom",
+          color: "#d44",
+          capital: 1,
+          culture: 1,
+          type: "Generic",
+          expansionism: 1.1,
+          cells: 3,
+          area: 300,
+          burgs: 2,
+          rural: 80,
+          urban: 65,
+          tags: ["coastal", "mercantile"],
+          coa: { t1: "argent" },
+          diplomacy: ["", "x", "Ally"],
+          economy: {
+            ...noFinance(),
+            salesTax: 0.08,
+            pollTax: 0.5,
+            marketFee: 10,
+            collected: 95,
+            treasury: 28,
+            budget: { court: 15, administration: 20, infrastructure: 25, military: 30, corruption: 10 },
+            spent: { court: 12, administration: 18, infrastructure: 22, military: 25 },
+            tariffs: [{ states: [2], goods: "all", rate: 0.12 }]
+          },
+          military: [
+            {
+              i: 1,
+              a: 25,
+              n: 0,
+              name: "1st Royal Guard",
+              icon: "⚔️",
+              state: 1,
+              cell: 0,
+              x: 5,
+              y: 5,
+              t: 0,
+              u: { Infantry: 20, Cavalry: 5 }
+            }
+          ]
+        },
+        {
+          i: 2,
+          name: "Oakhaven",
+          fullName: "Duchy of Oakhaven",
+          formName: "Duchy",
+          color: "#4a4",
+          capital: 0,
+          culture: 3,
+          cells: 1,
+          area: 90,
+          rural: 20,
+          urban: 0,
+          diplomacy: ["", "Ally", "x"],
+          economy: noFinance(),
+          military: []
+        }
+      ]
+    });
+    Markets.sync();
+  });
+
+  it("opens on Main tab with coat of arms, demographics, area, and scrollable container", () => {
+    StateOverview.open(1);
+
+    const dialog = document.getElementById("stateOverview");
+    expect(dialog).not.toBeNull();
+    expect(document.getElementById("stateOverviewBody")).not.toBeNull();
+    expect(document.getElementById("stateOverviewCoa")).not.toBeNull();
+
+    const tabs = dialog!.querySelectorAll(".so-tab");
+    expect(tabs).toHaveLength(7);
+
+    const text = dialog!.textContent || "";
+    expect(text).toContain("Kingdom of Valoria");
+    expect(text).toContain("Kingdom");
+    expect(text).toContain("93K"); // 80K rural + 13K urban (65 * 0.2 * 1000)
+    expect(text).toContain("300 mi²");
+    expect(text).toContain("Valorian");
+    expect(text).toContain("Solar Faith");
+  });
+
+  it("renders Demographics tab with prevailed regions count and filters via search bar", () => {
+    StateOverview.open(1, "demographics");
+
+    const culturesGroup = document.querySelector('[data-filter-id="demographics-cultures"]')!;
+    expect(culturesGroup.textContent).toContain("Valorian");
+    expect(culturesGroup.textContent).toContain("Highlander");
+    expect(culturesGroup.textContent).toContain("1 / 2"); // prevailed regions
+
+    const search = document.querySelector<HTMLInputElement>('.so-search[data-search-scope="demographics"]')!;
+    search.value = "highland";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const visibleRows = Array.from(culturesGroup.querySelectorAll("tbody tr")).filter(r => !(r as HTMLElement).hidden);
+    expect(visibleRows).toHaveLength(1);
+    expect(visibleRows[0].textContent).toContain("Highlander");
+  });
+
+  it("renders Economic tab with policy, goods, trade partners, and markets", () => {
+    StateOverview.open(1, "economic");
+
+    const text = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(text).toContain("58%");
+    expect(text).toContain("Sales Tax");
+    expect(text).toContain("8%");
+    expect(text).toContain("Grain");
+    expect(text).toContain("Steel");
+    expect(text).toContain("Oakhaven");
+    expect(text).toContain("Valora Grand Market");
+
+    const search = document.querySelector<HTMLInputElement>('.so-search[data-search-scope="economic"]')!;
+    search.value = "steel";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const goodsRows = document.querySelectorAll('[data-filter-id="economic-goods"] tbody tr');
+    const visibleGoods = Array.from(goodsRows).filter(r => !(r as HTMLElement).hidden);
+    expect(visibleGoods).toHaveLength(1);
+    expect(visibleGoods[0].textContent).toContain("Steel");
+  });
+
+  it("renders Regions tab across all province modes, Burgs subtab, and CSV/PDF export", () => {
+    StateOverview.open(1, "regions");
+
+    // General subtab computes burgs, area, and population directly from cells and burgs
+    const generalText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(generalText).toContain("Heartland");
+    expect(generalText).toContain("220 mi²");
+    expect(generalText).toContain("80K");
+    expect(generalText).toContain("80 mi²");
+    expect(generalText).toContain("13K");
+
+    // Export CSV & PDF in Economics mode
+    document.querySelector<HTMLElement>('[data-subtab="economy"]')!.click();
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("330");
+    document.querySelector<HTMLElement>('[data-action="exportRegionsCsv"]')!.click();
+    expect(csvDownloadMock).toHaveBeenCalledWith("Provinces Valoria Economics", expect.any(Array), expect.any(Array));
+    document.querySelector<HTMLElement>('[data-action="exportRegionsPdf"]')!.click();
+    expect(pdfDownloadMock).toHaveBeenCalledTimes(1);
+
+    // Goods & Trade subtabs
+    document.querySelector<HTMLElement>('[data-subtab="goods"]')!.click();
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("Grain");
+    document.querySelector<HTMLElement>('[data-subtab="trade"]')!.click();
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("Borderlands");
+
+    // Burgs subtab
+    document.querySelector<HTMLElement>('[data-subtab="burgs"]')!.click();
+    const burgsText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(burgsText).toContain("Valora");
+    expect(burgsText).toContain("Ironhold");
+    expect(burgsText).toContain("Valora Grand Market");
+    expect(burgsText).toContain(String(rn(Deals.getGoodsValue(pack.deals[0]), 2)));
+
+    const search = document.querySelector<HTMLInputElement>('.so-search[data-search-scope="regions"]')!;
+    search.value = "ironhold";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const visibleBurgs = Array.from(document.querySelectorAll('[data-filter-id="regions-burgs"] tbody tr')).filter(
+      r => !(r as HTMLElement).hidden
+    );
+    expect(visibleBurgs).toHaveLength(1);
+    expect(visibleBurgs[0].textContent).toContain("Ironhold");
+  });
+
+  it("renders Geographical tab with biomes, coastline length, temperature, elevation, and rivers", () => {
+    StateOverview.open(1, "geographical");
+
+    const text = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(text).toContain("Temperate Forest");
+    expect(text).toContain("Alpine");
+    expect(text).toContain("10 mi"); // shared edge between [0,0]-[0,10]
+    expect(text).toContain("13°C"); // mean of 12, 18, 8 = 12.67 -> 13°C
+    expect(text).toContain("Valer River");
+    expect(text).toContain("220 m³/s");
+  });
+
+  it("renders Diplomacy and Military tabs with relation filters, composition, and stationed regiments", () => {
+    StateOverview.open(1, "diplomacy");
+
+    const diploText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(diploText).toContain("Duchy of Oakhaven");
+    expect(diploText).toContain("Ally");
+    expect(diploText).toContain("Unrelated");
+
+    document.querySelector<HTMLElement>('[data-tab="military"]')!.click();
+    const milText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(milText).toContain("25K");
+    expect(milText).toContain("Infantry");
+    expect(milText).toContain("Cavalry");
+    expect(milText).toContain("1st Royal Guard");
+    expect(milText).toContain("Valora, Heartland");
+  });
+
+  it("does not leak raw goods-* icon identifiers into text", () => {
+    options.map.goods[1].icon = "goods-grain";
+    Goods.sync();
+    StateOverview.open(1, "economic");
+    const economicText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(economicText).toContain("Grain");
+    expect(economicText).not.toContain("goods-grain");
+
+    document.querySelector<HTMLElement>('[data-tab="regions"]')!.click();
+    document.querySelector<HTMLElement>('[data-subtab="goods"]')!.click();
+    expect(document.getElementById("stateOverviewBody")!.textContent).not.toContain("goods-grain");
+
+    document.querySelector<HTMLElement>('[data-subtab="burgs"]')!.click();
+    expect(document.getElementById("stateOverviewBody")!.textContent).not.toContain("goods-grain");
+  });
+});

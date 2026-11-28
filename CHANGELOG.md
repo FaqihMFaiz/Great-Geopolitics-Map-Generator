@@ -4,6 +4,16 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.1.2] — 2026-11-28
+
+![Comprehensive State Information Popup](docs/images/v0.1.2-state-information-popup.jpg)
+
+- **Comprehensive State Information Popup:** Added a scrollable, 7-tab `StateOverview` dialog (`Main`, `Demographics`, `Economic`, `Regions`, `Geographical`, `Diplomacy`, `Military`) opened by clicking any state territory on the map when the `States` layer is active or by clicking the new ledger icon (`icon-doc`) to the left of the state name in `States Editor`.
+- **Main & Demographics Tabs:** Displays the state's coat of arms/flag, government form, clickable capital, total population, total area, majority & official culture, development, prosperity, stability, military strength, plus searchable breakdowns of all cultures and religions with population counts, shares, and prevailed province/region counts.
+- **Economic & Policy View:** Revamped prosperity, GDP sector shares, wealth, treasury, economic policy & tax/budget breakdown (linked to `StateBudgetEditor`), detailed rural/crafted goods production, trade partners, and state-centered markets with live search filters.
+- **Regions (Multi-Mode Provinces & Burgs):** Integrated `General`, `Economics`, `Goods`, and `Trade` province subtabs (with state-scoped CSV & PDF export) alongside a new searchable `Burgs` subtab detailing settlement tiers, features, markets, crafted industry, trade sales/purchases, and prosperity.
+- **Geographical, Diplomacy & Military Tabs:** Added biome area/percentage breakdowns, coastline length & coastal cell/port counts, climate (avg/min/max temperature & precipitation), elevation (avg/low/high & relief share), traversing rivers, diplomatic relation filter pills & cultural kinship, and military unit composition & stationed regiments with search filters on all list views.
+
 ## [v0.1.1] — 2026-11-28
 
 - **Governance & License:** Updated `LICENSE` (`Copyright (c) 2026 Faqih Muhammad Faiz` with upstream MIT attributions), `CODE_OF_CONDUCT.md`, and `CONTRIBUTING.md` for Great Geopolitics Map Generator while crediting Baazgar (`barrulus`) and Azgaar.

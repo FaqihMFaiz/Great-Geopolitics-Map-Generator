@@ -126,7 +126,15 @@ export function showDataTip(event: Event): void {
 
 /** Full text of an element that cuts it to fit, or "" if it fits */
 function getClippedText(element: HTMLElement): string {
-  if (element.scrollWidth <= element.clientWidth || getComputedStyle(element).overflowX === "visible") return "";
+  const overflowX = getComputedStyle(element).overflowX;
+  if (overflowX !== "hidden" && overflowX !== "clip") return "";
+  if (element.scrollWidth <= element.clientWidth) return "";
+  if (
+    !(element instanceof HTMLInputElement) &&
+    element.querySelector("table, thead, tbody, tr, div, section, ul, ol, p")
+  ) {
+    return "";
+  }
   const text = element instanceof HTMLInputElement ? element.value : element.textContent;
   return text?.trim() ?? "";
 }

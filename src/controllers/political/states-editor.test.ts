@@ -14,7 +14,8 @@ vi.mock("@/controllers", () => ({
     ColorPicker: { open: vi.fn(), close: vi.fn() },
     EmblemsEditor: { open: vi.fn() },
     BurgsOverview: { open: vi.fn() },
-    NotesEditor: { open: vi.fn() }
+    NotesEditor: { open: vi.fn() },
+    StateOverview: { open: vi.fn() }
   }
 }));
 vi.mock("@/renderers/draw-emblems", () => ({ redrawEmblem: vi.fn(), removeEmblem: vi.fn() }));
@@ -186,5 +187,20 @@ describe("StatesEditor", () => {
     expect(pack.states[1].tags).toEqual(["empire", "militarist", "coastal"]);
     expect(tagsInput.value).toBe("empire, militarist, coastal");
     expect(valoriaRow.dataset.tags).toBe("empire, militarist, coastal");
+  });
+
+  it("renders ledger icon to the left of the state name and opens StateOverview on click", async () => {
+    const { Controllers } = await import("@/controllers");
+    StatesEditor.open();
+
+    const valoriaRow = document.querySelector('#statesBodySection .states[data-id="1"]') as HTMLElement;
+    const cols = Array.from(valoriaRow.children).map(el => el.getAttribute("data-col"));
+    expect(cols.indexOf("ledger")).toBe(cols.indexOf("name") - 1);
+
+    const ledgerBtn = valoriaRow.querySelector<HTMLElement>(".stateLedger")!;
+    expect(ledgerBtn).not.toBeNull();
+    ledgerBtn.click();
+
+    expect(Controllers.StateOverview.open).toHaveBeenCalledWith(1);
   });
 });

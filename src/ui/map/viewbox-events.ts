@@ -2,13 +2,15 @@
 import { drag, select } from "d3";
 import { Controllers } from "@/controllers";
 import type { LabelType } from "@/model/annotations/labels-generator";
+import { Pack } from "@/model/graph/pack-generator";
 import { dragLegendBox, legendBoxFromEvent } from "@/renderers/draw-legend";
+import { Layers } from "@/renderers/layers";
 import { LegendBoxes } from "@/renderers/legend-boxes";
 import type { Deal } from "@/types/economy";
 import { tip } from "@/ui/tooltips";
 import { debounce } from "@/utils/common-utils";
 import { sentences, t } from "@/utils/i18n";
-import { findEl } from "@/utils/node-utils";
+import { findEl, getPointer } from "@/utils/node-utils";
 import { handleMouseMove } from "./map-tooltip";
 import { applyZoomBehavior } from "./zoom";
 
@@ -107,5 +109,15 @@ export function openEditor(element: Element): boolean {
 }
 
 function onClick(event: MouseEvent): void {
-  if (event?.target && !options.map.viewOnly) openEditor(event.target as Element);
+  if (!event?.target || event.defaultPrevented || options.map.viewOnly) return;
+  if (openEditor(event.target as Element)) return;
+  if (options.app.mode || !Layers.isOn("states")) return;
+
+  const [x, y] = getPointer(event);
+  const cellId = Pack.findCell(x, y);
+  if (cellId === undefined || pack.cells.h[cellId] < 20) return;
+  const stateId = pack.cells.state[cellId];
+  if (stateId > 0 && pack.states[stateId] && !pack.states[stateId].removed) {
+    void Controllers.StateOverview.open(stateId);
+  }
 }

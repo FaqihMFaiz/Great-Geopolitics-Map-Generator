@@ -1,11 +1,21 @@
 // The window shown on every new update and on F1: release changelog and links
 
 import { Services } from "@/services";
-import { parseChangelog, renderChanges } from "@/services/changelog";
+import { parseChangelog, type ReleaseImage, renderChanges } from "@/services/changelog";
 import { compareVersions, DISPLAY_VERSION, VERSION } from "@/services/versioning";
 import { Dialog } from "@/ui/dialog/dialog";
 import { Catalog, sentences, t } from "@/utils/i18n";
+import { escapeHtml } from "@/utils/string-utils";
 import changelog from "../../docs/wiki/Changelog.md?raw";
+
+const BUNDLED_IMAGES = import.meta.glob<string>("../../docs/images/*.{jpg,jpeg,png,webp}", {
+  eager: true,
+  query: "?url",
+  import: "default"
+});
+const IMAGE_BY_NAME = new Map(
+  Object.entries(BUNDLED_IMAGES).map(([path, url]) => [path.split("/").pop() || path, url])
+);
 
 const REPOSITORY = "https://github.com/FaqihMFaiz/Fantasy-Map-Generator";
 const BAAZGAR_REPOSITORY = "https://github.com/barrulus/Fantasy-Map-Generator";
@@ -27,6 +37,8 @@ const STYLE = /* html */ `<style>
   .releaseNotes .releases li::before { content: "–"; position: absolute; left: .1em; color: var(--header); }
   .releaseNotes .releases li a, .releaseNotes .releases > a { color: var(--dark-solid); }
   .releaseNotes .releases > a { justify-self: start; }
+  .releaseNotes .releaseImages { display: grid; gap: .45em; margin: .4em 0 .55em; }
+  .releaseNotes .releaseImages img { width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--rule); display: block; }
   .releaseNotesLinks { float: left; display: flex; flex-wrap: wrap; gap: 0 .9em; margin: .95em 0 .4em .6em; }
   .releaseNotesLinks a { color: #666; text-decoration: none; }
   .releaseNotesLinks a:hover { color: var(--dark-solid); text-decoration: underline; text-underline-offset: .2em; }
@@ -64,6 +76,19 @@ function open({ afterUpdate = false } = {}): void {
   fade();
 }
 
+function renderImages(images?: ReleaseImage[]): string {
+  if (!images?.length) return "";
+  const items = images
+    .map(({ alt, src }) => {
+      const name = src.split("/").pop() || src;
+      const url = IMAGE_BY_NAME.get(name);
+      if (!url) return "";
+      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" loading="lazy" />`;
+    })
+    .filter(Boolean);
+  return items.length ? `<div class="releaseImages">${items.join("")}</div>` : "";
+}
+
 function render(afterUpdate: boolean): string {
   const all = parseChangelog(changelog);
   const releases = all.filter(({ version }) => !compareVersions(version, VERSION).isNewer).slice(0, RELEASES_SHOWN);
@@ -77,8 +102,9 @@ function render(afterUpdate: boolean): string {
     <div class="releases">
       ${releases
         .map(
-          ({ version, date, changes }) => /* html */ `<section>
+          ({ version, date, changes, images }) => /* html */ `<section>
             <h4>v${version}${date ? `<span>${formatDate(date)}</span>` : ""}</h4>
+            ${renderImages(images)}
             ${renderChanges(changes)}
           </section>`
         )

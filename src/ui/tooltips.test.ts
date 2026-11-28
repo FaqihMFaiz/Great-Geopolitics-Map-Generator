@@ -48,6 +48,25 @@ describe("data tips", () => {
     expect(tooltip.textContent).toBe("Area");
   });
 
+  test("scrollable containers and layout wrappers do not dump text into tooltips", async () => {
+    document.body.innerHTML = /* html */ `
+      <div id="tooltip"></div>
+      <div id="scrollBox" style="overflow-x: auto"><span>Some scrolled table content</span></div>
+      <div id="clippedWrapper" style="overflow-x: hidden"><table><tr><td>Big table</td></tr></table></div>`;
+    const { showDataTip } = await import("./tooltips");
+    const tooltip = document.getElementById("tooltip")!;
+
+    const scrollBox = document.getElementById("scrollBox")!;
+    cutTo(scrollBox, 240);
+    showDataTip({ target: scrollBox } as unknown as Event);
+    expect(tooltip.textContent).toBe("");
+
+    const wrapper = document.getElementById("clippedWrapper")!;
+    cutTo(wrapper, 240);
+    showDataTip({ target: wrapper } as unknown as Event);
+    expect(tooltip.textContent).toBe("");
+  });
+
   test("a cut label already named by the tip is not repeated", async () => {
     document.body.innerHTML =
       '<div id="tooltip"></div><div data-tip="Click to sort by Asentamientos"><span style="overflow-x: hidden">Asentamientos</span></div>';

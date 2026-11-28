@@ -1,3 +1,12 @@
+**[0.1.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.2) - 2026-11-28**:
+
+![Great Geopolitics Map Generator v0.1.2 — State Information Popup](../images/v0.1.2-state-information-popup.jpg)
+
+- State Information Popup: click any state on the map (with the States layer enabled) or the new ledger icon in States Editor to inspect a scrollable 7-tab state dossier
+- Main & Demographics: view coat of arms/flag, government form, population, area, majority culture & religion, and searchable culture/religion breakdowns with prevailed region counts
+- Economic & Regions: revamped economy & policy view (prosperity, goods, trade, markets, taxes & budget), multi-mode Province subtabs (`General`, `Economics`, `Goods`, `Trade`) with CSV/PDF export, plus a new `Burgs` industry and trade view
+- Geographical, Diplomacy & Military: inspect biomes (area/%), coastline length, climate, elevation, rivers, diplomatic relations with kinship & filter pills, and unit composition/stationed regiments — all with search bars
+
 **[0.1.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.1) - 2026-11-28**:
 
 - Governance & License: updated `LICENSE` (2026 Faqih Muhammad Faiz), `CODE_OF_CONDUCT.md`, and `CONTRIBUTING.md` for Great Geopolitics Map Generator with lineage credits to Baazgar and Azgaar

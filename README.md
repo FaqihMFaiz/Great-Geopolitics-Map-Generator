@@ -1,14 +1,29 @@
-# Great Geopolitics Map Generator (`v0.1.1`)
+# Great Geopolitics Map Generator (`v0.1.2`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, **v0.1.1** focuses on **connected continental geography**, **deep cultural trees & geopolitical kinship**, and **provincial economic, resource, and trade intelligence** with full CSV and PDF reporting.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, **v0.1.2** focuses on **comprehensive state intelligence ledgers**, **connected continental geography**, **deep cultural trees & geopolitical kinship**, and **provincial economic, resource, and trade reporting** with CSV and PDF export.
 
 ![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
 
 ![Provinces Editor with Economics, Goods, Trade Views and Exports](docs/images/v0.1-provinces-editor-economics.jpg)
 
-## What's New in v0.1
+## What's New in v0.1.2
+
+![Comprehensive State Information Popup](docs/images/v0.1.2-state-information-popup.jpg)
+
+### Comprehensive State Information Popup
+- **Click-to-inspect anywhere**: click any state territory on the map (when the `States` layer is active) or the new ledger icon to the left of the state name in **States Editor**.
+- **Seven-tab geopolitical dossier** with scrollable tables and live search/filter bars:
+  - **Main**: flag/coat of arms, state name, government form, capital, population, area, majority/official culture, majority religion, development, prosperity, stability, and military summary.
+  - **Demographics**: searchable culture and religion breakdowns showing population counts, shares, and prevailed province counts.
+  - **Economic**: revamped prosperity/living bars, GDP sectors, economic policy & budget breakdown, detailed rural/crafted goods production, trade partners, and local markets.
+  - **Regions**: multi-mode provinces (`General`, `Economics`, `Goods`, `Trade`) with direct CSV/PDF export plus a searchable `Burgs` breakdown of industry, production, local markets, and trade volume.
+  - **Geographical**: biome area and percentage breakdown, coastline length, temperature/precipitation climate stats, average/min/max elevation, and rivers crossing the state.
+  - **Diplomacy**: filterable diplomatic relations, cultural kinship tiers, and comparative stats.
+  - **Military**: unit composition breakdown and stationed regiments with locate/edit actions.
+
+## What's New in v0.1 / v0.1.1
 
 ### Connected Continental Geography & Varied Archipelagos
 - **`Arc` heightmap primitive** (`HeightmapGenerator.addArc()`): generates curved island chains, coastal meanders, asymmetric multi-lobe mountain ridges, and peninsula/bay spurs cleanly from 10k to 100k+ cells.

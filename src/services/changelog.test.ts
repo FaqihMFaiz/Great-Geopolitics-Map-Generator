@@ -42,6 +42,27 @@ describe("parseChangelog", () => {
     expect(releases.length).toBeGreaterThan(10);
     expect(releases[0]!.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(releases.every(({ changes }) => changes.length > 0)).toBe(true);
+    expect(releases[0]!.version).toBe("0.1.2");
+    expect(releases[0]!.images?.[0]?.src).toContain("v0.1.2-state-information-popup.jpg");
+  });
+
+  it("extracts release screenshot lines without treating them as change bullets", () => {
+    const markdown = [
+      "**[0.1.2](https://example.com/v0.1.2) - 2026-11-28**:",
+      "",
+      "![Preview](../images/v0.1.2-state-information-popup.jpg)",
+      "",
+      "- Added feature"
+    ].join("\n");
+
+    expect(parseChangelog(markdown)).toEqual([
+      {
+        version: "0.1.2",
+        date: "2026-11-28",
+        images: [{ alt: "Preview", src: "../images/v0.1.2-state-information-popup.jpg" }],
+        changes: ["Added feature"]
+      }
+    ]);
   });
 });
 

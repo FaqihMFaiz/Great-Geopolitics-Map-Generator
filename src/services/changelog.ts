@@ -2,17 +2,31 @@
 
 import { renderMarkdown } from "@/utils/markdown";
 
-export type Release = { version: string; date?: string; changes: string[] };
+export type ReleaseImage = { alt: string; src: string };
+export type Release = { version: string; date?: string; changes: string[]; images?: ReleaseImage[] };
 
 const HEADER = /^\*\*\[(\d+\.\d+(?:\.\d+)?)\]\([^)]*\)(?:\s*-\s*(\d{4}-\d{2}-\d{2}))?\*\*/;
+const IMAGE = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/;
 
 /** Releases in changelog order, newest first. Old two-part versions (1.140) get a zero patch */
 export function parseChangelog(markdown: string): Release[] {
   const releases: Release[] = [];
   for (const line of markdown.split("\n")) {
     const header = line.match(HEADER);
-    if (header) releases.push({ version: withPatch(header[1]!), date: header[2], changes: [] });
-    else if (line.startsWith("- ")) releases.at(-1)?.changes.push(line.slice(2).trim());
+    if (header) {
+      releases.push({ version: withPatch(header[1]!), date: header[2], changes: [] });
+      continue;
+    }
+    const image = line.match(IMAGE);
+    if (image) {
+      const current = releases.at(-1);
+      if (current) {
+        current.images ??= [];
+        current.images.push({ alt: image[1] ?? "", src: image[2]! });
+      }
+      continue;
+    }
+    if (line.startsWith("- ")) releases.at(-1)?.changes.push(line.slice(2).trim());
   }
   return releases;
 }
