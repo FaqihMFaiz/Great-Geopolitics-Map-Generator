@@ -1,3 +1,9 @@
+**[0.1.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.1) - 2026-11-28**:
+
+- Governance & License: updated `LICENSE` (2026 Faqih Muhammad Faiz), `CODE_OF_CONDUCT.md`, and `CONTRIBUTING.md` for Great Geopolitics Map Generator with lineage credits to Baazgar and Azgaar
+- About & Update Dialogs: refreshed About tab, About popup, and Release Notes popup for this fork (removed upstream Patreon/Ukraine/share widgets and added an About tab Changelog button)
+- Update Popup: changelog popup now opens automatically on every new major, minor, or patch update launch
+
 **[0.1.0](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.0) - 2026-11-27**:
 
 ![Great Geopolitics Map Generator v0.1 — Cultures Editor & Interactive Cultures Tree](../images/v0.1-cultures-tree-and-editor.jpg)

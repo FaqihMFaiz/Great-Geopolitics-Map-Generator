@@ -1,8 +1,8 @@
-# Great Geopolitics Map Generator (`v0.1`)
+# Great Geopolitics Map Generator (`v0.1.1`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, **v0.1** focuses on **connected continental geography**, **deep cultural trees & geopolitical kinship**, and **provincial economic, resource, and trade intelligence** with full CSV and PDF reporting.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, **v0.1.1** focuses on **connected continental geography**, **deep cultural trees & geopolitical kinship**, and **provincial economic, resource, and trade intelligence** with full CSV and PDF reporting.
 
 ![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
 
@@ -77,6 +77,6 @@ npm run electron
 ## Credits & Lineage
 - **Upstream Creator:** [Azgaar](https://github.com/Azgaar/Fantasy-Map-Generator) — original Fantasy Map Generator, core procedural engine, UI, and documentation.
 - **Parent Fork:** [Baazgar (`barrulus`)](https://github.com/barrulus/Fantasy-Map-Generator) — 500K cell scaling, hierarchical settlements, WebGL burgs, maritime/air routes, skyburgs, settlemaker integration, and TypeScript modularization.
-- **This Fork (`v0.1`):** [Great Geopolitics Map Generator](https://github.com/FaqihMFaiz/Fantasy-Map-Generator) — geopolitical subculture clades & kinship systems, `Continents & Arcs` geography, provincial economics/goods/trade intelligence, mode-specific CSV & PDF exports, and hot-path optimizations.
+- **This Fork (`v0.1.1`):** [Great Geopolitics Map Generator](https://github.com/FaqihMFaiz/Fantasy-Map-Generator) — maintained by Faqih Muhammad Faiz; geopolitical subculture clades & kinship systems, `Continents & Arcs` geography, provincial economics/goods/trade intelligence, mode-specific CSV & PDF exports, and hot-path optimizations.
 
 Licensed under the [MIT License](LICENSE).

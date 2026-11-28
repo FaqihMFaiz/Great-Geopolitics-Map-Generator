@@ -1,5 +1,5 @@
 appId: com.faqihmfaiz.great-geopolitics-map-generator
-copyright: Copyright © 2017-2026 Azgaar, Baazgar, and Great Geopolitics Map Generator contributors
+copyright: Copyright © 2026 Faqih Muhammad Faiz (based on Baazgar's and Azgaar's Fantasy Map Generator)
 directories:
   output: release
   buildResources: build

@@ -4,6 +4,12 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.1.1] — 2026-11-28
+
+- **Governance & License:** Updated `LICENSE` (`Copyright (c) 2026 Faqih Muhammad Faiz` with upstream MIT attributions), `CODE_OF_CONDUCT.md`, and `CONTRIBUTING.md` for Great Geopolitics Map Generator while crediting Baazgar (`barrulus`) and Azgaar.
+- **About & Update Dialogs:** Updated the in-game About tab, About popup, and Changelog/Release Notes popup for Great Geopolitics Map Generator; removed Azgaar Patreon links, supporters modal, share bar, and Support Ukraine banner; added a quick Changelog button in the About tab.
+- **Automatic Update Changelog Popup:** Updated version tracking (`FORK_VERSION`) so the changelog popup always opens automatically whenever a new version (major, minor, or patch) launches.
+
 ## [v0.1] — 2026-11-27
 
 ![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)

@@ -1,8 +1,7 @@
-// About tab: credits, links and the supporters list
+// About tab: project info, fork lineage credits, and quick links
 
-import { supporters } from "@/data/supporters";
 import { Services } from "@/services";
-import { Dialog } from "@/ui/dialog/dialog";
+import { DISPLAY_VERSION } from "@/services/versioning";
 import { link } from "@/utils/common-utils";
 import { sentences, t } from "@/utils/i18n";
 import { ensureEl } from "@/utils/node-utils";
@@ -22,6 +21,13 @@ const TEMPLATE = /* html */ `
       ${t("Interactive Tour")}
     </button>
     <button
+      id="aboutChangelogButton"
+      data-tip="${t("View release notes and changelog")}"
+      style="flex: 1; border: 1px solid var(--header);"
+    >
+      ${t("Changelog")}
+    </button>
+    <button
       id="getAppButton"
       data-tip="${t("Install the Generator on your computer")}"
       style="flex: 1; border: 1px solid var(--header);"
@@ -31,14 +37,26 @@ const TEMPLATE = /* html */ `
   </div>
   <p>
     ${sentences(
-      t("{{- generator}} is an {{- openSource}} fork of {{- baazgar}}, which is a fork of {{- azgaar}}.", {
-        generator: link(REPOSITORY, t("Great Geopolitics Map Generator")),
-        openSource: link(`${REPOSITORY}/blob/main/LICENSE`, t("open source")),
+      t(
+        "{{- generator}} v{{version}} is an {{- openSource}} geopolitical fantasy map generator by Faqih Muhammad Faiz.",
+        {
+          generator: link(REPOSITORY, t("Great Geopolitics Map Generator")),
+          version: DISPLAY_VERSION,
+          openSource: link(`${REPOSITORY}/blob/main/LICENSE`, t("open source"))
+        }
+      ),
+      t("It is a fork of {{- baazgar}}, which is a fork of {{- azgaar}}.", {
         baazgar: link(BAAZGAR_REPOSITORY, t("Baazgar's Fantasy Map Generator")),
         azgaar: link(UPSTREAM_REPOSITORY, t("Azgaar's Fantasy Map Generator"))
-      }),
-      t("You may use maps as they are, edit them or even create a new map from scratch."),
-      t("Check out the {{- quickStart}}, {{- qaa}}, {{- video}} and {{- hotkeys}} for guidance.", {
+      })
+    )}
+  </p>
+  <p>
+    ${sentences(
+      t(
+        "You may use created maps as they are, edit them, export detailed PDF/CSV reports, or build a world from scratch — including for commercial purposes."
+      ),
+      t("For core map basics, check out the {{- quickStart}}, {{- qaa}}, {{- video}} and {{- hotkeys}}.", {
         quickStart: link(`${WIKI}/Quick-Start-Tutorial`, t("Quick start tutorial")),
         qaa: link(`${WIKI}/Q&A`, t("Q&A page")),
         video: link("https://youtube.com/playlist?list=PLtgiuDC8iVR2gIG8zMTRn7T_L0arl9h1C", t("Video tutorial")),
@@ -48,122 +66,26 @@ const TEMPLATE = /* html */ `
   </p>
   <p>
     ${sentences(
-      t("Join our {{- discord}} and {{- reddit}} to ask questions, get help and share maps.", {
-        discord: link("https://discordapp.com/invite/X7E84HU", t("Discord server")),
-        reddit: link("https://www.reddit.com/r/FantasyMapGenerator/", t("Reddit community"))
+      t("See the {{- changelog}} for v{{version}} updates and differences from the parent forks.", {
+        changelog: link(`${REPOSITORY}/blob/main/CHANGELOG.md`, t("changelog")),
+        version: DISPLAY_VERSION
       }),
-      t("The created maps can be used for free, even for commercial purposes.")
+      t("Please report bugs or suggest geopolitical features {{- here}}.", {
+        here: link(`${REPOSITORY}/issues`, t("here"))
+      })
     )}
   </p>
-  <p>
-    ${sentences(
-      t("The project is under active development."),
-      t("Originally created by Azgaar and expanded by Baazgar."),
-      t("See the {{- changelog}} for fork and upstream history.", {
-        changelog: link(`${REPOSITORY}/blob/main/CHANGELOG.md`, t("changelog"))
-      }),
-      t("Please report bugs {{- here}}.", { here: link(`${REPOSITORY}/issues`, t("here")) })
-    )}
-  </p>
-  <div
-    style="
-      background-color: #e85b46;
-      padding: 0.4em;
-      width: max-content;
-      margin: 0.6em auto 0 auto;
-      border: 1px solid #943838;
-    "
-  >
-    <a
-      href="https://www.patreon.com/azgaar"
-      target="_blank"
-      style="color: white; text-decoration: none; font-family: sans-serif"
-    >
-      <div>
-        <div style="width: 0.8em; display: inline-block; padding: 0 0.2em; fill: white">
-          <svg viewBox="0 0 569 546">
-            <circle cx="362.589996" cy="204.589996" data-fill="1" id="Oval" r="204.589996" />
-            <rect data-fill="2" height="545.799988" id="Rectangle" width="100" x="0" y="0" />
-          </svg>
-        </div>
-        ${t("SUPPORT ON PATREON")}
-      </div>
-    </a>
-  </div>
-  <p>
-    ${t("Thanks for all supporters on {{- patreon}}!", { patreon: `<a id="supportersLink" data-tip="${t("Click to see list of supporters")}">Patreon</a>` })}
-  </p>
-  <div style="display: flex; justify-content: center; padding: 0.4em; font-family: cursive">
-    <a href="https://u24.gov.ua/" style="width: 80%" data-tip="${t("Support Ukraine")}" target="_blank">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 200">
-        <rect width="100%" height="100%" fill="#005bbb"></rect>
-        <rect y="50%" width="100%" height="50%" fill="#ffd500"></rect>
-        <text x="50%" text-anchor="middle" font-size="5em" y="32%" fill="#f5f5f5">${t("Support Ukraine")}</text>
-        <text x="50%" text-anchor="middle" font-size="4em" y="78%" fill="#005bdd">u24.gov.ua</text>
-      </svg>
-    </a>
-  </div>
   <div style="text-align: left">
-    <p>${t("Check out our other projects")}:</p>
+    <p>${t("Lineage & companion tools")}:</p>
+    <div>• ${link(REPOSITORY, t("Great Geopolitics Map Generator"))} (${t("Faqih Muhammad Faiz")})</div>
+    <div>• ${link(BAAZGAR_REPOSITORY, t("Baazgar's Fantasy Map Generator"))} (${t("parent fork")})</div>
+    <div>• ${link(UPSTREAM_REPOSITORY, t("Azgaar's Fantasy Map Generator"))} (${t("original project")})</div>
     <div>• <a href="https://azgaar.github.io/Armoria" target="_blank">Armoria</a>: ${t("a tool for creating coats of arms")}</div>
-    <div>• <a href="https://deorum.vercel.app" target="_blank">Deorum</a>: ${t("gallery of fantasy characters")}</div>
   </div>
-  <ul class="share-buttons">
-    <li>
-      <a
-        href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fazgaar.github.io%2FFantasy-Map-Generator%2F&quote="
-        data-tip="${t("Share on Facebook")}"
-        target="_blank"
-        ><img alt="${t("Share on Facebook")}" src="images/Facebook.png" loading="lazy"
-      /></a>
-    </li>
-    <li>
-      <a
-        href="https://twitter.com/intent/tweet?source=https%3A%2F%2Fazgaar.github.io%2FFantasy-Map-Generator&text=%23FantasyMapGenerator%0A%0Ahttps%3A//azgaar.github.io/Fantasy-Map-Generator"
-        target="_blank"
-        data-tip="${t("Tweet")}"
-        ><img alt="${t("Tweet")}" src="images/Twitter.png" loading="lazy"
-      /></a>
-    </li>
-    <li>
-      <a
-        href="http://pinterest.com/pin/create/button/?url=https%3A%2F%2Fazgaar.github.io%2FFantasy-Map-Generator"
-        target="_blank"
-        data-tip="${t("Pin it")}"
-        ><img alt="${t("Pin it")}" src="images/Pinterest.png" loading="lazy"
-      /></a>
-    </li>
-    <li>
-      <a
-        href="http://www.reddit.com/submit?url=https%3A%2F%2Fazgaar.github.io%2FFantasy-Map-Generator"
-        target="_blank"
-        data-tip="${t("Submit to Reddit")}"
-        ><img alt="${t("Submit to Reddit")}" src="images/Reddit.png" loading="lazy"
-      /></a>
-    </li>
-    <li>
-      <a href="https://discord.gg/X7E84HU" target="_blank" data-tip="${t("Join Discord server")}"
-        ><img alt="${t("Join Discord server")}" src="images/Discord.png" loading="lazy"
-      /></a>
-    </li>
-  </ul>
 `;
 
 ensureEl("aboutContent").innerHTML = TEMPLATE;
 
-/** The list of Patreon supporters, updated by hand with each release */
-function showSupporters(): void {
-  const columns = window.innerWidth < 800 ? 2 : 5;
-  const names = supporters.split("\n").sort();
-  Dialog.message({
-    title: t("Patreon supporters"),
-    width: "min-width",
-    message: /* html */ `<ul style="column-count: ${columns}; column-gap: 2em">${names
-      .map(name => `<li>${name}</li>`)
-      .join("")}</ul>`
-  });
-}
-
 ensureEl("startTourButton").addEventListener("click", () => Services.UiTour.start());
+ensureEl("aboutChangelogButton").addEventListener("click", () => Services.ReleaseNotes.open());
 ensureEl("getAppButton").addEventListener("click", () => Services.AppOffer.open());
-ensureEl("supportersLink").addEventListener("click", showSupporters);
