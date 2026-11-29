@@ -25,13 +25,11 @@
       content="Great Geopolitics Map Generator — a geopolitical fantasy map generator fork of Baazgar's Fantasy Map Generator and Azgaar's Fantasy Map Generator"
     />
     <meta name="twitter:image" content="images/preview.png" />
+    <link rel="icon" type="image/svg+xml" href="images/icons/logo.svg" />
     <link rel="icon" type="image/png" href="images/icons/favicon-32x32.png" sizes="32x32" />
     <link rel="icon" type="image/png" href="images/icons/favicon-16x16.png" sizes="16x16" />
     <link rel="apple-touch-icon" href="images/icons/maskable_icon_x192.png" />
     <link rel="manifest" href="manifest.webmanifest" />
-
-    <!-- splash background must paint immediately; SVG <image> alone is fetched late and low-priority -->
-    <link rel="preload" href="images/splash-world.webp" as="image" fetchpriority="high" />
 
     <!-- inline css for loading screen -->
     <style type="text/css">
@@ -44,6 +42,13 @@
       #map {
         position: absolute;
       }
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        overflow: hidden;
+        background: #ede1c6;
+      }
       #loading > * {
         pointer-events: none;
         position: fixed;
@@ -51,38 +56,90 @@
         left: 50%;
         transform: translate(-50%, -50%);
       }
+      #loading-bg {
+        width: 100%;
+        height: 100%;
+      }
+      #loading-emblem {
+        top: 39%;
+        width: min(330px, 54vmin);
+        height: min(330px, 54vmin);
+        filter: drop-shadow(0 12px 26px rgba(44, 27, 24, 0.24));
+      }
+      #loading-emblem-ring {
+        transform-origin: 256px 256px;
+        animation: ggmgBezelSpin 90s linear infinite;
+      }
       #loading > #loading-typography {
         opacity: 1;
-        top: 88%;
+        top: 79%;
+        font-family: Georgia, "Palatino Linotype", "Book Antiqua", serif;
         font-size: 11px;
-        color: #fff5da;
+        color: #2c1b18;
         text-align: center;
-        text-shadow: 0 0 2px #000, 0 0 8px #000, 0 2px 14px rgba(0, 0, 0, 0.85);
-        width: 80vw;
-        max-width: 540px;
+        text-shadow: 0 1px 0 rgba(255, 252, 244, 0.85);
+        width: 88vw;
+        max-width: 580px;
       }
       @media screen and (max-width: 600px) {
+        #loading-emblem {
+          top: 37%;
+          width: min(230px, 56vmin);
+          height: min(230px, 56vmin);
+        }
         #loading > #loading-typography {
-          font-size: 8px;
+          top: 78%;
+          font-size: 8.5px;
         }
       }
       #titleName {
-        text-align: left;
-        font-size: 3em;
+        text-align: center;
+        font-size: 1.75em;
+        font-weight: 700;
+        letter-spacing: 0.28em;
+        text-transform: uppercase;
+        color: #6b253b;
+        margin-bottom: 0.2em;
       }
       #title {
-        font-size: 7em;
+        font-size: 4.5em;
+        font-weight: 700;
+        line-height: 1.04;
+        letter-spacing: 0.02em;
+        color: #2c1b18;
       }
       #versionText {
-        text-align: right;
-        font-size: 2em;
+        text-align: center;
+        font-size: 1.35em;
+        letter-spacing: 0.14em;
+        color: #705136;
+        margin-top: 0.3em;
+      }
+      #loading-bar {
+        width: min(240px, 56vw);
+        height: 5px;
+        margin: 1.05em auto 0.55em;
+        border-radius: 999px;
+        background: rgba(92, 61, 31, 0.18);
+        border: 1px solid rgba(92, 61, 31, 0.24);
+        box-shadow: inset 0 1px 2px rgba(44, 27, 24, 0.24), 0 1px 0 rgba(255, 252, 244, 0.72);
+        overflow: hidden;
+      }
+      #loading-bar-fill {
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #6b253b 0%, #c89b3c 55%, #f0cf7b 100%);
+        animation: ggmgLoadBar 1.8s ease-in-out infinite;
       }
       #loading-text {
-        font-size: 2em;
-        margin: 0.2em;
+        font-size: 1.2em;
+        letter-spacing: 0.24em;
+        color: #5c3d28;
+        margin: 0.2em 0 0;
       }
       #loading-text > span {
-        font-size: 1.3em;
+        font-size: 1.2em;
         padding-left: 1px;
         line-height: 0px;
       }
@@ -98,6 +155,19 @@
       #mapOverlay > span:nth-child(3) {
         animation-delay: 2s;
       }
+      @keyframes ggmgBezelSpin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @keyframes ggmgLoadBar {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(250%);
+        }
+      }
       @keyframes blink {
         0% {
           opacity: 0;
@@ -107,6 +177,12 @@
         }
         100% {
           opacity: 0.1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loading-emblem-ring,
+        #loading-bar-fill {
+          animation: none;
         }
       }
     </style>
@@ -289,20 +365,134 @@
       </g>
     </svg>
     <div id="loading">
-      <svg width="100%" height="100%">
-        <pattern id="loading-pattern" width="100" height="100" patternUnits="userSpaceOnUse">
-          <image href="./images/pattern1.png" width="100" height="100" opacity="0.2"></image>
-        </pattern>
-        <rect x="-1%" y="-1%" width="102%" height="102%" fill="#466eab" />
+      <svg id="loading-bg" width="100%" height="100%">
+        <defs>
+          <radialGradient id="parchment-bg" cx="50%" cy="42%" r="72%">
+            <stop offset="0%" stop-color="#fbf5e6" />
+            <stop offset="56%" stop-color="#ecdec2" />
+            <stop offset="100%" stop-color="#ceba92" />
+          </radialGradient>
+          <pattern id="loading-pattern" width="100" height="100" patternUnits="userSpaceOnUse">
+            <image href="./images/pattern1.png" width="100" height="100" opacity="0.14"></image>
+          </pattern>
+        </defs>
+        <rect x="-1%" y="-1%" width="102%" height="102%" fill="url(#parchment-bg)" />
         <rect x="-1%" y="-1%" width="102%" height="102%" fill="url(#loading-pattern)" />
+        <svg x="50%" y="39%" overflow="visible">
+          <g stroke="#6e4f2c" stroke-opacity="0.16" stroke-width="1" fill="none">
+            <line x1="0" y1="-2200" x2="0" y2="2200" />
+            <line x1="-2200" y1="0" x2="2200" y2="0" />
+            <line x1="0" y1="-2200" x2="0" y2="2200" transform="rotate(22.5)" />
+            <line x1="0" y1="-2200" x2="0" y2="2200" transform="rotate(45)" />
+            <line x1="0" y1="-2200" x2="0" y2="2200" transform="rotate(67.5)" />
+            <line x1="0" y1="-2200" x2="0" y2="2200" transform="rotate(-22.5)" />
+            <line x1="0" y1="-2200" x2="0" y2="2200" transform="rotate(-45)" />
+            <line x1="0" y1="-2200" x2="0" y2="2200" transform="rotate(-67.5)" />
+            <circle r="215" stroke-dasharray="4 6" />
+            <circle r="350" stroke-dasharray="2 8" />
+          </g>
+        </svg>
       </svg>
-      <svg id="loading-rose" width="100%" height="100%" viewBox="0 0 700 700" fill="none">
-        <use href="#defs-compass-rose" x="50%" y="50%" />
+      <svg id="loading-emblem" viewBox="0 0 512 512" aria-hidden="true">
+        <defs>
+          <radialGradient id="splash-gold-radial" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stop-color="#f7df9c" />
+            <stop offset="45%" stop-color="#d4a649" />
+            <stop offset="100%" stop-color="#8b6318" />
+          </radialGradient>
+          <linearGradient id="splash-gold-linear" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#f5db94" />
+            <stop offset="50%" stop-color="#cfa043" />
+            <stop offset="100%" stop-color="#875f16" />
+          </linearGradient>
+          <linearGradient id="splash-burgundy" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#7c324a" />
+            <stop offset="55%" stop-color="#5a2134" />
+            <stop offset="100%" stop-color="#36111e" />
+          </linearGradient>
+          <radialGradient id="splash-globe-sea" cx="38%" cy="34%" r="68%">
+            <stop offset="0%" stop-color="#f6eedc" />
+            <stop offset="55%" stop-color="#e3d5b8" />
+            <stop offset="100%" stop-color="#bfa982" />
+          </radialGradient>
+          <radialGradient id="splash-globe-shade" cx="34%" cy="30%" r="70%">
+            <stop offset="55%" stop-color="#ffffff" stop-opacity="0" />
+            <stop offset="85%" stop-color="#3d2618" stop-opacity="0.14" />
+            <stop offset="100%" stop-color="#2c1b18" stop-opacity="0.34" />
+          </radialGradient>
+          <clipPath id="splash-globe-clip">
+            <circle cx="256" cy="256" r="120" />
+          </clipPath>
+        </defs>
+        <g id="loading-emblem-ring">
+          <circle cx="256" cy="256" r="196" fill="#2c1b18" fill-opacity="0.12" />
+          <circle cx="256" cy="256" r="192" fill="none" stroke="url(#splash-gold-linear)" stroke-width="6" />
+          <circle cx="256" cy="256" r="181" fill="none" stroke="url(#splash-burgundy)" stroke-width="18" />
+          <circle cx="256" cy="256" r="171" fill="none" stroke="url(#splash-gold-linear)" stroke-width="4" />
+          <g stroke="#f0d284" stroke-linecap="round" opacity="0.88">
+            <g id="splash-ticks-q">
+              <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(15 256 256)" />
+              <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(30 256 256)" />
+              <line x1="256" y1="71" x2="256" y2="80" stroke-width="1.4" transform="rotate(45 256 256)" />
+              <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(60 256 256)" />
+              <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(75 256 256)" />
+            </g>
+            <use href="#splash-ticks-q" transform="rotate(90 256 256)" />
+            <use href="#splash-ticks-q" transform="rotate(180 256 256)" />
+            <use href="#splash-ticks-q" transform="rotate(270 256 256)" />
+          </g>
+        </g>
+        <g stroke="#2c1b18" stroke-width="2" stroke-linejoin="round">
+          <g id="splash-diag-needle" transform="rotate(45 256 256)">
+            <polygon points="256,64 272,148 256,140" fill="url(#splash-gold-radial)" />
+            <polygon points="256,64 240,148 256,140" fill="#4f1c2e" />
+          </g>
+          <use href="#splash-diag-needle" transform="rotate(90 256 256)" />
+          <use href="#splash-diag-needle" transform="rotate(180 256 256)" />
+          <use href="#splash-diag-needle" transform="rotate(270 256 256)" />
+        </g>
+        <g>
+          <circle cx="256" cy="256" r="122" fill="url(#splash-globe-sea)" stroke="url(#splash-gold-linear)" stroke-width="6" />
+          <g clip-path="url(#splash-globe-clip)">
+            <g fill="none" stroke="#6c4d2b" stroke-width="1.5" stroke-opacity="0.48">
+              <line x1="132" y1="256" x2="380" y2="256" stroke-width="2" stroke-opacity="0.58" />
+              <line x1="256" y1="132" x2="256" y2="380" stroke-width="2" stroke-opacity="0.58" />
+              <ellipse cx="256" cy="256" rx="52" ry="120" />
+              <ellipse cx="256" cy="256" rx="94" ry="120" />
+              <path d="M138,214 Q256,232 374,214" />
+              <path d="M138,298 Q256,280 374,298" />
+              <path d="M158,176 Q256,192 354,176" stroke-opacity="0.34" />
+              <path d="M158,336 Q256,320 354,336" stroke-opacity="0.34" />
+            </g>
+            <circle cx="256" cy="256" r="120" fill="url(#splash-globe-shade)" />
+            <ellipse cx="212" cy="196" rx="48" ry="26" transform="rotate(-24 212 196)" fill="#ffffff" opacity="0.18" />
+          </g>
+          <circle cx="256" cy="256" r="121" fill="none" stroke="#2c1b18" stroke-width="1.5" stroke-opacity="0.55" />
+        </g>
+        <g stroke="#2c1b18" stroke-width="2.2" stroke-linejoin="round">
+          <polygon points="256,16 282,138 256,120" fill="url(#splash-gold-radial)" />
+          <polygon points="256,16 230,138 256,120" fill="url(#splash-burgundy)" />
+          <g transform="rotate(90 256 256)">
+            <polygon points="256,26 280,138 256,120" fill="url(#splash-gold-radial)" />
+            <polygon points="256,26 232,138 256,120" fill="url(#splash-burgundy)" />
+          </g>
+          <g transform="rotate(180 256 256)">
+            <polygon points="256,26 280,138 256,120" fill="url(#splash-gold-radial)" />
+            <polygon points="256,26 232,138 256,120" fill="url(#splash-burgundy)" />
+          </g>
+          <g transform="rotate(270 256 256)">
+            <polygon points="256,26 280,138 256,120" fill="url(#splash-gold-radial)" />
+            <polygon points="256,26 232,138 256,120" fill="url(#splash-burgundy)" />
+          </g>
+        </g>
+        <circle cx="256" cy="256" r="11" fill="url(#splash-burgundy)" stroke="url(#splash-gold-linear)" stroke-width="3" />
+        <circle cx="256" cy="256" r="4" fill="#f7df9c" />
       </svg>
       <div id="loading-typography">
         <div id="titleName">Great Geopolitics</div>
         <div id="title">Map Generator</div>
         <div id="versionText">‎ ‎</div>
+        <div id="loading-bar" aria-hidden="true"><div id="loading-bar-fill"></div></div>
         <p id="loading-text">LOADING<span>.</span><span>.</span><span>.</span></p>
       </div>
     </div>

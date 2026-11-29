@@ -34,7 +34,9 @@ const packageLockJsonPath = path.join(repoRoot, "package-lock.json");
 /** The version every other file has to agree with */
 function readSourceVersion() {
   const source = fs.readFileSync(versioningPath, "utf8");
-  const match = source.match(/const FORK_VERSION = "([\d.]+)"/) || source.match(/const VERSION = "([\d.]+)"/);
+  const forkMatch = source.match(/const FORK_VERSION = "([\d.]+)([a-z])?"/);
+  if (forkMatch) return forkMatch[2] ? `${forkMatch[1]}-${forkMatch[2]}` : forkMatch[1];
+  const match = source.match(/const VERSION = "([\d.]+)"/);
   if (!match) throw new Error("Could not find FORK_VERSION or VERSION in src/services/versioning.ts");
   return match[1];
 }

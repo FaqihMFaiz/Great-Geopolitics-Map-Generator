@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Great Geopolitics Map Generator">
+  <defs>
+    <radialGradient id="gg-gold-radial" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#f7df9c" />
+      <stop offset="45%" stop-color="#d4a649" />
+      <stop offset="100%" stop-color="#8b6318" />
+    </radialGradient>
+    <linearGradient id="gg-gold-linear" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f5db94" />
+      <stop offset="50%" stop-color="#cfa043" />
+      <stop offset="100%" stop-color="#875f16" />
+    </linearGradient>
+    <linearGradient id="gg-burgundy" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7c324a" />
+      <stop offset="55%" stop-color="#5a2134" />
+      <stop offset="100%" stop-color="#36111e" />
+    </linearGradient>
+    <radialGradient id="gg-globe-sea" cx="38%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#f6eedc" />
+      <stop offset="55%" stop-color="#e3d5b8" />
+      <stop offset="100%" stop-color="#bfa982" />
+    </radialGradient>
+    <radialGradient id="gg-globe-shade" cx="34%" cy="30%" r="70%">
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0" />
+      <stop offset="85%" stop-color="#3d2618" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#2c1b18" stop-opacity="0.34" />
+    </radialGradient>
+    <clipPath id="gg-globe-clip">
+      <circle cx="256" cy="256" r="120" />
+    </clipPath>
+  </defs>
+
+  <!-- Outer Astrolabe & Imperial Burgundy Ring -->
+  <g id="gg-bezel">
+    <circle cx="256" cy="256" r="196" fill="#2c1b18" fill-opacity="0.12" />
+    <circle cx="256" cy="256" r="192" fill="none" stroke="url(#gg-gold-linear)" stroke-width="6" />
+    <circle cx="256" cy="256" r="181" fill="none" stroke="url(#gg-burgundy)" stroke-width="18" />
+    <circle cx="256" cy="256" r="171" fill="none" stroke="url(#gg-gold-linear)" stroke-width="4" />
+
+    <!-- Degree ticks around the burgundy enamel bezel -->
+    <g stroke="#f0d284" stroke-linecap="round" opacity="0.88">
+      <g id="gg-ticks-q">
+        <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(15 256 256)" />
+        <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(30 256 256)" />
+        <line x1="256" y1="71" x2="256" y2="80" stroke-width="1.4" transform="rotate(45 256 256)" />
+        <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(60 256 256)" />
+        <line x1="256" y1="68" x2="256" y2="82" stroke-width="2.4" transform="rotate(75 256 256)" />
+      </g>
+      <use href="#gg-ticks-q" transform="rotate(90 256 256)" />
+      <use href="#gg-ticks-q" transform="rotate(180 256 256)" />
+      <use href="#gg-ticks-q" transform="rotate(270 256 256)" />
+    </g>
+  </g>
+
+  <!-- Intercardinal Points (NE, SE, SW, NW) -->
+  <g id="gg-intercardinals" stroke="#2c1b18" stroke-width="2" stroke-linejoin="round">
+    <g id="gg-diag-needle" transform="rotate(45 256 256)">
+      <polygon points="256,64 272,148 256,140" fill="url(#gg-gold-radial)" />
+      <polygon points="256,64 240,148 256,140" fill="#4f1c2e" />
+    </g>
+    <use href="#gg-diag-needle" transform="rotate(90 256 256)" />
+    <use href="#gg-diag-needle" transform="rotate(180 256 256)" />
+    <use href="#gg-diag-needle" transform="rotate(270 256 256)" />
+  </g>
+
+  <!-- Clean Meridian Globe Core -->
+  <g id="gg-globe">
+    <circle cx="256" cy="256" r="122" fill="url(#gg-globe-sea)" stroke="url(#gg-gold-linear)" stroke-width="6" />
+    <g clip-path="url(#gg-globe-clip)">
+      <!-- Meridian & Latitude Graticules -->
+      <g fill="none" stroke="#6c4d2b" stroke-width="1.5" stroke-opacity="0.48">
+        <line x1="132" y1="256" x2="380" y2="256" stroke-width="2" stroke-opacity="0.58" />
+        <line x1="256" y1="132" x2="256" y2="380" stroke-width="2" stroke-opacity="0.58" />
+        <ellipse cx="256" cy="256" rx="52" ry="120" />
+        <ellipse cx="256" cy="256" rx="94" ry="120" />
+        <path d="M138,214 Q256,232 374,214" />
+        <path d="M138,298 Q256,280 374,298" />
+        <path d="M158,176 Q256,192 354,176" stroke-opacity="0.34" />
+        <path d="M158,336 Q256,320 354,336" stroke-opacity="0.34" />
+      </g>
+
+      <!-- Spherical Shading & Highlight -->
+      <circle cx="256" cy="256" r="120" fill="url(#gg-globe-shade)" />
+      <ellipse cx="212" cy="196" rx="48" ry="26" transform="rotate(-24 212 196)" fill="#ffffff" opacity="0.18" />
+    </g>
+    <circle cx="256" cy="256" r="121" fill="none" stroke="#2c1b18" stroke-width="1.5" stroke-opacity="0.55" />
+  </g>
+
+  <!-- Bold Cardinal Sovereign Compass Points (N, E, S, W) -->
+  <g id="gg-cardinals" stroke="#2c1b18" stroke-width="2.2" stroke-linejoin="round">
+    <!-- North Needle (elongated finial peak) -->
+    <polygon points="256,16 282,138 256,120" fill="url(#gg-gold-radial)" />
+    <polygon points="256,16 230,138 256,120" fill="url(#gg-burgundy)" />
+    <!-- East Needle -->
+    <g transform="rotate(90 256 256)">
+      <polygon points="256,26 280,138 256,120" fill="url(#gg-gold-radial)" />
+      <polygon points="256,26 232,138 256,120" fill="url(#gg-burgundy)" />
+    </g>
+    <!-- South Needle -->
+    <g transform="rotate(180 256 256)">
+      <polygon points="256,26 280,138 256,120" fill="url(#gg-gold-radial)" />
+      <polygon points="256,26 232,138 256,120" fill="url(#gg-burgundy)" />
+    </g>
+    <!-- West Needle -->
+    <g transform="rotate(270 256 256)">
+      <polygon points="256,26 280,138 256,120" fill="url(#gg-gold-radial)" />
+      <polygon points="256,26 232,138 256,120" fill="url(#gg-burgundy)" />
+    </g>
+  </g>
+
+  <!-- Subtle Inner Pivot Pin -->
+  <circle cx="256" cy="256" r="11" fill="url(#gg-burgundy)" stroke="url(#gg-gold-linear)" stroke-width="3" />
+  <circle cx="256" cy="256" r="4" fill="#f7df9c" />
+</svg>

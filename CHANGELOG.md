@@ -4,6 +4,12 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.1.3a] — 2026-11-29 (New Logo, Imperial Parchment Splash & Roadmap)
+
+- **Brand Emblem & App Icons:** Replaced upstream heightmap-crop icons with our bespoke **Burgundy & Gold Globe-Compass** vector emblem (`public/images/icons/logo.svg`) and regenerated all browser favicons (`16×16`, `32×32`), safe-zone Imperial Parchment maskable PWA icons (`128×128`–`512×512`), and Electron desktop icon (`build/icon.png`), plus updated `public/manifest.webmanifest`.
+- **Imperial Parchment Loading Splash:** Replaced the original blue ocean/wind-rose splash screen in `src/index.html` with an **Imperial Parchment** radial vignette, paper grain, centered sepia rhumb lines, clean meridian globe-compass emblem with rotating astrolabe bezel, non-overlapping serif title stack, and burgundy-gold shimmer loading bar.
+- **README & Roadmap:** Added the centered app icon banner and the full `v0.1`–`v0.9` geopolitical simulation roadmap (`Foundational` → `Economy` → `States & Politics` → `Religions` → `Geography` → `Banner & Flag` → `Diplomacy & IR` → `Laws, Regions & Autonomy` → `Modern Era`) to `README.md`.
+
 ## [v0.1.3] — 2026-11-29 (The UI Update)
 
 ![Great Geopolitics Map Generator v0.1.3 — Imperial Parchment UI & Floating Map HUD](docs/images/v0.1.3-parchment-ui-and-hud.jpg)

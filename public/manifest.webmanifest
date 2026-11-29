@@ -1,5 +1,6 @@
 {
-  "background_color": "#fff",
+  "background_color": "#f6efe0",
+  "theme_color": "#5c2638",
   "display": "standalone",
   "orientation": "any",
   "name": "Great Geopolitics Map Generator",
@@ -9,6 +10,11 @@
   "start_url": "./?source=pwa",
   "url": "https://github.com/FaqihMFaiz/Fantasy-Map-Generator",
   "icons": [
+    {
+      "src": "images/icons/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
     {
       "src": "images/icons/icon_x512.png",
       "sizes": "512x512",

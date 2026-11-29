@@ -40,12 +40,13 @@ describe("parseChangelog", () => {
     const markdown = readFileSync(new URL("../../docs/wiki/Changelog.md", import.meta.url), "utf8");
     const releases = parseChangelog(markdown);
     expect(releases.length).toBeGreaterThan(10);
-    expect(releases[0]!.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(releases[0]!.version).toMatch(/^\d+\.\d+\.\d+[a-z]?$/);
     expect(releases.every(({ changes }) => changes.length > 0)).toBe(true);
-    expect(releases[0]!.version).toBe("0.1.3");
-    expect(releases[0]!.images).toHaveLength(2);
-    expect(releases[0]!.images?.[0]?.src).toContain("v0.1.3-parchment-ui-and-hud.jpg");
-    expect(releases[0]!.images?.[1]?.src).toContain("v0.1.3-state-overview-charts.jpg");
+    expect(releases[0]!.version).toBe("0.1.3a");
+    expect(releases[1]!.version).toBe("0.1.3");
+    expect(releases[1]!.images).toHaveLength(2);
+    expect(releases[1]!.images?.[0]?.src).toContain("v0.1.3-parchment-ui-and-hud.jpg");
+    expect(releases[1]!.images?.[1]?.src).toContain("v0.1.3-state-overview-charts.jpg");
   });
 
   it("extracts release screenshot lines without treating them as change bullets", () => {

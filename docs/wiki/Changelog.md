@@ -1,3 +1,9 @@
+**[0.1.3a](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.3a) - 2026-11-29**:
+
+- Brand Emblem & App Icons: replaced upstream heightmap icons with the **Burgundy & Gold Globe-Compass** emblem (`logo.svg`) across browser favicons, maskable PWA icons, and the Electron desktop icon
+- Imperial Parchment Loading Splash: replaced the upstream blue compass splash screen with a warm **Imperial Parchment** vignette, centered sepia rhumb lines, rotating astrolabe meridian globe emblem, and burgundy-gold loading bar
+- Roadmap & README Refresh: featured the new app emblem and full `v0.1`–`v0.9` geopolitical simulation roadmap in `README.md`
+
 **[0.1.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.3) - 2026-11-29**:
 
 ![Great Geopolitics Map Generator v0.1.3 — Imperial Parchment Theme & Floating Map HUD](../images/v0.1.3-parchment-ui-and-hud.jpg)

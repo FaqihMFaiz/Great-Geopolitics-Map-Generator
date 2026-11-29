@@ -5,7 +5,7 @@ import { renderMarkdown } from "@/utils/markdown";
 export type ReleaseImage = { alt: string; src: string };
 export type Release = { version: string; date?: string; changes: string[]; images?: ReleaseImage[] };
 
-const HEADER = /^\*\*\[(\d+\.\d+(?:\.\d+)?)\]\([^)]*\)(?:\s*-\s*(\d{4}-\d{2}-\d{2}))?\*\*/;
+const HEADER = /^\*\*\[(\d+\.\d+(?:\.\d+)?[a-z]?)\]\([^)]*\)(?:\s*-\s*(\d{4}-\d{2}-\d{2}))?\*\*/;
 const IMAGE = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/;
 
 /** Releases in changelog order, newest first. Old two-part versions (1.140) get a zero patch */
