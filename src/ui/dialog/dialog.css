@@ -8,12 +8,17 @@
   z-index: 100;
   outline: 0;
   padding: 0;
-  border: 1px solid #5e4fa2;
+  border: 1px solid var(--ui-border-strong, #5e4fa2);
+  border-radius: var(--ui-radius, 8px);
+  box-shadow: var(--ui-shadow, 0 12px 32px rgb(0 0 0 / 22%));
+  backdrop-filter: var(--ui-blur, blur(10px));
   background-color: inherit;
-  color: #333333;
+  color: var(--ui-text, #333333);
   font-family: var(--sans-serif);
+  font-variant-numeric: tabular-nums;
   user-select: none;
   min-width: 150px;
+  overflow: hidden;
 }
 
 .dialog-window[hidden] {
@@ -21,7 +26,7 @@
 }
 
 .dialog-window a {
-  color: #333333;
+  color: var(--ui-text, #333333);
 }
 
 .dialog-window input,
@@ -44,12 +49,12 @@
   align-items: center;
   box-sizing: border-box; /* its padding fits in the window's minimum width */
   min-width: 150px;
-  padding: 0.3em 0.8em;
-  border-bottom: 1px solid var(--dark-solid);
+  padding: 0.42em 0.85em;
+  border-bottom: 1px solid var(--ui-border, var(--dark-solid));
   background: var(--header);
   color: #ffffff;
-  font-size: 1.2em;
-  font-weight: bold;
+  font-size: 1.15em;
+  font-weight: 600;
   cursor: move;
   touch-action: none;
 }
@@ -71,10 +76,17 @@
   height: 1.5em;
   margin-left: 0.4em;
   padding: 0;
-  border: 1px solid #c5c5c5;
-  background: none;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 4px;
+  background: transparent;
   color: #ffffff;
   line-height: 1;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.dialog-titlebar > .dialog-titlebar-button:hover {
+  background: rgb(255 255 255 / 18%);
+  border-color: rgb(255 255 255 / 45%);
 }
 
 .dialog-titlebar > .dialog-titlebar-button:active {
@@ -102,10 +114,10 @@
 
 .dialog-window > .dialog-content {
   position: relative;
-  padding: 0.5em 1em;
+  padding: 0.55em 1em;
   border: 0;
   background: none;
-  color: #333333;
+  color: var(--ui-text, #333333);
   overflow: auto;
 }
 
@@ -115,39 +127,20 @@
 }
 
 .dialog-window button.pressed {
-  box-shadow: inset 1px 1px 0 0 #ccc;
-  border-color: #a6a6da;
-  background-color: #ecd8d8;
-  border-radius: 10%;
+  background-image: linear-gradient(to bottom, var(--ui-btn-pushed-top, rgb(15 23 42 / 6%)) 0%, var(--ui-btn-pushed-bottom, rgb(15 23 42 / 12%)) 100%);
+  border-top-color: var(--ui-btn-border-bottom, rgb(15 23 42 / 30%));
+  border-left-color: var(--ui-btn-border-bottom, rgb(15 23 42 / 30%));
+  border-right-color: var(--ui-btn-border, rgb(15 23 42 / 16%));
+  border-bottom-color: var(--ui-btn-border, rgb(15 23 42 / 16%));
+  box-shadow:
+    inset 0 1px 3px var(--ui-btn-inset-shadow, rgb(15 23 42 / 16%)),
+    0 1px 0 var(--ui-btn-inset-rim, rgb(255 255 255 / 65%));
 }
 
 .dialog-window input[type="range"] {
   padding: 0;
-  height: 2px;
-  background: #d4d4d4;
-  position: relative;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-.dialog-window input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  border-radius: 15%;
-  width: 1em;
-  height: 1em;
-  background: #e9e9e9;
-  border: 1px solid #9b9b9b;
-  cursor: pointer;
-}
-
-.dialog-window input[type="range"]::-moz-range-thumb {
-  appearance: none;
-  border-radius: 15%;
-  width: 1em;
-  height: 1em;
-  background: #e9e9e9;
-  border: 1px solid #9b9b9b;
-  cursor: pointer;
+  border: 0;
+  background: transparent;
 }
 
 .dialog-window input[type="number"] {
@@ -201,9 +194,9 @@
   align-items: center;
   gap: 0.4em;
   margin-top: 0.5em;
-  padding: 0.3em 0.6em 0.3em 0.4em;
-  border-top: 1px solid #dddddd;
-  color: #333333;
+  padding: 0.35em 0.65em 0.35em 0.45em;
+  border-top: 1px solid var(--ui-border, #dddddd);
+  color: var(--ui-text, #333333);
 }
 
 /* the footer's own controls sit left, the buttons right, on one line */
@@ -214,12 +207,13 @@
 .dialog-buttonpane .dialog-buttonset > button {
   display: inline-block;
   position: relative;
-  margin: 0.5em 0.4em 0.5em 0;
+  margin: 0.4em 0.4em 0.4em 0;
   padding: 0.4em 1em;
-  border: 1px solid #c5c5c5;
-  background: #f6f6f6;
-  color: #454545;
-  font-weight: normal;
+  border: 1px solid var(--ui-border, #c5c5c5);
+  border-radius: var(--ui-radius-sm, 5px);
+  background: var(--ui-input-bg, #f6f6f6);
+  color: var(--ui-text, #454545);
+  font-weight: 500;
   line-height: normal;
   text-align: center;
   text-decoration: none;
@@ -227,11 +221,16 @@
   overflow: visible;
   cursor: pointer;
   user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.dialog-buttonpane .dialog-buttonset > button:hover {
+  background-color: var(--ui-hover, #ececec);
 }
 
 .dialog-buttonpane .dialog-buttonset > button:active {
-  border-color: #5d4651;
-  color: #5d4651;
+  border-color: var(--ui-btn-border, #c5c5c5);
+  border-top-color: var(--ui-btn-border-bottom, #777);
 }
 
 .dialog-buttonpane .dialog-buttonset > button:disabled {

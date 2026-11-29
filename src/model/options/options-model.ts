@@ -117,6 +117,7 @@ class OptionsModel {
         ui: {
           size: null,
           tooltipSize: 14,
+          themeMode: "parchment",
           themeColor: DEFAULT_THEME_COLOR,
           transparency: 5,
           assistant: "show",

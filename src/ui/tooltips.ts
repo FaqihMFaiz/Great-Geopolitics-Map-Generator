@@ -8,10 +8,10 @@ import { escapeHtml } from "@/utils/string-utils";
 type TipType = "info" | "success" | "warn" | "error";
 
 const TIP_BACKGROUND: Record<TipType, string> = {
-  info: "linear-gradient(0.1turn, #ffffff00, #5e5c5c80, #ffffff00)",
-  success: "linear-gradient(0.1turn, #ffffff00, #127912cc, #ffffff00)",
-  warn: "linear-gradient(0.1turn, #ffffff00, #be5d08cc, #ffffff00)",
-  error: "linear-gradient(0.1turn, #ffffff00, #e11d1dcc, #ffffff00)"
+  info: "rgba(18, 23, 34, 0.88)",
+  success: "rgba(16, 102, 54, 0.92)",
+  warn: "rgba(161, 82, 12, 0.92)",
+  error: "rgba(175, 29, 36, 0.92)"
 };
 
 const getTooltip = () => findEl("tooltip"); // absent before the shell renders and in unit tests

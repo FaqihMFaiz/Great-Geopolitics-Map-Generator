@@ -36,6 +36,7 @@ import { Dialog } from "@/ui/dialog/dialog";
 import { applyZoomExtent, fitMapToScreen, setViewport } from "@/ui/map/canvas";
 import { constrainZoom, setMapZoom, setTranslateExtent, setZoomExtent } from "@/ui/map/zoom";
 import { bindPinIcons } from "@/ui/pin-icons";
+import { applyUiTheme, isUiTheme, onUiThemeChange, type UiTheme } from "@/ui/theme";
 import { tip } from "@/ui/tooltips";
 import { Catalog, sentences, t } from "@/utils/i18n";
 import { DEBUG_MODES, log } from "@/utils/logger";
@@ -212,6 +213,12 @@ const OPTION_BINDINGS: Record<string, OptionBinding> = {
   viewportHeight: { read: () => viewport.height, update: changeViewportSize, event: "change" },
   zoomExtentMin: { read: o => o.app.zoomExtent.min, update: changeZoomExtent, event: "change" },
   zoomExtentMax: { read: o => o.app.zoomExtent.max, update: changeZoomExtent, event: "change" },
+  uiThemeMode: option({
+    read: o => o.app.ui.themeMode ?? "parchment",
+    write: (o, value) => (o.app.ui.themeMode = value),
+    parse: value => (isUiTheme(value) ? value : "parchment") as UiTheme,
+    effect: value => applyUiTheme(value, options.app.ui.themeColor, options.app.ui.transparency)
+  }),
   themeHue: { read: o => hsl(o.app.ui.themeColor).h, update: changeThemeHue },
   themeColor: { read: o => o.app.ui.themeColor, update: value => setTheme(value, options.app.ui.transparency) },
   transparency: { read: o => o.app.ui.transparency, update: value => setTheme(options.app.ui.themeColor, +value) }
@@ -417,6 +424,18 @@ const TEMPLATE = /* html */ `
         <slider-input id="tooltipSize" data-option="tooltipSize" min="1" max="32" value="14"></slider-input>
       </td>
     </tr>
+    <tr data-tip="${t("Set interface appearance theme")}">
+      <td></td>
+      <td>${t("UI theme")}</td>
+      <td>
+        <select id="uiThemeMode" data-option="uiThemeMode">
+          <option value="parchment" selected>${t("Imperial Parchment")}</option>
+          <option value="light">${t("Atlas Light")}</option>
+          <option value="dark">${t("Grand Strategy Dark")}</option>
+        </select>
+      </td>
+      <td></td>
+    </tr>
     <tr data-tip="${t("Set theme hue for dialogs and tool windows")}">
       <td>
         <i data-tip="${t("Reset to default")}" id="themeColorRestore" class="icon-ccw"></i>
@@ -554,6 +573,7 @@ ensureEl("dialogs").insertAdjacentHTML("beforeend", getAdvancedOptionsHTML());
 addListeners();
 loadVoices();
 onPerformanceChange(() => syncOption("performancePreset")); // the preset follows the fields, wherever they change
+onUiThemeChange(() => syncOption("uiThemeMode"));
 
 function addListeners(): void {
   for (const root of [ensureEl("options"), ensureEl(ADVANCED_OPTIONS_ID)]) {
@@ -845,26 +865,10 @@ function changeThemeHue(hue: string): void {
  */
 export function changeDialogsTheme(themeColor: string, transparency: number): void {
   optionInput("transparency").value = String(transparency);
-  const alpha = (100 - transparency) / 100;
-  const alphaReduced = Math.min(alpha + 0.3, 1);
-
-  const { h, s, l } = hsl(themeColor);
+  const { h } = hsl(themeColor);
   optionInput("themeColor").value = themeColor;
   optionInput("themeHue").value = String(h);
-
-  const variables: [name: string, value: string][] = [
-    ["--bg-opacity", String(alpha)],
-    ["--bg-main", hsl(h, s, l, alpha).toString()],
-    ["--bg-lighter", hsl(h, s, l + 0.02, alpha).toString()],
-    ["--bg-light", hsl(h, s - 0.02, l + 0.06, alpha).toString()],
-    ["--light-solid", hsl(h, s + 0.01, l + 0.05, 1).toString()],
-    ["--dark-solid", hsl(h, s, l - 0.2, 1).toString()],
-    ["--header", hsl(h, s, l - 0.03, alphaReduced).toString()],
-    ["--header-active", hsl(h, s, l - 0.09, alphaReduced).toString()],
-    ["--bg-disabled", hsl(h, s - 0.04, l + 0.09).toString()],
-    ["--bg-dialogs", hsl(0, 0, 0.98, alpha).toString()]
-  ];
-  for (const [name, value] of variables) document.documentElement.style.setProperty(name, value);
+  applyUiTheme(options.app.ui.themeMode ?? "parchment", themeColor, transparency);
 }
 
 function changeZoomExtent(value: string): void {

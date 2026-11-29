@@ -42,8 +42,10 @@ describe("parseChangelog", () => {
     expect(releases.length).toBeGreaterThan(10);
     expect(releases[0]!.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(releases.every(({ changes }) => changes.length > 0)).toBe(true);
-    expect(releases[0]!.version).toBe("0.1.2");
-    expect(releases[0]!.images?.[0]?.src).toContain("v0.1.2-state-information-popup.jpg");
+    expect(releases[0]!.version).toBe("0.1.3");
+    expect(releases[0]!.images).toHaveLength(2);
+    expect(releases[0]!.images?.[0]?.src).toContain("v0.1.3-parchment-ui-and-hud.jpg");
+    expect(releases[0]!.images?.[1]?.src).toContain("v0.1.3-state-overview-charts.jpg");
   });
 
   it("extracts release screenshot lines without treating them as change bullets", () => {

@@ -1,3 +1,13 @@
+**[0.1.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.3) - 2026-11-29**:
+
+![Great Geopolitics Map Generator v0.1.3 — Imperial Parchment Theme & Floating Map HUD](../images/v0.1.3-parchment-ui-and-hud.jpg)
+![Great Geopolitics Map Generator v0.1.3 — State Information Popup Charts & Sortable Tables](../images/v0.1.3-state-overview-charts.jpg)
+
+- The UI Update — Imperial Parchment Default & UI Themes: added **Imperial Parchment** (new default), **Atlas Light**, and **Grand Strategy Dark** themes with modernized glass panels, refined typography, and tabular numerals
+- Floating Geopolitical Map HUD: added a collapsible top pill toolbar with quick layer toggles (`States`, `Provinces`, `Cultures`, `Religions`, `Markets`, `Military`), Omnibar `Search`, `Reset` zoom, and one-click theme cycling
+- Tactile Controls, Layers & Skeuomorphic Sliders: added subtle curved tactile buttons, clear outset (off) vs. high-contrast inset (on) Layers & View Mode toggles, clean bottom action strip, engraved inset divider notches across lists/tables, and skeuomorphic grooved/dimpled sliders
+- Elevated State Information Popup & Editor Tables: added zero-dependency SVG donut charts (Cultures, Religions, Biomes, Force Composition), clickable sortable headers across all tables, Prev/Next/dropdown state switching, dockable right-side inspector mode, readable high-contrast relation badges (`Suzerain`, `Ally`, `Rival`, `Enemy`), and sticky theme-aware Editor tables
+
 **[0.1.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.2) - 2026-11-28**:
 
 ![Great Geopolitics Map Generator v0.1.2 — State Information Popup](../images/v0.1.2-state-information-popup.jpg)

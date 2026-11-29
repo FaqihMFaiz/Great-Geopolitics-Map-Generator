@@ -276,6 +276,7 @@ export const optionsSchema = z.strictObject({
     ui: z.strictObject({
       size: positive.nullable(), // null until the user picks one: the interface follows the extent
       tooltipSize: positive,
+      themeMode: z.enum(["light", "dark", "parchment"]).default("parchment"),
       themeColor: hexColor,
       transparency: percent,
       assistant: z.enum(["show", "hide"]),

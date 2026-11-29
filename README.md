@@ -1,12 +1,23 @@
-# Great Geopolitics Map Generator (`v0.1.2`)
+# Great Geopolitics Map Generator (`v0.1.3`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, **v0.1.2** focuses on **comprehensive state intelligence ledgers**, **connected continental geography**, **deep cultural trees & geopolitical kinship**, and **provincial economic, resource, and trade reporting** with CSV and PDF export.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, **v0.1.3** introduces **The UI Update** alongside **comprehensive state intelligence ledgers**, **connected continental geography**, **deep cultural trees & geopolitical kinship**, and **provincial economic, resource, and trade reporting** with CSV and PDF export.
 
 ![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
 
 ![Provinces Editor with Economics, Goods, Trade Views and Exports](docs/images/v0.1-provinces-editor-economics.jpg)
+
+## What's New in v0.1.3 — The UI Update
+
+![Great Geopolitics Map Generator v0.1.3 — Imperial Parchment UI & Floating Map HUD](docs/images/v0.1.3-parchment-ui-and-hud.jpg)
+
+![Great Geopolitics Map Generator v0.1.3 — State Information Popup Charts & Sortable Tables](docs/images/v0.1.3-state-overview-charts.jpg)
+
+- **Imperial Parchment Default & True UI Themes:** Added **Imperial Parchment** (new default), **Atlas Light**, and **Grand Strategy Dark** themes with modernized frosted panels, consistent spacing, and tabular numerals.
+- **Floating Geopolitical Map HUD:** Collapsible quick-navigation top bar for instant layer toggles (`States`, `Provinces`, `Cultures`, `Religions`, `Markets`, `Military`), Omnibar `Search`, `Reset` zoom, and live theme switching.
+- **Tactile Controls & Skeuomorphic Sliders:** Clear outset (off) vs. high-contrast inset (on) toggles on Layers & View Mode controls, subtle tactile dialog buttons, engraved inset divider notches across all lists/tables, and sculpted skeuomorphic sliders.
+- **Elevated State Information Popup & Polished Tables:** Inline SVG donut charts, clickable sortable table headers across every tab, Prev/Next/dropdown state switching, right-side dockable inspector mode, high-contrast diplomatic relation badges, and sticky theme-aware Editor tables.
 
 ## What's New in v0.1.2
 
@@ -92,6 +103,6 @@ npm run electron
 ## Credits & Lineage
 - **Upstream Creator:** [Azgaar](https://github.com/Azgaar/Fantasy-Map-Generator) — original Fantasy Map Generator, core procedural engine, UI, and documentation.
 - **Parent Fork:** [Baazgar (`barrulus`)](https://github.com/barrulus/Fantasy-Map-Generator) — 500K cell scaling, hierarchical settlements, WebGL burgs, maritime/air routes, skyburgs, settlemaker integration, and TypeScript modularization.
-- **This Fork (`v0.1.1`):** [Great Geopolitics Map Generator](https://github.com/FaqihMFaiz/Fantasy-Map-Generator) — maintained by Faqih Muhammad Faiz; geopolitical subculture clades & kinship systems, `Continents & Arcs` geography, provincial economics/goods/trade intelligence, mode-specific CSV & PDF exports, and hot-path optimizations.
+- **This Fork (`v0.1.3`):** [Great Geopolitics Map Generator](https://github.com/FaqihMFaiz/Fantasy-Map-Generator) — maintained by Faqih Muhammad Faiz; Imperial Parchment/Dark/Light UI themes, floating map HUD, State Information Popup with charts and docking, geopolitical subculture clades & kinship systems, `Continents & Arcs` geography, provincial economics/goods/trade intelligence, mode-specific CSV & PDF exports, and hot-path optimizations.
 
 Licensed under the [MIT License](LICENSE).

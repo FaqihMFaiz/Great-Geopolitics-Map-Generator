@@ -111,11 +111,11 @@ function refresh(kind: Kind, id: number): void {
 export const economyStyle = (dialog: string) => /* html */ `<style>
   .${dialog} > div { width: auto }
   .${dialog} .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5em, 1fr)); gap: 0.4em; margin-bottom: 0.8em }
-  .${dialog} .card { border: 1px solid #ccc; border-top: 3px solid var(--header); padding: 0.3em 0.5em; line-height: 1.3 }
-  .${dialog} .card .label { font-size: 0.8em; text-transform: uppercase; color: #666 }
+  .${dialog} .card { border: 1px solid var(--ui-border, #ccc); border-top: 3px solid var(--header); padding: 0.3em 0.5em; line-height: 1.3; border-radius: 4px; background: var(--ui-surface-elevated, transparent) }
+  .${dialog} .card .label { font-size: 0.8em; text-transform: uppercase; color: var(--ui-text-muted, #666) }
   .${dialog} .card .value { font-size: 1.25em; font-weight: bold; white-space: nowrap }
-  .${dialog} .card .note { font-size: 0.8em; color: #666; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  .${dialog} h4 { margin: 0.8em 0 0.3em; border-bottom: 1px solid var(--dark-solid) }
+  .${dialog} .card .note { font-size: 0.8em; color: var(--ui-text-muted, #666); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .${dialog} h4 { margin: 0.8em 0 0.3em; border-bottom: 1px solid var(--ui-border, var(--dark-solid)) }
   .${dialog} .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr)); column-gap: 1.2em }
   .${dialog} .stack { display: flex; height: 1em }
   .${dialog} .stack.small { display: flex; height: 0.85em; opacity: 0.8 }
@@ -127,12 +127,12 @@ export const economyStyle = (dialog: string) => /* html */ `<style>
   .${dialog} .row.budget { grid-template-columns: minmax(0, 2fr) 2.5em minmax(1em, 1fr) minmax(5em, max-content) }
   .${dialog} .row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 0.2em }
   .${dialog} .row.plain .name, .${dialog} .row.budget .name { white-space: normal }
-  .${dialog} .bar { height: 0.7em; background: #eee }
+  .${dialog} .bar { height: 0.7em; background: var(--ui-surface-subtle, #eee) }
   .${dialog} .bar > div { height: 100% }
   .${dialog} .bar.stack { display: flex }
   .${dialog} .right { text-align: right; white-space: nowrap }
-  .${dialog} .total { font-weight: bold; border-top: 1px solid #ccc }
-  .${dialog} .muted { font-size: 0.85em; color: #666 }
+  .${dialog} .total { font-weight: bold; border-top: 1px solid var(--ui-border, #ccc) }
+  .${dialog} .muted { font-size: 0.85em; color: var(--ui-text-muted, #666) }
   .${dialog} h4 { display: flex; justify-content: space-between; align-items: center }
   .${dialog} h4 button[class^="icon-"] { padding: 0 3px; font-size: 0.75em; line-height: 1; margin: 2px 0; }
   .${dialog} .group { line-height: 1.6 }

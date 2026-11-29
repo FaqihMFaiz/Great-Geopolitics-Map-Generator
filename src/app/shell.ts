@@ -9,6 +9,7 @@ import { ARROW_TIP_KEY } from "@/services/versioning";
 import { Dialog } from "@/ui/dialog/dialog";
 
 import { fitMapToScreen } from "@/ui/map/canvas";
+import { initMapHud } from "@/ui/map-hud";
 import { showDataTip } from "@/ui/tooltips";
 import { isElectron, isLocalhost } from "@/utils/environment";
 import { sentences, t } from "@/utils/i18n";
@@ -23,6 +24,7 @@ export function initShell(): void {
   window.addEventListener("vite:preloadError", onChunkLoadError);
   addDragToUpload();
   initAssistantBubble();
+  initMapHud();
 
   if (!isLocalhost() && !isElectron()) window.onbeforeunload = () => t("Are you sure you want to navigate away?");
   if (isElectron()) removeWebOnlyControls();

@@ -1,7 +1,171 @@
 :root {
-  --monospace: Consolas, monospace;
-  --serif: Georgia, serif;
-  --sans-serif: Helvetica, Arial, sans-serif;
+  --monospace: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --serif: Georgia, "Palatino Linotype", "Book Antiqua", serif;
+  --sans-serif: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --ui-radius: 8px;
+  --ui-radius-sm: 5px;
+  --ui-blur: blur(10px);
+  --ui-surface: rgb(250 251 253 / 92%);
+  --ui-surface-elevated: rgb(255 255 255 / 78%);
+  --ui-surface-subtle: rgb(128 128 128 / 8%);
+  --ui-input-bg: #ffffff;
+  --ui-border: #d0d7de;
+  --ui-border-strong: color-mix(in srgb, var(--header, #7e6675) 55%, #8c959f);
+  --ui-text: #1f2328;
+  --ui-text-muted: #59636e;
+  --ui-hover: rgb(128 128 128 / 11%);
+  --ui-table-head: #eef1f5;
+  --ui-shadow: 0 12px 32px rgb(15 23 42 / 18%), 0 2px 6px rgb(15 23 42 / 8%);
+  --ui-positive: #1b7a43;
+  --ui-negative: #a34a14;
+  --ui-hud-bg: rgb(250 251 253 / 86%);
+  --ui-hud-border: rgb(15 23 42 / 14%);
+  --ui-btn-bg: #f7f8fa;
+  --ui-btn-curve-top: rgba(255, 255, 255, 0.34);
+  --ui-btn-curve-bottom: rgba(15, 23, 42, 0.025);
+  --ui-btn-sheen: rgba(255, 255, 255, 0.45);
+  --ui-btn-border: rgba(15, 23, 42, 0.12);
+  --ui-btn-border-bottom: rgba(15, 23, 42, 0.2);
+  --ui-btn-shadow: rgba(15, 23, 42, 0.05);
+  --ui-btn-pushed-top: rgba(15, 23, 42, 0.04);
+  --ui-btn-pushed-bottom: rgba(15, 23, 42, 0.09);
+  --ui-btn-inset-shadow: rgba(15, 23, 42, 0.14);
+  --ui-btn-inset-rim: rgba(255, 255, 255, 0.55);
+  --ui-layer-off-bg: #f6f7fa;
+  --ui-layer-off-sheen: rgba(255, 255, 255, 0.88);
+  --ui-layer-off-border: rgba(15, 23, 42, 0.18);
+  --ui-layer-off-bottom: rgba(15, 23, 42, 0.34);
+  --ui-layer-off-shadow: rgba(15, 23, 42, 0.15);
+  --ui-layer-on-bg: color-mix(in srgb, var(--header, #7e6675) 86%, #1e161d);
+  --ui-layer-on-text: #ffffff;
+  --ui-layer-on-rim: rgba(255, 255, 255, 0.52);
+  --ui-slider-track-top: #cfd5de;
+  --ui-slider-track-bottom: #e5e9f0;
+  --ui-slider-track-border: rgba(15, 23, 42, 0.2);
+  --ui-slider-track-inset: rgba(15, 23, 42, 0.18);
+  --ui-slider-track-rim: rgba(255, 255, 255, 0.85);
+  --ui-slider-thumb-top: #ffffff;
+  --ui-slider-thumb-bottom: #dfe4ec;
+  --ui-slider-thumb-border: rgba(15, 23, 42, 0.24);
+  --ui-slider-thumb-bottom-edge: rgba(15, 23, 42, 0.38);
+  --ui-slider-thumb-sheen: rgba(255, 255, 255, 0.92);
+  --ui-slider-thumb-shadow: rgba(15, 23, 42, 0.24);
+  --ui-slider-dimple: rgba(15, 23, 42, 0.22);
+  --ui-table-zebra: rgba(15, 23, 42, 0.022);
+  --ui-notch-dark: rgba(15, 23, 42, 0.1);
+  --ui-notch-light: rgba(255, 255, 255, 0.78);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --ui-surface: rgb(21 25 34 / 92%);
+  --ui-surface-elevated: rgb(32 38 50 / 88%);
+  --ui-surface-subtle: rgb(255 255 255 / 6%);
+  --ui-input-bg: #181d27;
+  --ui-border: #343d4f;
+  --ui-border-strong: color-mix(in srgb, var(--header, #7e6675) 65%, #525d73);
+  --ui-text: #e6edf3;
+  --ui-text-muted: #9aa6b8;
+  --ui-hover: rgb(255 255 255 / 9%);
+  --ui-table-head: #242b38;
+  --ui-shadow: 0 14px 36px rgb(0 0 0 / 52%), 0 2px 8px rgb(0 0 0 / 32%);
+  --ui-positive: #4ade80;
+  --ui-negative: #fb923c;
+  --ui-hud-bg: rgb(21 25 34 / 86%);
+  --ui-hud-border: rgb(255 255 255 / 14%);
+  --ui-btn-bg: #252e3f;
+  --ui-btn-curve-top: rgba(255, 255, 255, 0.04);
+  --ui-btn-curve-bottom: rgba(0, 0, 0, 0.1);
+  --ui-btn-sheen: rgba(255, 255, 255, 0.06);
+  --ui-btn-border: rgba(148, 163, 184, 0.18);
+  --ui-btn-border-bottom: rgba(0, 0, 0, 0.45);
+  --ui-btn-shadow: rgba(0, 0, 0, 0.22);
+  --ui-btn-pushed-top: rgba(0, 0, 0, 0.14);
+  --ui-btn-pushed-bottom: rgba(0, 0, 0, 0.26);
+  --ui-btn-inset-shadow: rgba(0, 0, 0, 0.42);
+  --ui-btn-inset-rim: rgba(255, 255, 255, 0.06);
+  --ui-layer-off-bg: #2a3447;
+  --ui-layer-off-sheen: rgba(255, 255, 255, 0.12);
+  --ui-layer-off-border: rgba(148, 163, 184, 0.28);
+  --ui-layer-off-bottom: rgba(0, 0, 0, 0.72);
+  --ui-layer-off-shadow: rgba(0, 0, 0, 0.45);
+  --ui-layer-on-bg: color-mix(in srgb, var(--header, #7e6675) 82%, #0f131c);
+  --ui-layer-on-text: #f8fafc;
+  --ui-layer-on-rim: rgba(255, 255, 255, 0.14);
+  --ui-slider-track-top: #111620;
+  --ui-slider-track-bottom: #1d2433;
+  --ui-slider-track-border: rgba(0, 0, 0, 0.6);
+  --ui-slider-track-inset: rgba(0, 0, 0, 0.55);
+  --ui-slider-track-rim: rgba(255, 255, 255, 0.08);
+  --ui-slider-thumb-top: #4b566c;
+  --ui-slider-thumb-bottom: #2f3849;
+  --ui-slider-thumb-border: rgba(148, 163, 184, 0.34);
+  --ui-slider-thumb-bottom-edge: rgba(0, 0, 0, 0.75);
+  --ui-slider-thumb-sheen: rgba(255, 255, 255, 0.2);
+  --ui-slider-thumb-shadow: rgba(0, 0, 0, 0.55);
+  --ui-slider-dimple: rgba(0, 0, 0, 0.45);
+  --ui-table-zebra: rgba(255, 255, 255, 0.025);
+  --ui-notch-dark: rgba(0, 0, 0, 0.42);
+  --ui-notch-light: rgba(255, 255, 255, 0.055);
+  color-scheme: dark;
+}
+
+:root[data-theme="parchment"] {
+  --ui-surface: rgb(246 239 224 / 94%);
+  --ui-surface-elevated: rgb(252 247 236 / 84%);
+  --ui-surface-subtle: rgb(112 80 38 / 8%);
+  --ui-input-bg: #fcf8ef;
+  --ui-border: #cbbca0;
+  --ui-border-strong: color-mix(in srgb, var(--header, #7e6675) 55%, #8f7754);
+  --ui-text: #2f2419;
+  --ui-text-muted: #6c5a46;
+  --ui-hover: rgb(120 84 40 / 11%);
+  --ui-table-head: #ebdec6;
+  --ui-shadow: 0 12px 30px rgb(62 42 18 / 20%), 0 2px 6px rgb(62 42 18 / 10%);
+  --ui-positive: #1f6f3d;
+  --ui-negative: #9c3e16;
+  --ui-hud-bg: rgb(246 239 224 / 88%);
+  --ui-hud-border: rgb(92 68 38 / 20%);
+  --ui-btn-bg: #f5ecdc;
+  --ui-btn-curve-top: rgba(255, 252, 244, 0.36);
+  --ui-btn-curve-bottom: rgba(74, 48, 22, 0.035);
+  --ui-btn-sheen: rgba(255, 252, 244, 0.48);
+  --ui-btn-border: rgba(92, 61, 31, 0.16);
+  --ui-btn-border-bottom: rgba(74, 48, 22, 0.26);
+  --ui-btn-shadow: rgba(61, 40, 18, 0.07);
+  --ui-btn-pushed-top: rgba(74, 48, 22, 0.055);
+  --ui-btn-pushed-bottom: rgba(74, 48, 22, 0.12);
+  --ui-btn-inset-shadow: rgba(61, 40, 18, 0.18);
+  --ui-btn-inset-rim: rgba(255, 252, 244, 0.58);
+  --ui-layer-off-bg: #f7efe0;
+  --ui-layer-off-sheen: rgba(255, 252, 245, 0.9);
+  --ui-layer-off-border: rgba(92, 61, 31, 0.24);
+  --ui-layer-off-bottom: rgba(66, 42, 18, 0.44);
+  --ui-layer-off-shadow: rgba(61, 40, 18, 0.18);
+  --ui-layer-on-bg: color-mix(in srgb, var(--header, #7e6675) 84%, #261810);
+  --ui-layer-on-text: #fffcf6;
+  --ui-layer-on-rim: rgba(255, 252, 244, 0.62);
+  --ui-slider-track-top: #cfbe9d;
+  --ui-slider-track-bottom: #e7dbc3;
+  --ui-slider-track-border: rgba(74, 48, 22, 0.26);
+  --ui-slider-track-inset: rgba(61, 40, 18, 0.22);
+  --ui-slider-track-rim: rgba(255, 252, 244, 0.78);
+  --ui-slider-thumb-top: #fffaf0;
+  --ui-slider-thumb-bottom: #e4d4b4;
+  --ui-slider-thumb-border: rgba(92, 61, 31, 0.34);
+  --ui-slider-thumb-bottom-edge: rgba(61, 40, 18, 0.48);
+  --ui-slider-thumb-sheen: rgba(255, 252, 244, 0.92);
+  --ui-slider-thumb-shadow: rgba(61, 40, 18, 0.28);
+  --ui-slider-dimple: rgba(74, 48, 22, 0.26);
+  --ui-table-zebra: rgba(92, 61, 31, 0.032);
+  --ui-notch-dark: rgba(74, 48, 22, 0.14);
+  --ui-notch-light: rgba(255, 252, 244, 0.72);
+  color-scheme: light;
+}
+
+body {
+  font-family: var(--sans-serif);
 }
 
 /* make browser translation wrappers non-blocking */
@@ -23,9 +187,25 @@ button {
 input,
 select,
 textarea {
-  border: 0.5px solid #dbdfe6;
-  border-radius: 0.5px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-input-bg);
+  color: var(--ui-text);
   box-sizing: border-box;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--header);
+  outline-offset: 1px;
+}
+
+button {
+  border-radius: var(--ui-radius-sm);
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
 }
 
 select {
@@ -428,17 +608,23 @@ text.drag {
 
 #options {
   position: absolute;
-  font-family: var(--monospace);
-  border: solid 1px #5e4fa2;
+  font-family: var(--sans-serif);
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow);
+  backdrop-filter: var(--ui-blur);
+  color: var(--ui-text);
   margin: 10px;
-  padding-bottom: 0.3em;
+  padding-bottom: 0.35em;
   background: var(--bg-light);
+  overflow: hidden;
 }
 
 #options input,
 #options select,
 #options button {
-  font-family: var(--monospace);
+  font-family: var(--sans-serif);
 }
 
 #collapsible {
@@ -447,12 +633,13 @@ text.drag {
   position: absolute;
   z-index: 2;
   display: grid;
-  grid-template-columns: 2fr 7fr;
+  grid-template-columns: auto auto;
+  gap: 0.35em;
 }
 
 .tab {
-  border-bottom: 1px solid var(--dark-solid);
-  height: 2.2em;
+  border-bottom: 1px solid var(--ui-border);
+  height: 2.35em;
   display: flex;
   justify-content: space-between;
 }
@@ -460,16 +647,19 @@ text.drag {
 div.tab > button#optionsHide {
   width: auto;
   font-family: var(--sans-serif);
-  padding: 0.6em 0.45em;
+  padding: 0.6em 0.55em;
+  border-radius: 0;
 }
 
 button.options {
   width: 100%;
   background-color: var(--bg-main);
-  font-weight: bold;
+  color: var(--ui-text);
+  font-weight: 600;
   border: none;
+  border-radius: 0;
   white-space: nowrap;
-  transition: 0.2s;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 button.active {
@@ -482,16 +672,25 @@ button.options:hover {
   color: white;
 }
 
+#collapsible > button.options {
+  border-radius: var(--ui-radius-sm);
+  border: 1px solid var(--ui-hud-border);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
+  backdrop-filter: var(--ui-blur);
+  padding: 0.45em 0.7em;
+}
+
 #options p {
-  font-style: italic;
-  font-weight: bold;
-  margin: 0.8em 0 0 0;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ui-text);
+  margin: 0.8em 0 0.2em 0;
 }
 
 #options .tip {
-  color: #444;
+  color: var(--ui-text-muted);
   font-size: 0.9em;
-  font-family: sans-serif;
+  font-family: var(--sans-serif);
   font-style: italic;
   margin-left: 0.5em;
 }
@@ -506,9 +705,10 @@ button.options:hover {
 }
 
 #aboutContent a {
-  color: #1d1b1c;
-  font-weight: bold;
+  color: var(--ui-text);
+  font-weight: 600;
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 #optionsContent span {
@@ -516,7 +716,7 @@ button.options:hover {
 }
 
 #options i {
-  color: #31272c;
+  color: var(--ui-text-muted);
   font-size: 0.85em;
   cursor: pointer;
 }
@@ -606,57 +806,20 @@ input[type="color"]::-webkit-color-swatch-wrapper {
 
 #options input.paired {
   text-align: center;
-  background-color: white;
+  background-color: var(--ui-input-bg);
+  color: var(--ui-text);
 }
 
 #options input.long {
   width: 100%;
-  background-color: white;
+  background-color: var(--ui-input-bg);
+  color: var(--ui-text);
   text-align: left;
 }
 
 #options input[type="range"] {
   width: 100%;
-  height: 8px;
-  background: 0;
-  appearance: none;
   margin-left: 0;
-  border: 0;
-  padding: 0;
-}
-
-#options input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  border-radius: 15%;
-  width: 0.91em;
-  height: 0.91em;
-  background: var(--light-solid);
-  border: 1px solid var(--dark-solid);
-  cursor: pointer;
-  margin-top: -0.4em;
-  box-shadow: 0.5px 0.5px 0px var(--dark-solid);
-}
-
-#options input[type="range"]::-moz-range-thumb {
-  -moz-appearance: none;
-  border-radius: 15%;
-  width: 0.73em;
-  height: 0.73em;
-  background: var(--light-solid);
-  border: 1px solid var(--dark-solid);
-  cursor: pointer;
-  box-shadow: 0.5px 0.5px 0px var(--dark-solid);
-}
-
-#options input[type="range"]::-webkit-slider-runnable-track {
-  height: 2px;
-  background: #ffffff;
-}
-
-#options input[type="range"]::-moz-range-track {
-  -moz-appearance: none;
-  background-color: #ffffff;
-  height: 2px;
 }
 
 #options select {
@@ -810,12 +973,12 @@ input[type="color"]::-webkit-color-swatch-wrapper {
 #mapLayers > button {
   margin: 0;
   padding: 0.35em 0.15em;
-  background-color: var(--bg-main);
+  background-color: var(--ui-btn-bg);
 }
 
 #mapLayers > button.buttonoff {
-  background-color: var(--bg-disabled);
-  color: #444444aa;
+  background-color: var(--ui-btn-bg);
+  color: var(--ui-text-muted);
 }
 
 #viewMode > button {
@@ -840,16 +1003,30 @@ fieldset {
 #tooltip {
   position: fixed;
   text-align: center;
-  bottom: 0.5vw;
-  width: 70%;
-  left: 15%;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: auto;
+  max-width: min(56em, calc(100vw - 32px));
+  padding: 0.42em 1.05em;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
+  backdrop-filter: blur(10px);
   cursor: default;
-  text-shadow: 1px 1px 2px #1d0e0f;
-  color: #ffffff;
-  font-size: calc(12px + 0.5vw);
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 45%);
+  color: #f8fafc;
+  font-family: var(--sans-serif);
+  font-weight: 500;
+  font-size: calc(12px + 0.35vw);
   white-space: pre-line;
   z-index: 99999;
-  background: linear-gradient(0.1turn, #ffffff00, #c71d1d66, #ffffff00);
+  background: rgb(18 23 34 / 88%);
+}
+
+#tooltip:empty {
+  display: none;
 }
 
 #optionsContent table {
@@ -912,45 +1089,53 @@ fieldset {
 }
 
 .matrix-table > table td.Ally {
-  background-color: #73ec73;
-  color: #000000;
+  background-color: #1e7a3a;
+  color: #ffffff;
 }
 
 .matrix-table > table td.Friendly {
-  background-color: #d4f8aa;
+  background-color: #dff3be;
+  color: #285012;
 }
 
 .matrix-table > table td.Neutral {
-  background-color: #d8d9d3;
+  background-color: #e8e7df;
+  color: #3d3b34;
 }
 
 .matrix-table > table td.Suspicion {
-  background-color: #eeafaa;
+  background-color: #fae0dc;
+  color: #78261f;
 }
 
 .matrix-table > table td.Enemy {
-  background-color: #ffa39c;
-  color: #af0d23;
+  background-color: #c9332b;
+  color: #ffffff;
 }
 
 .matrix-table > table td.Unknown {
-  background-color: #c1bfbf;
+  background-color: #dfe2e7;
+  color: #434952;
 }
 
 .matrix-table > table td.Rival {
-  background-color: #bd845c;
+  background-color: #9c4e1a;
+  color: #ffffff;
 }
 
 .matrix-table > table td.Vassal {
-  background-color: #87cefa;
+  background-color: #d9effd;
+  color: #0c466e;
 }
 
 .matrix-table > table td.Suzerain {
-  background-color: #8f8fe1;
+  background-color: #273b94;
+  color: #ffffff;
 }
 
 .matrix-table > table td.x {
   background-color: #d4ca94;
+  color: #3b3518;
 }
 
 .setColors {
@@ -1327,7 +1512,7 @@ div.header {
 }
 
 .totalLine {
-  color: #666666;
+  color: var(--ui-text-muted);
   font-style: italic;
   font-size: 0.9em;
   margin-bottom: 3px;
@@ -1430,7 +1615,8 @@ div.header {
 .editorFilters {
   display: flex;
   flex-direction: column;
-  gap: 0.3em;
+  gap: 0.35em 0.6em;
+  margin-bottom: 0.4em;
   padding-block: 0.1em;
   /* width:0 + min-width:100% fills the table-driven dialog width without contributing to it, same trick as the pagination footer */
   width: 0;
@@ -1452,7 +1638,11 @@ div.header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.2em;
+  gap: 0.28em;
+  margin-top: 0.45em;
+  padding-top: 0.45em;
+  border-top: 1px solid var(--ui-notch-dark);
+  box-shadow: inset 0 1px 0 var(--ui-notch-light);
   width: 0;
   min-width: 100%;
   /* max-content of a wrapping flex row ignores the wrap, so cap it to force real wrapping instead of setting the dialog's fit-content width */
@@ -1474,10 +1664,27 @@ div.header {
   top: 0;
   z-index: 1;
   width: auto;
-  line-height: 0;
-  background: #f3f4f7;
-  border: 1px solid transparent;
-  padding: 0 0.2em;
+  line-height: 1.25;
+  font-size: 0.86em;
+  font-weight: 600;
+  background: var(--ui-table-head);
+  color: var(--ui-text);
+  border: none;
+  border-bottom: 1px solid var(--ui-notch-dark);
+  box-shadow: 0 1px 0 var(--ui-notch-light);
+  border-radius: 5px 5px 0 0;
+  padding: 0.34em 0.35em;
+}
+
+.editorDialog .header > .sortable {
+  padding: 0.12em 0.25em;
+  border-radius: 3px;
+  transition: background-color 110ms ease;
+}
+
+.editorDialog .header > .sortable:hover {
+  background: var(--ui-hover);
+  color: var(--ui-text);
 }
 
 /* a long label is cut with an ellipsis instead of spilling over the next column; the sort icon stays visible */
@@ -1530,22 +1737,39 @@ div.header {
 }
 
 div.states {
-  border: 1px solid #d4d4d4;
-  background-image: linear-gradient(to right, #fafafa80 0%, #f0f0f080 50%, #c8c8c880 100%);
-  margin: 0.1em 0;
-  padding: 0 0.2em;
+  border: none;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--ui-notch-dark);
+  box-shadow: inset 0 1px 0 var(--ui-notch-light);
+  background: var(--ui-surface-elevated);
+  margin: 0;
+  padding: 0.2em 0.35em;
   font-size: 0.9em;
-  line-height: 1.5em;
+  line-height: 1.55em;
+  transition: background-color 110ms ease, border-left-color 110ms ease;
+}
+
+div.states:first-of-type {
+  box-shadow: none;
+}
+
+div.states:last-of-type {
+  border-bottom: none;
+}
+
+div.states:nth-of-type(even) {
+  background: var(--ui-table-zebra);
+  background: color-mix(in srgb, var(--ui-surface-elevated) 92%, var(--ui-text) 4%);
 }
 
 div.states:hover,
 div.states.hovered {
-  border: 1px solid #c4c4c4;
-  background-image: linear-gradient(to right, #dedede 100%, #f2f2f2 50%, #fcfcfc 0%);
+  background: var(--ui-hover);
+  border-left-color: var(--header);
 }
 
 #mergeStatesForm div[data-id].hovered {
-  background-image: linear-gradient(to right, #dedede 100%, #f2f2f2 50%, #fcfcfc 0%);
+  background: var(--ui-hover);
 }
 
 div.states > *,
@@ -1604,8 +1828,26 @@ div.states .icon-flag-empty,
 div.states .icon-cw,
 div.states .icon-lock,
 div.states .icon-lock-open,
-div.states .icon-target {
+div.states .icon-target,
+div.states .icon-doc-text {
   cursor: pointer;
+  border-radius: 3px;
+  padding: 0.1em 0.14em;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+div.states .icon-pencil:hover,
+div.states .icon-trash-empty:hover,
+div.states .icon-eye:hover,
+div.states .icon-pin:hover,
+div.states .icon-flag-empty:hover,
+div.states .icon-cw:hover,
+div.states .icon-lock:hover,
+div.states .icon-lock-open:hover,
+div.states .icon-target:hover,
+div.states .icon-doc-text:hover {
+  background: var(--ui-hover);
+  color: var(--header);
 }
 
 div.states .icon-resize-vertical {
@@ -2371,11 +2613,11 @@ svg.button {
 
 /* Economy amounts: money gained and money paid out, as ECONOMY_COLORS */
 .dialog-window .positive {
-  color: #1b7a43;
+  color: var(--ui-positive, #1b7a43);
 }
 
 .dialog-window .negative {
-  color: #a34a14;
+  color: var(--ui-negative, #a34a14);
 }
 
 .fmg-tour.driver-popover {
@@ -2587,4 +2829,372 @@ body.view-only #scaleBar {
 #saveToStorageButton:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Floating geopolitical map HUD */
+.map-hud {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.28em 0.4em;
+  background: var(--ui-hud-bg);
+  border: 1px solid var(--ui-hud-border);
+  border-radius: 999px;
+  box-shadow: var(--ui-shadow);
+  backdrop-filter: var(--ui-blur);
+  color: var(--ui-text);
+  font-family: var(--sans-serif);
+  max-width: calc(100vw - 20px);
+}
+
+.map-hud-items {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22em;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.map-hud-items::-webkit-scrollbar {
+  display: none;
+}
+
+.map-hud.collapsed .map-hud-items {
+  display: none;
+}
+
+.map-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.3em 0.68em;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 1.05em;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.map-hud-btn:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-border);
+}
+
+.map-hud-btn.active {
+  background: var(--header);
+  color: #ffffff;
+  border-color: var(--header);
+  font-weight: 600;
+}
+
+.map-hud-toggle {
+  padding: 0.28em 0.52em;
+  font-weight: bold;
+}
+
+.map-hud-sep {
+  width: 1px;
+  height: 1.25em;
+  background: var(--ui-border);
+  flex-shrink: 0;
+  margin: 0 0.15em;
+}
+
+:root[data-theme="dark"] .dialog-window,
+:root[data-theme="dark"] #options {
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .dialog-window button:not(.active):not(.dialog-titlebar-button),
+:root[data-theme="dark"] #options .tabcontent button:not(.pressed) {
+  background-color: var(--ui-surface-elevated);
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+}
+
+:root[data-theme="dark"] .dialog-window button:not(.active):not(.dialog-titlebar-button):hover {
+  background-color: var(--ui-hover);
+}
+
+@media (max-width: 720px) {
+  .map-hud {
+    top: auto;
+    bottom: 10px;
+    border-radius: var(--ui-radius);
+  }
+}
+
+/* Subtle tactile curved surface on interactive buttons (excluding link, tab-bar, and footer strip buttons) */
+button:not(.so-link-btn):not(.dialog-titlebar-button):not(.map-hud-toggle):not(.unstyled):not(#assistantBubble):not(.assistantMode):not(.options),
+.dialog-window button:not(.so-link-btn):not(.dialog-titlebar-button):not(.unstyled),
+#options .tabcontent button:not(.unstyled),
+.map-hud-btn {
+  background-image: linear-gradient(to bottom, var(--ui-btn-curve-top) 0%, var(--ui-btn-curve-bottom) 100%);
+  border: 1px solid var(--ui-btn-border);
+  border-bottom-color: var(--ui-btn-border-bottom);
+  box-shadow: inset 0 1px 0 var(--ui-btn-sheen), 0 1px 1px var(--ui-btn-shadow);
+  transition: background-color 110ms ease, box-shadow 110ms ease, border-color 110ms ease, filter 110ms ease;
+}
+
+.dialog-window button:not(.so-link-btn):not(.dialog-titlebar-button):not(.so-tab):not(.so-subtab):not(.so-rel-pill):not(.pressed):not(.unstyled):not(.active),
+#options .tabcontent button:not(.pressed):not(.active):not(.buttonoff),
+.editorToolbar button:not(.pressed),
+.dialog-buttonpane .dialog-buttonset > button {
+  background-color: var(--ui-btn-bg);
+  color: var(--ui-text);
+}
+
+/* Keep the bottom quick-actions bar (#sticked: New Map, Export, Save, Load, Zoom Out, Search) clean & light */
+#options #sticked {
+  padding: 0.25em 0.45em 0.1em;
+  border-top: 1px solid var(--ui-notch-dark);
+  box-shadow: inset 0 1px 0 var(--ui-notch-light);
+  margin-top: 0.25em;
+  gap: 0.15em;
+}
+
+#options #sticked button {
+  background: transparent;
+  background-image: none;
+  border: 1px solid transparent;
+  box-shadow: none;
+  color: var(--ui-text);
+  font-weight: 600;
+  padding: 0.22em 0.46em;
+  border-radius: 4px;
+}
+
+#options #sticked button:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+
+#options #sticked button:active {
+  background: var(--ui-surface-subtle);
+  border-color: var(--ui-border);
+  box-shadow: inset 0 1px 2px var(--ui-btn-inset-shadow);
+}
+
+/* Keep tab-bar buttons crisp without heavy boxy shadows */
+#options .tab > button.options {
+  box-shadow: none;
+  background-image: none;
+}
+
+#options .tab > button#optionsHide {
+  background: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+
+.dialog-window .dialog-titlebar > .dialog-titlebar-button {
+  background-image: linear-gradient(to bottom, rgb(255 255 255 / 12%) 0%, rgb(0 0 0 / 10%) 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%), 0 1px 1px rgb(0 0 0 / 16%);
+}
+
+button:not(.so-link-btn):not(.dialog-titlebar-button):not(.map-hud-toggle):not(.unstyled):not(#assistantBubble):not(.assistantMode):not(.options):not(:disabled):active,
+.dialog-window button:not(.so-link-btn):not(.dialog-titlebar-button):not(.unstyled):not(:disabled):active,
+#options .tabcontent button:not(:disabled):active,
+.map-hud-btn:not(:disabled):active {
+  background-image: linear-gradient(to bottom, var(--ui-btn-pushed-top) 0%, var(--ui-btn-pushed-bottom) 100%);
+  border-top-color: var(--ui-btn-border-bottom);
+  border-bottom-color: var(--ui-btn-border);
+  box-shadow: inset 0 1px 2px var(--ui-btn-inset-shadow), 0 1px 0 var(--ui-btn-inset-rim);
+}
+
+/* Subtler Outset (OFF) vs. Inset (ON) on general toggle buttons */
+.map-hud-btn[data-hud-layer]:not(.active),
+button[aria-pressed="false"],
+.so-tab:not(.active),
+.so-subtab:not(.active),
+.so-rel-pill:not(.active) {
+  background-image: linear-gradient(to bottom, var(--ui-btn-curve-top) 0%, var(--ui-btn-curve-bottom) 100%);
+  border: 1px solid var(--ui-btn-border);
+  border-bottom-color: var(--ui-btn-border-bottom);
+  box-shadow: inset 0 1px 0 var(--ui-btn-sheen), 0 1px 1px var(--ui-btn-shadow);
+}
+
+.map-hud-btn.active,
+.map-hud-btn[aria-pressed="true"],
+button.pressed,
+.dialog-window button.pressed,
+button[aria-pressed="true"],
+.so-tab.active,
+.so-subtab.active,
+.so-rel-pill.active {
+  background-image: linear-gradient(to bottom, var(--ui-btn-pushed-top) 0%, var(--ui-btn-pushed-bottom) 100%);
+  border-top-color: var(--ui-btn-border-bottom);
+  border-left-color: var(--ui-btn-border-bottom);
+  border-right-color: var(--ui-btn-border);
+  border-bottom-color: var(--ui-btn-border);
+  box-shadow: inset 0 1px 2px var(--ui-btn-inset-shadow), 0 1px 0 var(--ui-btn-inset-rim);
+}
+
+.map-hud-btn.active {
+  background-color: var(--header);
+  color: #ffffff;
+  border-color: var(--header);
+  border-top-color: rgba(0, 0, 0, 0.35);
+}
+
+/* Clear, unmistakable Outset (OFF) vs. Inset (ON) on Layers & View Mode toggles */
+#options #mapLayers > button.buttonoff,
+#options #viewMode > button:not(.pressed) {
+  background-color: var(--ui-layer-off-bg);
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.45) 0%, rgba(0, 0, 0, 0.06) 100%);
+  color: var(--ui-text-muted);
+  font-weight: 500;
+  border: 1px solid var(--ui-layer-off-border);
+  border-bottom: 2px solid var(--ui-layer-off-bottom);
+  box-shadow: inset 0 1px 0 var(--ui-layer-off-sheen), 0 1px 3px var(--ui-layer-off-shadow);
+}
+
+:root[data-theme="dark"] #options #mapLayers > button.buttonoff,
+:root[data-theme="dark"] #options #viewMode > button:not(.pressed) {
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0.2) 100%);
+}
+
+#options #mapLayers > button:not(.buttonoff),
+#options #viewMode > button.pressed {
+  background-color: var(--header);
+  background-color: var(--ui-layer-on-bg);
+  background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0.28) 100%);
+  color: var(--ui-layer-on-text);
+  font-weight: 600;
+  font-style: normal;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(0, 0, 0, 0.34);
+  border-top: 2px solid rgba(0, 0, 0, 0.46);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.36), inset 0 1px 1px rgba(0, 0, 0, 0.24), 0 1px 0 var(--ui-layer-on-rim);
+}
+
+#options #mapLayers > button:hover {
+  filter: brightness(1.06);
+}
+
+#options #mapLayers > button.buttonoff:hover {
+  background-color: var(--ui-layer-off-bg);
+  color: var(--ui-text);
+}
+
+#options #mapLayers > button:not(.buttonoff):hover {
+  background-color: var(--header);
+  background-color: var(--ui-layer-on-bg);
+  color: var(--ui-layer-on-text);
+}
+
+#options #viewMode > button:not(.pressed):hover {
+  background-color: var(--ui-hover);
+  color: var(--ui-text);
+}
+
+/* Skeuomorphic sliders across the entire app */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  height: 18px;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(to bottom, var(--ui-slider-track-top) 0%, var(--ui-slider-track-bottom) 100%);
+  border: 1px solid var(--ui-slider-track-border);
+  box-shadow: inset 0 1px 2px var(--ui-slider-track-inset), 0 1px 0 var(--ui-slider-track-rim);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(to bottom, var(--ui-slider-track-top) 0%, var(--ui-slider-track-bottom) 100%);
+  border: 1px solid var(--ui-slider-track-border);
+  box-shadow: inset 0 1px 2px var(--ui-slider-track-inset), 0 1px 0 var(--ui-slider-track-rim);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, var(--ui-slider-dimple) 0%, transparent 45%),
+    linear-gradient(to bottom, var(--ui-slider-thumb-top) 0%, var(--ui-slider-thumb-bottom) 100%);
+  border: 1px solid var(--ui-slider-thumb-border);
+  border-bottom-color: var(--ui-slider-thumb-bottom-edge);
+  box-shadow: inset 0 1px 0 var(--ui-slider-thumb-sheen), 0 1px 3px var(--ui-slider-thumb-shadow);
+  cursor: grab;
+  transition: transform 90ms ease, box-shadow 90ms ease, border-color 90ms ease;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, var(--ui-slider-dimple) 0%, transparent 45%),
+    linear-gradient(to bottom, var(--ui-slider-thumb-top) 0%, var(--ui-slider-thumb-bottom) 100%);
+  border: 1px solid var(--ui-slider-thumb-border);
+  border-bottom-color: var(--ui-slider-thumb-bottom-edge);
+  box-shadow: inset 0 1px 0 var(--ui-slider-thumb-sheen), 0 1px 3px var(--ui-slider-thumb-shadow);
+  cursor: grab;
+  transition: transform 90ms ease, box-shadow 90ms ease, border-color 90ms ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb,
+input[type="range"]:hover::-moz-range-thumb {
+  border-color: var(--header);
+}
+
+input[type="range"]:active::-webkit-slider-thumb,
+input[type="range"]:active::-moz-range-thumb {
+  cursor: grabbing;
+  transform: scale(0.95);
+  box-shadow: inset 0 1px 1px var(--ui-slider-dimple), 0 1px 1px var(--ui-slider-thumb-shadow);
+}
+
+/* Engraved inset divider notch across list items and data tables */
+#omnibar [role="option"]:not(:last-child),
+.releaseNotes .releases li:not(:last-child),
+.dialog-window ul:not(.no-notch) > li:not(:last-child),
+.dialog-message li:not(:last-child) {
+  border-bottom: 1px solid var(--ui-notch-dark);
+  box-shadow: 0 1px 0 var(--ui-notch-light);
+  padding-bottom: 0.2em;
+  margin-bottom: 0.2em;
+}
+
+.dialog-window table:not(.no-notch):not(.so-table),
+#optionsContent table,
+#styleContent table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.dialog-window table:not(.no-notch):not(.so-table) tbody tr:not(:last-child) > td,
+#optionsContent table tr:not(:last-child) > td,
+#styleContent table tr:not(:last-child) > td {
+  border-bottom: 1px solid var(--ui-notch-dark);
+}
+
+.dialog-window table:not(.no-notch):not(.so-table) tbody tr:not(:first-child) > td,
+#optionsContent table tr:not(:first-child) > td,
+#styleContent table tr:not(:first-child) > td {
+  box-shadow: inset 0 1px 0 var(--ui-notch-light);
 }

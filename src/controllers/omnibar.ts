@@ -198,8 +198,11 @@ class OmnibarController {
           box-sizing: border-box;
           overflow: hidden;
           background: var(--bg-dialogs, rgb(250 250 250 / 97%));
-          color: #30343b;
-          box-shadow: 0 0.5em 1.5em #00000030;
+          color: var(--ui-text, #30343b);
+          border: 1px solid var(--ui-border-strong, rgb(0 0 0 / 12%));
+          border-radius: var(--ui-radius, 8px);
+          backdrop-filter: var(--ui-blur, blur(10px));
+          box-shadow: var(--ui-shadow, 0 0.5em 1.5em #00000030);
           font: 1.2em/1.3 var(--sans-serif);
         }
 

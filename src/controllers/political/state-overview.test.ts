@@ -185,6 +185,7 @@ import { StateOverview } from "./state-overview";
 
 describe("StateOverview", () => {
   beforeEach(() => {
+    localStorage.clear();
     csvDownloadMock.mockReset();
     pdfDownloadMock.mockReset();
     StateOverview.close();
@@ -566,5 +567,99 @@ describe("StateOverview", () => {
 
     document.querySelector<HTMLElement>('[data-subtab="burgs"]')!.click();
     expect(document.getElementById("stateOverviewBody")!.textContent).not.toContain("goods-grain");
+  });
+
+  it("supports prev/next buttons and dropdown state switcher while keeping the active tab", () => {
+    StateOverview.open(1, "demographics");
+
+    const select = document.getElementById("stateOverviewSelect") as HTMLSelectElement;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("1");
+
+    // Navigate to next state (alphabetically: Oakhaven vs Valoria -> wraps cleanly between 1 and 2)
+    document.getElementById("stateOverviewNext")!.click();
+    expect((document.getElementById("stateOverviewSelect") as HTMLSelectElement).value).toBe("2");
+    expect(document.querySelector('[data-tab="demographics"]')!.classList.contains("active")).toBe(true);
+    expect(document.getElementById("stateOverviewBanner")!.textContent).toContain("Duchy of Oakhaven");
+
+    // Navigate via select back to state 1
+    const nextSelect = document.getElementById("stateOverviewSelect") as HTMLSelectElement;
+    nextSelect.value = "1";
+    nextSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(document.getElementById("stateOverviewBanner")!.textContent).toContain("Kingdom of Valoria");
+
+    // Navigate via prev button to state 2
+    document.getElementById("stateOverviewPrev")!.click();
+    expect(document.getElementById("stateOverviewBanner")!.textContent).toContain("Duchy of Oakhaven");
+  });
+
+  it("toggles dockable right-side inspector mode and persists preference", () => {
+    StateOverview.open(1);
+
+    const dialog = document.getElementById("stateOverview")!;
+    const dockBtn = document.getElementById("stateOverviewDock")!;
+    expect(dialog.classList.contains("so-docked")).toBe(false);
+    expect(dockBtn.getAttribute("aria-pressed")).toBe("false");
+
+    dockBtn.click();
+    expect(document.getElementById("stateOverview")!.classList.contains("so-docked")).toBe(true);
+    expect(document.getElementById("stateOverviewDock")!.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("ggmg-state-overview-docked")).toBe("1");
+
+    // Reopening from scratch preserves docked state
+    StateOverview.close();
+    StateOverview.open(1);
+    expect(document.getElementById("stateOverview")!.classList.contains("so-docked")).toBe(true);
+  });
+
+  it("sorts table rows ascending and descending on clickable headers and renders SVG donut charts", () => {
+    StateOverview.open(1, "demographics");
+
+    // Demographics renders Culture & Religion SVG donut charts
+    expect(document.querySelectorAll("#stateOverviewBody svg.so-donut")).toHaveLength(2);
+
+    // Click Culture (col 0, text -> asc: Highlander before Valorian)
+    const cultureTable = document.querySelector<HTMLTableElement>('table[data-sort-table="demographics-cultures"]')!;
+    const nameTh = cultureTable.querySelector<HTMLElement>('th[data-sort-col="0"]')!;
+    nameTh.click();
+    expect(nameTh.dataset.sortDir).toBe("asc");
+    let rows = Array.from(cultureTable.querySelectorAll("tbody tr"));
+    expect(rows[0].textContent).toContain("Highlander");
+    expect(rows[1].textContent).toContain("Valorian");
+
+    // Click again to flip to descending (Valorian before Highlander)
+    nameTh.click();
+    expect(nameTh.dataset.sortDir).toBe("desc");
+    rows = Array.from(cultureTable.querySelectorAll("tbody tr"));
+    expect(rows[0].textContent).toContain("Valorian");
+
+    // Numeric sort on Population (col 2, default first click desc, second asc)
+    const popTh = cultureTable.querySelector<HTMLElement>('th[data-sort-col="2"]')!;
+    popTh.click();
+    expect(popTh.dataset.sortDir).toBe("desc");
+    rows = Array.from(cultureTable.querySelectorAll("tbody tr"));
+    expect(rows[0].textContent).toContain("Valorian");
+
+    popTh.click();
+    expect(popTh.dataset.sortDir).toBe("asc");
+    rows = Array.from(cultureTable.querySelectorAll("tbody tr"));
+    expect(rows[0].textContent).toContain("Highlander");
+
+    // Geographical and Military tabs render their SVG donut charts
+    document.querySelector<HTMLElement>('[data-tab="geographical"]')!.click();
+    expect(document.querySelectorAll("#stateOverviewBody svg.so-donut")).toHaveLength(1);
+
+    document.querySelector<HTMLElement>('[data-tab="military"]')!.click();
+    expect(document.querySelectorAll("#stateOverviewBody svg.so-donut")).toHaveLength(1);
+  });
+
+  it("renders high-contrast readable relation badges including Suzerain", () => {
+    pack.states[1].diplomacy![2] = "Suzerain";
+    StateOverview.open(1, "diplomacy");
+
+    const badge = document.querySelector<HTMLElement>(".so-rel-badge")!;
+    expect(badge.textContent).toBe("Suzerain");
+    expect(badge.style.color).toMatch(/^(#ffffff|rgb\(255, 255, 255\))$/i);
+    expect(badge.style.background).not.toBe("");
   });
 });

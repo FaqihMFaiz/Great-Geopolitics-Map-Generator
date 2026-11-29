@@ -85,6 +85,18 @@ const RELATION_PRIORITY: Record<string, number> = {
   Unknown: 9
 };
 
+const RELATION_BADGE_STYLES: Record<string, { bg: string; color: string; border: string }> = {
+  Suzerain: { bg: "#273b94", color: "#ffffff", border: "#19286b" },
+  Vassal: { bg: "#d9effd", color: "#0c466e", border: "#6db4e3" },
+  Ally: { bg: "#1e7a3a", color: "#ffffff", border: "#145728" },
+  Friendly: { bg: "#dff3be", color: "#285012", border: "#95c25c" },
+  Neutral: { bg: "#e8e7df", color: "#3d3b34", border: "#bfbdb1" },
+  Suspicion: { bg: "#fae0dc", color: "#78261f", border: "#db978f" },
+  Rival: { bg: "#9c4e1a", color: "#ffffff", border: "#6e350f" },
+  Enemy: { bg: "#c9332b", color: "#ffffff", border: "#8f1f1a" },
+  Unknown: { bg: "#dfe2e7", color: "#434952", border: "#b2b8c2" }
+};
+
 export type CultureStat = {
   id: number;
   name: string;
@@ -285,31 +297,57 @@ export type StateDossier = {
   };
 };
 
+const DOCK_STORAGE_KEY = "ggmg-state-overview-docked";
+const UNIT_CHART_COLORS = ["#4a7ac0", "#c97b36", "#5c9452", "#9e5398", "#c24b4b", "#3c9a9b"];
+
 let activeStateId = 0;
 let activeTab: StateOverviewTab = "main";
 let activeRegionsSubtab: RegionsSubtab = "general";
 let activeRelationFilter = "all";
+let isDocked = readDockedPref();
 const searchQueries: Record<string, string> = {};
+const tableSort: Record<string, { col: number; dir: 1 | -1; type: "text" | "num" }> = {};
 let lastDossier: StateDossier | null = null;
 
-/** Open the comprehensive state overview popup for a living state */
-function open(stateId: number, initialTab?: StateOverviewTab): void {
-  void Icons.retry("goods");
-  const state = pack.states[stateId];
-  if (!stateId || !state || state.removed) {
-    tip(t("Invalid state selected"), false, "error");
+function readDockedPref(): boolean {
+  try {
+    return localStorage.getItem(DOCK_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDockedPref(value: boolean): void {
+  try {
+    localStorage.setItem(DOCK_STORAGE_KEY, value ? "1" : "0");
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+}
+
+function getLivingStates(): State[] {
+  return (pack.states ?? [])
+    .filter((s): s is State => Boolean(s && s.i > 0 && !s.removed))
+    .sort((a, b) => (a.fullName || a.name).localeCompare(b.fullName || b.name));
+}
+
+function openDialogChrome(state: State): void {
+  const root = findEl(dialogId);
+  if (root) root.classList.toggle("so-docked", isDocked);
+
+  if (isDocked) {
+    Dialog.open(dialogId, {
+      title: t("State Information: {{- state}}", { state: state.fullName || state.name }),
+      width: "min(40em, calc(100vw - 24px))",
+      height: Math.max(420, window.innerHeight - 68),
+      maxHeight: Math.max(420, window.innerHeight - 56),
+      resizable: true,
+      rememberPosition: false,
+      position: { my: "right top", at: "right-10 top+56", of: "svg" },
+      onClose: close
+    });
     return;
   }
-
-  if (stateId !== activeStateId) {
-    activeRelationFilter = "all";
-    for (const key of Object.keys(searchQueries)) delete searchQueries[key];
-  }
-  activeStateId = stateId;
-  if (initialTab) activeTab = initialTab;
-
-  renderShell();
-  refresh();
 
   Dialog.open(dialogId, {
     title: t("State Information: {{- state}}", { state: state.fullName || state.name }),
@@ -320,6 +358,48 @@ function open(stateId: number, initialTab?: StateOverviewTab): void {
     position: { my: "center", at: "center", of: "svg" },
     onClose: close
   });
+}
+
+function toggleDock(): void {
+  isDocked = !isDocked;
+  writeDockedPref(isDocked);
+  if (!lastDossier) return;
+  const state = lastDossier.state;
+  renderShell();
+  refresh();
+  openDialogChrome(state);
+}
+
+/** Open the comprehensive state overview popup for a living state */
+function open(stateId: number, initialTab?: StateOverviewTab): void {
+  void Icons.retry("goods");
+  const state = pack.states[stateId];
+  if (!stateId || !state || state.removed) {
+    tip(t("Invalid state selected"), false, "error");
+    return;
+  }
+
+  const stateChanged = stateId !== activeStateId;
+  if (stateChanged) {
+    activeRelationFilter = "all";
+    for (const key of Object.keys(searchQueries)) delete searchQueries[key];
+  }
+  activeStateId = stateId;
+  if (initialTab) activeTab = initialTab;
+
+  const alreadyOpen = Boolean(findEl(dialogId));
+  if (!alreadyOpen) {
+    isDocked = readDockedPref();
+    renderShell();
+    refresh();
+    openDialogChrome(state);
+    return;
+  }
+
+  findEl(dialogId)?.classList.toggle("so-docked", isDocked);
+  refresh();
+  const bodyEl = findEl("stateOverviewBody");
+  if (bodyEl && (stateChanged || initialTab)) bodyEl.scrollTop = 0;
 }
 
 function close(): void {
@@ -350,13 +430,15 @@ function refresh(): void {
   const bodyEl = findEl("stateOverviewBody");
   if (bodyEl) {
     bodyEl.innerHTML = renderActiveTab(dossier);
+    restoreSavedTableSorts();
     triggerStateCoa(dossier.state);
   }
 }
 
 function renderShell(): void {
   Dialog.destroy(dialogId);
-  const html = /* html */ `<div id="${dialogId}" class="dialog stable stateOverviewDialog">
+  const dockedClass = isDocked ? " so-docked" : "";
+  const html = /* html */ `<div id="${dialogId}" class="dialog stable stateOverviewDialog${dockedClass}">
     ${renderStyle()}
     <div id="stateOverviewBanner" class="so-banner"></div>
     <div id="stateOverviewTabs" class="so-tabs" role="tablist"></div>
@@ -367,6 +449,7 @@ function renderShell(): void {
   const root = ensureEl(dialogId);
   root.addEventListener("click", onClick);
   root.addEventListener("input", onInput);
+  root.addEventListener("change", onChange);
 }
 
 function triggerStateCoa(state: State): void {
@@ -380,9 +463,77 @@ function triggerStateCoa(state: State): void {
   }
 }
 
+function applyTableSort(tableEl: HTMLTableElement, col: number, dir: 1 | -1, type: "text" | "num"): void {
+  const tbody = tableEl.tBodies[0];
+  if (!tbody) return;
+  const rows = Array.from(tbody.querySelectorAll<HTMLTableRowElement>("tr[data-search]"));
+  if (!rows.length) return;
+
+  rows.sort((a, b) => {
+    const rawA = a.cells[col]?.dataset.sortVal ?? a.cells[col]?.textContent?.trim() ?? "";
+    const rawB = b.cells[col]?.dataset.sortVal ?? b.cells[col]?.textContent?.trim() ?? "";
+    if (type === "num") {
+      const numA = Number(rawA);
+      const numB = Number(rawB);
+      const aOk = Number.isFinite(numA);
+      const bOk = Number.isFinite(numB);
+      if (aOk && bOk) return (numA - numB) * dir;
+      if (aOk !== bOk) return aOk ? -1 : 1;
+    }
+    return rawA.localeCompare(rawB) * dir;
+  });
+
+  for (const row of rows) tbody.appendChild(row);
+
+  tableEl.querySelectorAll<HTMLElement>("th.so-sortable").forEach(th => {
+    const isCurrent = Number(th.dataset.sortCol) === col;
+    if (isCurrent) {
+      th.dataset.sortDir = dir === 1 ? "asc" : "desc";
+      th.setAttribute("aria-sort", dir === 1 ? "ascending" : "descending");
+    } else {
+      delete th.dataset.sortDir;
+      th.removeAttribute("aria-sort");
+    }
+  });
+}
+
+function restoreSavedTableSorts(): void {
+  const body = findEl("stateOverviewBody");
+  if (!body) return;
+  body.querySelectorAll<HTMLTableElement>("table[data-sort-table]").forEach(tableEl => {
+    const tableId = tableEl.dataset.sortTable;
+    if (!tableId) return;
+    const saved = tableSort[tableId];
+    if (saved) applyTableSort(tableEl, saved.col, saved.dir, saved.type);
+  });
+}
+
+function onChange(event: Event): void {
+  const target = event.target as HTMLElement;
+  if (target.id === "stateOverviewSelect") {
+    const nextId = Number((target as HTMLSelectElement).value);
+    if (nextId && nextId !== activeStateId) open(nextId, activeTab);
+  }
+}
+
 function onClick(event: MouseEvent): void {
   const target = event.target as HTMLElement;
   if (!lastDossier) return;
+
+  const sortTh = target.closest<HTMLElement>("th.so-sortable");
+  if (sortTh) {
+    const tableId = sortTh.dataset.sortTable || "";
+    const col = Number(sortTh.dataset.sortCol || 0);
+    const type = sortTh.dataset.sortType === "num" ? "num" : "text";
+    const tableEl = sortTh.closest<HTMLTableElement>("table");
+    if (tableId && tableEl) {
+      const prev = tableSort[tableId];
+      const dir: 1 | -1 = prev && prev.col === col ? (prev.dir === 1 ? -1 : 1) : type === "num" ? -1 : 1;
+      tableSort[tableId] = { col, dir, type };
+      applyTableSort(tableEl, col, dir, type);
+    }
+    return;
+  }
 
   const tabBtn = target.closest<HTMLElement>("[data-tab]");
   if (tabBtn) {
@@ -422,6 +573,20 @@ function onClick(event: MouseEvent): void {
 
   if (action === "refresh") {
     refresh();
+    return;
+  }
+  if (action === "toggleDock") {
+    toggleDock();
+    return;
+  }
+  if (action === "prevState" || action === "nextState") {
+    const living = getLivingStates();
+    if (living.length > 1) {
+      const idx = living.findIndex(s => s.i === stateId);
+      const offset = action === "nextState" ? 1 : -1;
+      const next = living[(Math.max(0, idx) + offset + living.length) % living.length];
+      if (next) open(next.i, activeTab);
+    }
     return;
   }
   if (action === "openStatesEditor") return void Controllers.StatesEditor.open();
@@ -1187,10 +1352,18 @@ function renderGoodIcon(goodId: number): string {
 // --- Rendering ---
 
 function renderBanner(d: StateDossier): string {
-  const { state } = d;
+  const { state, stateId } = d;
   const color = state.color || "#ccc";
   const form = state.formName || state.form || t("State");
   const areaText = `${si(d.totalArea)} ${getAreaUnit()}`;
+  const living = getLivingStates();
+  const stateOptions = living
+    .map(
+      s => `<option value="${s.i}"${s.i === stateId ? " selected" : ""}>${escapeHtml(s.fullName || s.name)}</option>`
+    )
+    .join("");
+  const navDisabled = living.length <= 1 ? " disabled" : "";
+
   return /* html */ `
     <div class="so-banner-left">
       <span class="so-swatch-lg" style="background: ${escapeHtml(color)}"></span>
@@ -1200,9 +1373,86 @@ function renderBanner(d: StateDossier): string {
       </div>
     </div>
     <div class="so-banner-actions">
+      <div class="so-nav-group">
+        <button type="button" id="stateOverviewPrev" data-action="prevState" data-tip="${t("Previous state")}"${navDisabled}>‹</button>
+        <select id="stateOverviewSelect" class="so-state-select" aria-label="${t("Switch state")}">${stateOptions}</select>
+        <button type="button" id="stateOverviewNext" data-action="nextState" data-tip="${t("Next state")}"${navDisabled}>›</button>
+      </div>
+      <button type="button" id="stateOverviewDock" data-action="toggleDock" aria-pressed="${isDocked}" class="${isDocked ? "pressed" : ""}" data-tip="${isDocked ? t("Switch to floating window") : t("Dock to right side of map")}">${isDocked ? t("Float") : t("Dock")}</button>
       <button type="button" data-action="openStatesEditor" class="icon-flag" data-tip="${t("Open States Editor")}">${t("States Editor")}</button>
       <button type="button" data-action="refresh" class="icon-cw" data-tip="${t("Refresh")}"></button>
     </div>`;
+}
+
+function renderSortTh(
+  tableId: string,
+  col: number,
+  type: "text" | "num",
+  label: string,
+  cls = "",
+  extraAttrs = ""
+): string {
+  const saved = tableSort[tableId];
+  const isActive = saved && saved.col === col;
+  const dirAttr = isActive ? ` data-sort-dir="${saved.dir === 1 ? "asc" : "desc"}"` : "";
+  const ariaSort = isActive ? ` aria-sort="${saved.dir === 1 ? "ascending" : "descending"}"` : "";
+  const classAttr = cls ? `${cls} so-sortable` : "so-sortable";
+  return `<th class="${classAttr}" data-sort-table="${tableId}" data-sort-col="${col}" data-sort-type="${type}"${dirAttr}${ariaSort}${extraAttrs ? ` ${extraAttrs}` : ""}>${label}<span class="so-sort-ind" aria-hidden="true"></span></th>`;
+}
+
+type DonutSlice = { label: string; color: string; value: number; share: number; detail?: string };
+
+function renderDonutChart(title: string, rawSlices: DonutSlice[], centerTop: string, centerSub: string): string {
+  const positive = rawSlices.filter(s => s.share > 0);
+  if (!positive.length) return "";
+
+  const slices =
+    positive.length > 5
+      ? [
+          ...positive.slice(0, 5),
+          {
+            label: t("Other"),
+            color: "#94a3b8",
+            value: positive.slice(5).reduce((s, x) => s + x.value, 0),
+            share: positive.slice(5).reduce((s, x) => s + x.share, 0),
+            detail: `${positive.length - 5} ${t("more")}`
+          }
+        ]
+      : positive;
+
+  const r = 36;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = slices
+    .map(slice => {
+      const seg = (Math.min(100, slice.share) / 100) * circ;
+      const circle = `<circle cx="50" cy="50" r="${r}" fill="none" stroke="${escapeHtml(slice.color)}" stroke-width="14" stroke-dasharray="${seg.toFixed(2)} ${(circ - seg).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 50 50)"><title>${escapeHtml(slice.label)}: ${rn(slice.share, 1)}%</title></circle>`;
+      offset += seg;
+      return circle;
+    })
+    .join("");
+
+  const legend = slices
+    .map(
+      slice => `<div class="so-donut-legend-row">
+        <span class="so-donut-legend-name"><span class="so-swatch" style="background: ${escapeHtml(slice.color)}"></span>${escapeHtml(slice.label)}</span>
+        <span class="so-donut-legend-val">${slice.detail ? `${escapeHtml(slice.detail)} · ` : ""}<b>${rn(slice.share, 1)}%</b></span>
+      </div>`
+    )
+    .join("");
+
+  return `<div class="so-panel so-donut-card">
+    <h4>${escapeHtml(title)}</h4>
+    <div class="so-donut-layout">
+      <svg class="so-donut" viewBox="0 0 100 100" role="img" aria-label="${escapeHtml(title)}">
+        <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--ui-surface-subtle, rgba(128,128,128,0.14))" stroke-width="14" />
+        ${arcs}
+        <text x="50" y="48" text-anchor="middle" class="so-donut-center-val">${escapeHtml(centerTop)}</text>
+        <text x="50" y="61" text-anchor="middle" class="so-donut-center-sub">${escapeHtml(centerSub)}</text>
+      </svg>
+      <div class="so-donut-legend">${legend}</div>
+    </div>
+  </div>`;
 }
 
 function renderTabs(): string {
@@ -1352,12 +1602,12 @@ function renderDemographicsTab(d: StateDossier): string {
         .filter(Boolean)
         .join(" ");
       return `<tr ${rowFilterAttrs("demographics", `${c.name} ${c.type} ${c.parentName}`)}>
-        <td><span class="so-swatch" style="background: ${escapeHtml(c.color)}"></span><b>${escapeHtml(c.name)}</b> ${badges}</td>
-        <td>${escapeHtml(c.type)}</td>
-        <td class="right">${si(c.population)}</td>
-        <td><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, c.share)}%; background: ${escapeHtml(c.color)}"></div></div><span>${rn(c.share, 1)}%</span></div></td>
-        <td class="right">${prevailedText}</td>
-        <td class="right">${c.cells}</td>
+        <td data-sort-val="${escapeHtml(c.name)}"><span class="so-swatch" style="background: ${escapeHtml(c.color)}"></span><b>${escapeHtml(c.name)}</b> ${badges}</td>
+        <td data-sort-val="${escapeHtml(c.type)}">${escapeHtml(c.type)}</td>
+        <td class="right" data-sort-val="${c.population}">${si(c.population)}</td>
+        <td data-sort-val="${c.share}"><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, c.share)}%; background: ${escapeHtml(c.color)}"></div></div><span>${rn(c.share, 1)}%</span></div></td>
+        <td class="right" data-sort-val="${c.prevailedRegions}">${prevailedText}</td>
+        <td class="right" data-sort-val="${c.cells}">${c.cells}</td>
       </tr>`;
     })
     .join("");
@@ -1365,16 +1615,44 @@ function renderDemographicsTab(d: StateDossier): string {
   const religionRows = d.religions
     .map(r => {
       const prevailedText = totalRegions ? `${r.prevailedRegions} / ${totalRegions}` : `${r.prevailedRegions}`;
+      const typeForm = [r.type, r.form].filter(Boolean).join(" · ") || "—";
       return `<tr ${rowFilterAttrs("demographics", `${r.name} ${r.type} ${r.form}`)}>
-        <td><span class="so-swatch" style="background: ${escapeHtml(r.color)}"></span><b>${escapeHtml(r.name)}</b></td>
-        <td>${escapeHtml([r.type, r.form].filter(Boolean).join(" · ") || "—")}</td>
-        <td class="right">${si(r.population)}</td>
-        <td><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, r.share)}%; background: ${escapeHtml(r.color)}"></div></div><span>${rn(r.share, 1)}%</span></div></td>
-        <td class="right">${prevailedText}</td>
-        <td class="right">${r.cells}</td>
+        <td data-sort-val="${escapeHtml(r.name)}"><span class="so-swatch" style="background: ${escapeHtml(r.color)}"></span><b>${escapeHtml(r.name)}</b></td>
+        <td data-sort-val="${escapeHtml(typeForm)}">${escapeHtml(typeForm)}</td>
+        <td class="right" data-sort-val="${r.population}">${si(r.population)}</td>
+        <td data-sort-val="${r.share}"><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, r.share)}%; background: ${escapeHtml(r.color)}"></div></div><span>${rn(r.share, 1)}%</span></div></td>
+        <td class="right" data-sort-val="${r.prevailedRegions}">${prevailedText}</td>
+        <td class="right" data-sort-val="${r.cells}">${r.cells}</td>
       </tr>`;
     })
     .join("");
+
+  const cultureChart = renderDonutChart(
+    t("Cultures Share"),
+    d.cultures.map(c => ({
+      label: c.name,
+      color: c.color,
+      value: c.population,
+      share: c.share,
+      detail: si(c.population)
+    })),
+    String(d.cultures.length),
+    t("cultures")
+  );
+  const religionChart = renderDonutChart(
+    t("Religions Share"),
+    d.religions.map(r => ({
+      label: r.name,
+      color: r.color,
+      value: r.population,
+      share: r.share,
+      detail: si(r.population)
+    })),
+    String(d.religions.length),
+    t("religions")
+  );
+  const chartsHtml =
+    cultureChart || religionChart ? `<div class="so-two-col">${cultureChart}${religionChart}</div>` : "";
 
   return /* html */ `
     <div class="so-cards">
@@ -1384,6 +1662,8 @@ function renderDemographicsTab(d: StateDossier): string {
       ${renderKpiCard(t("Regions (Provinces)"), String(totalRegions), `${d.burgs.length} ${t("burgs")}`)}
     </div>
 
+    ${chartsHtml}
+
     ${renderSearchToolbar("demographics", t("Search cultures or religions..."))}
 
     <div class="so-section" data-filter-group="demographics" data-filter-id="demographics-cultures">
@@ -1392,14 +1672,14 @@ function renderDemographicsTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="demographics-cultures">${d.cultures.length} / ${d.cultures.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="demographics-cultures">
           <thead><tr>
-            <th>${t("Culture")}</th>
-            <th>${t("Type")}</th>
-            <th class="right">${t("Population")}</th>
-            <th>${t("Share")}</th>
-            <th class="right" data-tip="${t("Provinces where this culture holds the largest population")}">${t("Prevailed Regions")}</th>
-            <th class="right">${t("Cells")}</th>
+            ${renderSortTh("demographics-cultures", 0, "text", t("Culture"))}
+            ${renderSortTh("demographics-cultures", 1, "text", t("Type"))}
+            ${renderSortTh("demographics-cultures", 2, "num", t("Population"), "right")}
+            ${renderSortTh("demographics-cultures", 3, "num", t("Share"))}
+            ${renderSortTh("demographics-cultures", 4, "num", t("Prevailed Regions"), "right", `data-tip="${t("Provinces where this culture holds the largest population")}"`)}
+            ${renderSortTh("demographics-cultures", 5, "num", t("Cells"), "right")}
           </tr></thead>
           <tbody>${cultureRows}</tbody>
         </table>
@@ -1413,14 +1693,14 @@ function renderDemographicsTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="demographics-religions">${d.religions.length} / ${d.religions.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="demographics-religions">
           <thead><tr>
-            <th>${t("Religion")}</th>
-            <th>${t("Type / Form")}</th>
-            <th class="right">${t("Population")}</th>
-            <th>${t("Share")}</th>
-            <th class="right" data-tip="${t("Provinces where this religion holds the largest population")}">${t("Prevailed Regions")}</th>
-            <th class="right">${t("Cells")}</th>
+            ${renderSortTh("demographics-religions", 0, "text", t("Religion"))}
+            ${renderSortTh("demographics-religions", 1, "text", t("Type / Form"))}
+            ${renderSortTh("demographics-religions", 2, "num", t("Population"), "right")}
+            ${renderSortTh("demographics-religions", 3, "num", t("Share"))}
+            ${renderSortTh("demographics-religions", 4, "num", t("Prevailed Regions"), "right", `data-tip="${t("Provinces where this religion holds the largest population")}"`)}
+            ${renderSortTh("demographics-religions", 5, "num", t("Cells"), "right")}
           </tr></thead>
           <tbody>${religionRows}</tbody>
         </table>
@@ -1486,12 +1766,12 @@ function renderEconomicTab(d: StateDossier): string {
           ? `${t("Rural")}: ${formatPrice(g.ruralValue)} · ${t("Craft")}: ${formatPrice(g.urbanValue)}`
           : "—";
       return `<tr ${rowFilterAttrs("economic", g.name)}>
-        <td><span class="so-good-label">${renderGoodIcon(g.goodId)}<b>${escapeHtml(g.name)}</b></span></td>
-        <td class="right">${unitsStr}</td>
-        <td class="right">${formatPrice(g.totalValue)}</td>
-        <td>${splitStr}</td>
-        <td class="right positive">${g.exportedValue > 0 ? formatPrice(g.exportedValue) : "—"}</td>
-        <td class="right negative">${g.importedValue > 0 ? formatPrice(g.importedValue) : "—"}</td>
+        <td data-sort-val="${escapeHtml(g.name)}"><span class="so-good-label">${renderGoodIcon(g.goodId)}<b>${escapeHtml(g.name)}</b></span></td>
+        <td class="right" data-sort-val="${g.totalUnits}">${unitsStr}</td>
+        <td class="right" data-sort-val="${g.totalValue}">${formatPrice(g.totalValue)}</td>
+        <td data-sort-val="${g.ruralValue + g.urbanValue}">${splitStr}</td>
+        <td class="right positive" data-sort-val="${g.exportedValue}">${g.exportedValue > 0 ? formatPrice(g.exportedValue) : "—"}</td>
+        <td class="right negative" data-sort-val="${g.importedValue}">${g.importedValue > 0 ? formatPrice(g.importedValue) : "—"}</td>
       </tr>`;
     })
     .join("");
@@ -1516,15 +1796,15 @@ function renderEconomicTab(d: StateDossier): string {
   const partnerRows = partnerEntries
     .map(
       p => `<tr ${rowFilterAttrs("economic", p.name)}>
-        <td><span class="so-swatch" style="background: ${escapeHtml(p.color)}"></span>${
+        <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color)}"></span>${
           p.partnerId > 0
             ? `<button type="button" class="so-link-btn" data-action="inspectState" data-id="${p.partnerId}">${escapeHtml(p.name)}</button>`
             : escapeHtml(p.name)
         }</td>
-        <td class="right positive">${formatPrice(p.exports)}</td>
-        <td class="right negative">${formatPrice(p.imports)}</td>
-        <td class="right ${tone(p.balance)}">${p.balance >= 0 ? "+" : ""}${formatPrice(p.balance)}</td>
-        <td><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${(p.volume / maxVolume) * 100}%; background: var(--header)"></div></div><span>${formatPrice(p.volume)}</span></div></td>
+        <td class="right positive" data-sort-val="${p.exports}">${formatPrice(p.exports)}</td>
+        <td class="right negative" data-sort-val="${p.imports}">${formatPrice(p.imports)}</td>
+        <td class="right ${tone(p.balance)}" data-sort-val="${p.balance}">${p.balance >= 0 ? "+" : ""}${formatPrice(p.balance)}</td>
+        <td data-sort-val="${p.volume}"><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${(p.volume / maxVolume) * 100}%; background: var(--header)"></div></div><span>${formatPrice(p.volume)}</span></div></td>
       </tr>`
     )
     .join("");
@@ -1541,14 +1821,15 @@ function renderEconomicTab(d: StateDossier): string {
         .slice(0, 3)
         .map(([gId, mg]) => `${Goods.get(+gId)?.name ?? `#${gId}`} (${rn(mg.stock, 1)})`)
         .join(", ");
-      const marginRate = rn(Markets.getMarginRate(m) * 100, 1);
+      const marginRaw = Markets.getMarginRate(m) * 100;
+      const marginRate = rn(marginRaw, 1);
       return `<tr ${rowFilterAttrs("economic", `${mName} ${center?.name || ""} ${topGoods}`)}>
-        <td><span class="so-swatch" style="background: ${escapeHtml(m.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openMarket" data-id="${m.i}">${escapeHtml(mName)}</button></td>
-        <td>${center?.name ? escapeHtml(center.name) : "—"}</td>
-        <td class="right">${marginRate}%</td>
-        <td class="right">${m.rural ? formatPrice(m.rural.earned) : "—"}</td>
-        <td class="right">${stocked.length}</td>
-        <td>${escapeHtml(topGoods) || "—"}</td>
+        <td data-sort-val="${escapeHtml(mName)}"><span class="so-swatch" style="background: ${escapeHtml(m.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openMarket" data-id="${m.i}">${escapeHtml(mName)}</button></td>
+        <td data-sort-val="${escapeHtml(center?.name || "")}">${center?.name ? escapeHtml(center.name) : "—"}</td>
+        <td class="right" data-sort-val="${marginRaw}">${marginRate}%</td>
+        <td class="right" data-sort-val="${m.rural ? m.rural.earned : -1}">${m.rural ? formatPrice(m.rural.earned) : "—"}</td>
+        <td class="right" data-sort-val="${stocked.length}">${stocked.length}</td>
+        <td data-sort-val="${escapeHtml(topGoods)}">${escapeHtml(topGoods) || "—"}</td>
       </tr>`;
     })
     .join("");
@@ -1628,14 +1909,14 @@ function renderEconomicTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="economic-goods">${d.stateGoods.length} / ${d.stateGoods.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="economic-goods">
           <thead><tr>
-            <th>${t("Good")}</th>
-            <th class="right">${t("Units")}</th>
-            <th class="right">${t("Output Value")}</th>
-            <th>${t("Rural vs Craft")}</th>
-            <th class="right">${t("Exports")}</th>
-            <th class="right">${t("Imports")}</th>
+            ${renderSortTh("economic-goods", 0, "text", t("Good"))}
+            ${renderSortTh("economic-goods", 1, "num", t("Units"), "right")}
+            ${renderSortTh("economic-goods", 2, "num", t("Output Value"), "right")}
+            ${renderSortTh("economic-goods", 3, "num", t("Rural vs Craft"))}
+            ${renderSortTh("economic-goods", 4, "num", t("Exports"), "right")}
+            ${renderSortTh("economic-goods", 5, "num", t("Imports"), "right")}
           </tr></thead>
           <tbody>${goodsRows || `<tr><td colspan="6" class="so-muted">${t("No goods data available")}</td></tr>`}</tbody>
         </table>
@@ -1650,13 +1931,13 @@ function renderEconomicTab(d: StateDossier): string {
           <span class="so-count" data-filter-count="economic-partners">${partnerEntries.length} / ${partnerEntries.length}</span>
         </div>
         <div class="so-table-wrap">
-          <table class="so-table">
+          <table class="so-table" data-sort-table="economic-partners">
             <thead><tr>
-              <th>${t("Partner")}</th>
-              <th class="right">${t("Exports")}</th>
-              <th class="right">${t("Imports")}</th>
-              <th class="right">${t("Balance")}</th>
-              <th>${t("Volume")}</th>
+              ${renderSortTh("economic-partners", 0, "text", t("Partner"))}
+              ${renderSortTh("economic-partners", 1, "num", t("Exports"), "right")}
+              ${renderSortTh("economic-partners", 2, "num", t("Imports"), "right")}
+              ${renderSortTh("economic-partners", 3, "num", t("Balance"), "right")}
+              ${renderSortTh("economic-partners", 4, "num", t("Volume"))}
             </tr></thead>
             <tbody>${partnerRows || `<tr><td colspan="5" class="so-muted">${t("No foreign trade recorded")}</td></tr>`}</tbody>
           </table>
@@ -1670,14 +1951,14 @@ function renderEconomicTab(d: StateDossier): string {
           <span class="so-count" data-filter-count="economic-markets">${d.markets.length} / ${d.markets.length}</span>
         </div>
         <div class="so-table-wrap">
-          <table class="so-table">
+          <table class="so-table" data-sort-table="economic-markets">
             <thead><tr>
-              <th>${t("Market")}</th>
-              <th>${t("Center")}</th>
-              <th class="right">${t("Margin")}</th>
-              <th class="right">${t("Rural Sales")}</th>
-              <th class="right">${t("Goods")}</th>
-              <th>${t("Top Stock")}</th>
+              ${renderSortTh("economic-markets", 0, "text", t("Market"))}
+              ${renderSortTh("economic-markets", 1, "text", t("Center"))}
+              ${renderSortTh("economic-markets", 2, "num", t("Margin"), "right")}
+              ${renderSortTh("economic-markets", 3, "num", t("Rural Sales"), "right")}
+              ${renderSortTh("economic-markets", 4, "num", t("Goods"), "right")}
+              ${renderSortTh("economic-markets", 5, "text", t("Top Stock"))}
             </tr></thead>
             <tbody>${marketRows || `<tr><td colspan="6" class="so-muted">${t("No markets centered in this state")}</td></tr>`}</tbody>
           </table>
@@ -1728,11 +2009,12 @@ function getProvinceMetrics(d: StateDossier, p: Province): { area: number; popul
 
 function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "burgs">): string {
   const unit = getAreaUnit();
+  const tableId = `regions-provinces-${mode}`;
   let headerCols = "";
   const rowsHtml = d.provinces
     .map(p => {
       const cap = p.burg ? pack.burgs?.[p.burg] : undefined;
-      const capName = cap && !cap.removed ? cap.name : "";
+      const capName = cap && !cap.removed ? cap.name || "" : "";
       const metrics = getProvinceMetrics(d, p);
       const pop = metrics.population;
       const area = rn(metrics.area);
@@ -1744,37 +2026,39 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
       if (mode === "general") {
         const searchTerms = `${p.name} ${p.formName || ""} ${capName} ${Tags.format(p.tags)}`;
         return `<tr ${rowFilterAttrs("regions", searchTerms)}>
-          <td><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
-          <td>${escapeHtml(p.formName || "—")}</td>
-          <td>${capName ? escapeHtml(capName) : "—"}</td>
-          <td class="right">${burgsCount}</td>
-          <td class="right">${si(area)} ${unit}</td>
-          <td class="right">${si(pop)}</td>
-          <td class="right">${acc?.prosperity != null ? `${rn(acc.prosperity * 100)}%` : "—"}</td>
-          <td class="right">${stab ? `${rn(stab.stability * 100)}%` : "—"}</td>
+          <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
+          <td data-sort-val="${escapeHtml(p.formName || "")}">${escapeHtml(p.formName || "—")}</td>
+          <td data-sort-val="${escapeHtml(capName)}">${capName ? escapeHtml(capName) : "—"}</td>
+          <td class="right" data-sort-val="${burgsCount}">${burgsCount}</td>
+          <td class="right" data-sort-val="${area}">${si(area)} ${unit}</td>
+          <td class="right" data-sort-val="${pop}">${si(pop)}</td>
+          <td class="right" data-sort-val="${acc?.prosperity ?? -1}">${acc?.prosperity != null ? `${rn(acc.prosperity * 100)}%` : "—"}</td>
+          <td class="right" data-sort-val="${stab ? stab.stability : -1}">${stab ? `${rn(stab.stability * 100)}%` : "—"}</td>
         </tr>`;
       }
 
       if (mode === "economy") {
         const taxes = acc ? acc.taxes.salesTax + acc.taxes.tariffs + acc.taxes.pollTax + acc.taxes.marketFees : null;
         return `<tr ${rowFilterAttrs("regions", `${p.name} ${capName}`)}>
-          <td><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
-          <td class="right">${si(pop)}</td>
-          <td class="right">${acc?.prosperity != null ? `${rn(acc.prosperity * 100)}%` : "—"}</td>
-          <td class="right">${corr !== null ? `${rn(corr)}%` : "—"}</td>
-          <td class="right">${stab ? `${rn(stab.stability * 100)}%` : "—"}</td>
-          <td class="right">${acc ? formatPrice(acc.product) : "—"}</td>
-          <td class="right">${acc ? formatPrice(acc.wealth) : "—"}</td>
-          <td class="right">${acc ? formatPrice(acc.rural) : "—"}</td>
-          <td class="right">${acc ? formatPrice(acc.manufacturing) : "—"}</td>
-          <td class="right">${acc ? formatPrice(acc.trade) : "—"}</td>
-          <td class="right">${taxes !== null ? formatPrice(taxes) : "—"}</td>
-          <td class="right">${acc ? formatPrice(acc.spent) : "—"}</td>
+          <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
+          <td class="right" data-sort-val="${pop}">${si(pop)}</td>
+          <td class="right" data-sort-val="${acc?.prosperity ?? -1}">${acc?.prosperity != null ? `${rn(acc.prosperity * 100)}%` : "—"}</td>
+          <td class="right" data-sort-val="${corr ?? -1}">${corr !== null ? `${rn(corr)}%` : "—"}</td>
+          <td class="right" data-sort-val="${stab ? stab.stability : -1}">${stab ? `${rn(stab.stability * 100)}%` : "—"}</td>
+          <td class="right" data-sort-val="${acc ? acc.product : -1}">${acc ? formatPrice(acc.product) : "—"}</td>
+          <td class="right" data-sort-val="${acc ? acc.wealth : -1}">${acc ? formatPrice(acc.wealth) : "—"}</td>
+          <td class="right" data-sort-val="${acc ? acc.rural : -1}">${acc ? formatPrice(acc.rural) : "—"}</td>
+          <td class="right" data-sort-val="${acc ? acc.manufacturing : -1}">${acc ? formatPrice(acc.manufacturing) : "—"}</td>
+          <td class="right" data-sort-val="${acc ? acc.trade : -1}">${acc ? formatPrice(acc.trade) : "—"}</td>
+          <td class="right" data-sort-val="${taxes ?? -1}">${taxes !== null ? formatPrice(taxes) : "—"}</td>
+          <td class="right" data-sort-val="${acc ? acc.spent : -1}">${acc ? formatPrice(acc.spent) : "—"}</td>
         </tr>`;
       }
 
       if (mode === "goods") {
         const summary = collectProvinceGoodSummary(p, d.provinceCellGoods);
+        const ruralItems = summary.items.filter(i => i.ruralUnits > 0 || i.ruralValue > 0).slice(0, 3);
+        const craftItems = summary.items.filter(i => i.urbanUnits > 0 || i.urbanValue > 0).slice(0, 3);
         const renderGoodChips = (list: ProvinceGoodSummary["items"], scope: "rural" | "urban"): string =>
           list.length
             ? list
@@ -1785,14 +2069,8 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
                 })
                 .join(", ")
             : "—";
-        const ruralHtml = renderGoodChips(
-          summary.items.filter(i => i.ruralUnits > 0 || i.ruralValue > 0).slice(0, 3),
-          "rural"
-        );
-        const craftHtml = renderGoodChips(
-          summary.items.filter(i => i.urbanUnits > 0 || i.urbanValue > 0).slice(0, 3),
-          "urban"
-        );
+        const ruralHtml = renderGoodChips(ruralItems, "rural");
+        const craftHtml = renderGoodChips(craftItems, "urban");
         const depositsText =
           summary.items
             .filter(i => i.depositCells > 0)
@@ -1801,14 +2079,14 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
             .join(", ") || "—";
         const allNames = summary.items.map(i => i.name).join(" ");
         return `<tr ${rowFilterAttrs("regions", `${p.name} ${allNames}`)}>
-          <td><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
-          <td class="right">${burgsCount}</td>
-          <td class="right">${summary.items.length}</td>
-          <td class="right">${summary.totalUnits > 0 ? rn(summary.totalUnits, 1) : "—"}</td>
-          <td class="right">${summary.totalValue > 0 ? formatPrice(summary.totalValue) : "—"}</td>
-          <td>${ruralHtml}</td>
-          <td>${craftHtml}</td>
-          <td>${escapeHtml(depositsText)}</td>
+          <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
+          <td class="right" data-sort-val="${burgsCount}">${burgsCount}</td>
+          <td class="right" data-sort-val="${summary.items.length}">${summary.items.length}</td>
+          <td class="right" data-sort-val="${summary.totalUnits}">${summary.totalUnits > 0 ? rn(summary.totalUnits, 1) : "—"}</td>
+          <td class="right" data-sort-val="${summary.totalValue}">${summary.totalValue > 0 ? formatPrice(summary.totalValue) : "—"}</td>
+          <td data-sort-val="${escapeHtml(ruralItems.map(i => i.name).join(", "))}">${ruralHtml}</td>
+          <td data-sort-val="${escapeHtml(craftItems.map(i => i.name).join(", "))}">${craftHtml}</td>
+          <td data-sort-val="${escapeHtml(depositsText === "—" ? "" : depositsText)}">${escapeHtml(depositsText)}</td>
         </tr>`;
       }
 
@@ -1835,25 +2113,25 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
             .join(", ")
         : "";
       return `<tr ${rowFilterAttrs("regions", `${p.name} ${partners} ${topGoods}`)}>
-        <td><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
-        <td class="right positive">${pTrade ? formatPrice(pTrade.exports) : "—"}</td>
-        <td class="right negative">${pTrade ? formatPrice(pTrade.imports) : "—"}</td>
-        <td class="right ${pTrade ? tone(balance) : ""}">${pTrade ? `${balance >= 0 ? "+" : ""}${formatPrice(balance)}` : "—"}</td>
-        <td class="right">${acc ? formatPrice(acc.trade) : "—"}</td>
-        <td>${escapeHtml(partners) || "—"}</td>
-        <td>${escapeHtml(topGoods) || "—"}</td>
+        <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
+        <td class="right positive" data-sort-val="${pTrade ? pTrade.exports : -1}">${pTrade ? formatPrice(pTrade.exports) : "—"}</td>
+        <td class="right negative" data-sort-val="${pTrade ? pTrade.imports : -1}">${pTrade ? formatPrice(pTrade.imports) : "—"}</td>
+        <td class="right ${pTrade ? tone(balance) : ""}" data-sort-val="${pTrade ? balance : -Infinity}">${pTrade ? `${balance >= 0 ? "+" : ""}${formatPrice(balance)}` : "—"}</td>
+        <td class="right" data-sort-val="${acc ? acc.trade : -1}">${acc ? formatPrice(acc.trade) : "—"}</td>
+        <td data-sort-val="${escapeHtml(partners)}">${escapeHtml(partners) || "—"}</td>
+        <td data-sort-val="${escapeHtml(topGoods)}">${escapeHtml(topGoods) || "—"}</td>
       </tr>`;
     })
     .join("");
 
   if (mode === "general") {
-    headerCols = `<th>${t("Province")}</th><th>${t("Form")}</th><th>${t("Capital")}</th><th class="right">${t("Burgs")}</th><th class="right">${t("Area")}</th><th class="right">${t("Population")}</th><th class="right">${t("Prosperity")}</th><th class="right">${t("Stability")}</th>`;
+    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "text", t("Form"))}${renderSortTh(tableId, 2, "text", t("Capital"))}${renderSortTh(tableId, 3, "num", t("Burgs"), "right")}${renderSortTh(tableId, 4, "num", t("Area"), "right")}${renderSortTh(tableId, 5, "num", t("Population"), "right")}${renderSortTh(tableId, 6, "num", t("Prosperity"), "right")}${renderSortTh(tableId, 7, "num", t("Stability"), "right")}`;
   } else if (mode === "economy") {
-    headerCols = `<th>${t("Province")}</th><th class="right">${t("Population")}</th><th class="right">${t("Prosperity")}</th><th class="right">${t("Corruption")}</th><th class="right">${t("Stability")}</th><th class="right">${t("GDP")}</th><th class="right">${t("Wealth")}</th><th class="right">${t("Rural")}</th><th class="right">${t("Craft")}</th><th class="right">${t("Margin")}</th><th class="right">${t("Taxes")}</th><th class="right">${t("Orders")}</th>`;
+    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Population"), "right")}${renderSortTh(tableId, 2, "num", t("Prosperity"), "right")}${renderSortTh(tableId, 3, "num", t("Corruption"), "right")}${renderSortTh(tableId, 4, "num", t("Stability"), "right")}${renderSortTh(tableId, 5, "num", t("GDP"), "right")}${renderSortTh(tableId, 6, "num", t("Wealth"), "right")}${renderSortTh(tableId, 7, "num", t("Rural"), "right")}${renderSortTh(tableId, 8, "num", t("Craft"), "right")}${renderSortTh(tableId, 9, "num", t("Margin"), "right")}${renderSortTh(tableId, 10, "num", t("Taxes"), "right")}${renderSortTh(tableId, 11, "num", t("Orders"), "right")}`;
   } else if (mode === "goods") {
-    headerCols = `<th>${t("Province")}</th><th class="right">${t("Burgs")}</th><th class="right">${t("Goods")}</th><th class="right">${t("Units")}</th><th class="right">${t("Output")}</th><th>${t("Rural Goods")}</th><th>${t("Crafted Goods")}</th><th>${t("Deposits")}</th>`;
+    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Burgs"), "right")}${renderSortTh(tableId, 2, "num", t("Goods"), "right")}${renderSortTh(tableId, 3, "num", t("Units"), "right")}${renderSortTh(tableId, 4, "num", t("Output"), "right")}${renderSortTh(tableId, 5, "text", t("Rural Goods"))}${renderSortTh(tableId, 6, "text", t("Crafted Goods"))}${renderSortTh(tableId, 7, "text", t("Deposits"))}`;
   } else {
-    headerCols = `<th>${t("Province")}</th><th class="right">${t("Exports")}</th><th class="right">${t("Imports")}</th><th class="right">${t("Balance")}</th><th class="right">${t("Margin")}</th><th>${t("Top Partners")}</th><th>${t("Traded Goods")}</th>`;
+    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Exports"), "right")}${renderSortTh(tableId, 2, "num", t("Imports"), "right")}${renderSortTh(tableId, 3, "num", t("Balance"), "right")}${renderSortTh(tableId, 4, "num", t("Margin"), "right")}${renderSortTh(tableId, 5, "text", t("Top Partners"))}${renderSortTh(tableId, 6, "text", t("Traded Goods"))}`;
   }
 
   return `<div class="so-section" data-filter-group="regions" data-filter-id="regions-provinces">
@@ -1862,7 +2140,7 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
       <span class="so-count" data-filter-count="regions-provinces">${d.provinces.length} / ${d.provinces.length}</span>
     </div>
     <div class="so-table-wrap">
-      <table class="so-table">
+      <table class="so-table" data-sort-table="${tableId}">
         <thead><tr>${headerCols}</tr></thead>
         <tbody>${rowsHtml || `<tr><td colspan="12" class="so-muted">${t("This state has no provinces")}</td></tr>`}</tbody>
       </table>
@@ -1885,7 +2163,7 @@ function renderBurgsSubtab(d: StateDossier): string {
       const featureBadges = b.features.map(f => `<span class="so-badge">${escapeHtml(f)}</span>`).join(" ");
       const terms = `${b.name} ${b.provinceName} ${b.group} ${b.marketName} ${industryNames} ${b.features.join(" ")}`;
       return `<tr ${rowFilterAttrs("regions", terms)}>
-        <td>
+        <td data-sort-val="${escapeHtml(b.name)}">
           <div class="so-burg-cell">
             <button type="button" class="so-link-btn" data-action="zoomPoint" data-x="${b.x}" data-y="${b.y}" data-scale="8"><b>${escapeHtml(b.name)}</b></button>
             <button type="button" class="so-mini-btn icon-pencil" data-action="openBurgEditor" data-id="${b.id}" data-tip="${t("Edit Burg")}"></button>
@@ -1893,15 +2171,15 @@ function renderBurgsSubtab(d: StateDossier): string {
           </div>
           ${featureBadges ? `<div class="so-burg-badges">${featureBadges}</div>` : ""}
         </td>
-        <td>${escapeHtml(b.provinceName || "—")}</td>
-        <td>${escapeHtml(b.group || "—")}</td>
-        <td class="right">${si(b.population)}</td>
-        <td>${b.marketId ? `<button type="button" class="so-link-btn" data-action="openMarket" data-id="${b.marketId}">${escapeHtml(b.marketName)}</button>` : "—"}</td>
-        <td>${industryHtml}</td>
-        <td class="right">${b.product > 0 ? formatPrice(b.product) : "—"}</td>
-        <td class="right positive">${b.tradeSales > 0 ? formatPrice(b.tradeSales) : "—"}</td>
-        <td class="right negative">${b.tradePurchases > 0 ? formatPrice(b.tradePurchases) : "—"}</td>
-        <td class="right">${b.prosperity !== null ? `${rn(b.prosperity * 100)}%` : "—"}</td>
+        <td data-sort-val="${escapeHtml(b.provinceName || "")}">${escapeHtml(b.provinceName || "—")}</td>
+        <td data-sort-val="${escapeHtml(b.group || "")}">${escapeHtml(b.group || "—")}</td>
+        <td class="right" data-sort-val="${b.population}">${si(b.population)}</td>
+        <td data-sort-val="${escapeHtml(b.marketName || "")}">${b.marketId ? `<button type="button" class="so-link-btn" data-action="openMarket" data-id="${b.marketId}">${escapeHtml(b.marketName)}</button>` : "—"}</td>
+        <td data-sort-val="${escapeHtml(industryNames)}">${industryHtml}</td>
+        <td class="right" data-sort-val="${b.product}">${b.product > 0 ? formatPrice(b.product) : "—"}</td>
+        <td class="right positive" data-sort-val="${b.tradeSales}">${b.tradeSales > 0 ? formatPrice(b.tradeSales) : "—"}</td>
+        <td class="right negative" data-sort-val="${b.tradePurchases}">${b.tradePurchases > 0 ? formatPrice(b.tradePurchases) : "—"}</td>
+        <td class="right" data-sort-val="${b.prosperity ?? -1}">${b.prosperity !== null ? `${rn(b.prosperity * 100)}%` : "—"}</td>
       </tr>`;
     })
     .join("");
@@ -1912,18 +2190,18 @@ function renderBurgsSubtab(d: StateDossier): string {
       <span class="so-count" data-filter-count="regions-burgs">${d.burgs.length} / ${d.burgs.length}</span>
     </div>
     <div class="so-table-wrap">
-      <table class="so-table">
+      <table class="so-table" data-sort-table="regions-burgs">
         <thead><tr>
-          <th>${t("Burg")}</th>
-          <th>${t("Province")}</th>
-          <th>${t("Tier / Type")}</th>
-          <th class="right">${t("Population")}</th>
-          <th>${t("Market")}</th>
-          <th>${t("Industry & Goods")}</th>
-          <th class="right">${t("Product")}</th>
-          <th class="right">${t("Sales")}</th>
-          <th class="right">${t("Purchases")}</th>
-          <th class="right">${t("Prosperity")}</th>
+          ${renderSortTh("regions-burgs", 0, "text", t("Burg"))}
+          ${renderSortTh("regions-burgs", 1, "text", t("Province"))}
+          ${renderSortTh("regions-burgs", 2, "text", t("Tier / Type"))}
+          ${renderSortTh("regions-burgs", 3, "num", t("Population"), "right")}
+          ${renderSortTh("regions-burgs", 4, "text", t("Market"))}
+          ${renderSortTh("regions-burgs", 5, "text", t("Industry & Goods"))}
+          ${renderSortTh("regions-burgs", 6, "num", t("Product"), "right")}
+          ${renderSortTh("regions-burgs", 7, "num", t("Sales"), "right")}
+          ${renderSortTh("regions-burgs", 8, "num", t("Purchases"), "right")}
+          ${renderSortTh("regions-burgs", 9, "num", t("Prosperity"), "right")}
         </tr></thead>
         <tbody>${rowsHtml || `<tr><td colspan="10" class="so-muted">${t("This state has no burgs")}</td></tr>`}</tbody>
       </table>
@@ -1963,11 +2241,11 @@ function renderGeographicalTab(d: StateDossier): string {
   const biomeRows = geography.biomes
     .map(
       b => `<tr ${rowFilterAttrs("geographical", b.name)}>
-        <td><span class="so-swatch" style="background: ${escapeHtml(b.color)}"></span><b>${escapeHtml(b.name)}</b></td>
-        <td class="right">${b.cells}</td>
-        <td class="right">${si(b.area)} ${areaUnit}</td>
-        <td><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, b.share)}%; background: ${escapeHtml(b.color)}"></div></div><span>${rn(b.share, 1)}%</span></div></td>
-        <td class="right">${b.habitability}%</td>
+        <td data-sort-val="${escapeHtml(b.name)}"><span class="so-swatch" style="background: ${escapeHtml(b.color)}"></span><b>${escapeHtml(b.name)}</b></td>
+        <td class="right" data-sort-val="${b.cells}">${b.cells}</td>
+        <td class="right" data-sort-val="${b.area}">${si(b.area)} ${areaUnit}</td>
+        <td data-sort-val="${b.share}"><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, b.share)}%; background: ${escapeHtml(b.color)}"></div></div><span>${rn(b.share, 1)}%</span></div></td>
+        <td class="right" data-sort-val="${b.habitability}">${b.habitability}%</td>
       </tr>`
     )
     .join("");
@@ -1975,15 +2253,46 @@ function renderGeographicalTab(d: StateDossier): string {
   const riverRows = geography.rivers
     .map(
       r => `<tr ${rowFilterAttrs("geographical", `${r.name} ${r.type}`)}>
-        <td><button type="button" class="so-link-btn" data-action="openRiver" data-id="${r.id}"><b>${escapeHtml(r.name)}</b></button></td>
-        <td>${escapeHtml(r.type || "—")}</td>
-        <td class="right">${getDistance(r.length)}</td>
-        <td class="right">${rn(r.discharge)} m³/s</td>
-        <td class="right">${rn(r.width, 2)}</td>
-        <td class="right">${r.cellsInState}</td>
+        <td data-sort-val="${escapeHtml(r.name)}"><button type="button" class="so-link-btn" data-action="openRiver" data-id="${r.id}"><b>${escapeHtml(r.name)}</b></button></td>
+        <td data-sort-val="${escapeHtml(r.type || "")}">${escapeHtml(r.type || "—")}</td>
+        <td class="right" data-sort-val="${r.length}">${getDistance(r.length)}</td>
+        <td class="right" data-sort-val="${r.discharge}">${rn(r.discharge)} m³/s</td>
+        <td class="right" data-sort-val="${r.width}">${rn(r.width, 2)}</td>
+        <td class="right" data-sort-val="${r.cellsInState}">${r.cellsInState}</td>
       </tr>`
     )
     .join("");
+
+  const biomeChart = renderDonutChart(
+    t("Biome Coverage"),
+    geography.biomes.map(b => ({
+      label: b.name,
+      color: b.color,
+      value: b.area,
+      share: b.share,
+      detail: `${si(b.area)} ${areaUnit}`
+    })),
+    String(geography.biomes.length),
+    t("biomes")
+  );
+  const lowlandShare = Math.max(0, 100 - geography.highlandShare - geography.mountainShare);
+  const terrainProfile = `<div class="so-panel">
+    <h4>${t("Terrain & Relief Profile")}</h4>
+    <div class="so-living-label"><span>${t("Lowlands / Plains")} vs ${t("Highlands")} vs ${t("Mountains")}</span></div>
+    <div class="so-stack">
+      <div style="width: ${lowlandShare}%; background: #6aa05a" data-tip="${t("Lowlands")}: ${rn(lowlandShare, 1)}%"></div>
+      <div style="width: ${geography.highlandShare}%; background: #c59b49" data-tip="${t("Highlands")}: ${rn(geography.highlandShare, 1)}%"></div>
+      <div style="width: ${geography.mountainShare}%; background: #8f6254" data-tip="${t("Mountains")}: ${rn(geography.mountainShare, 1)}%"></div>
+    </div>
+    <div class="so-legend" style="margin-bottom: 0.4em">
+      <span><i class="so-swatch" style="background:#6aa05a"></i>${t("Lowlands")}: ${rn(lowlandShare, 1)}%</span>
+      <span><i class="so-swatch" style="background:#c59b49"></i>${t("Highlands")}: ${rn(geography.highlandShare, 1)}%</span>
+      <span><i class="so-swatch" style="background:#8f6254"></i>${t("Mountains")}: ${rn(geography.mountainShare, 1)}%</span>
+    </div>
+    <div class="so-kv"><span>${t("Elevation Range")}</span><b>${elevNote}</b></div>
+    <div class="so-kv"><span>${t("Climate Range")}</span><b>${tempNote}</b></div>
+    <div class="so-kv"><span>${t("Coastline & Ports")}</span><b>${coastVal} · ${coastNote}</b></div>
+  </div>`;
 
   return /* html */ `
     <div class="so-cards">
@@ -1995,6 +2304,8 @@ function renderGeographicalTab(d: StateDossier): string {
       ${renderKpiCard(t("Relief & Rivers"), `${geography.rivers.length} ${t("rivers")}`, `${t("Highlands")}: ${rn(geography.highlandShare, 1)}% · ${t("Mountains")}: ${rn(geography.mountainShare, 1)}%`)}
     </div>
 
+    <div class="so-two-col">${biomeChart}${terrainProfile}</div>
+
     ${renderSearchToolbar("geographical", t("Filter biomes or rivers..."))}
 
     <div class="so-section" data-filter-group="geographical" data-filter-id="geo-biomes">
@@ -2003,13 +2314,13 @@ function renderGeographicalTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="geo-biomes">${geography.biomes.length} / ${geography.biomes.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="geo-biomes">
           <thead><tr>
-            <th>${t("Biome")}</th>
-            <th class="right">${t("Cells")}</th>
-            <th class="right">${t("Area")}</th>
-            <th>${t("Share")}</th>
-            <th class="right">${t("Habitability")}</th>
+            ${renderSortTh("geo-biomes", 0, "text", t("Biome"))}
+            ${renderSortTh("geo-biomes", 1, "num", t("Cells"), "right")}
+            ${renderSortTh("geo-biomes", 2, "num", t("Area"), "right")}
+            ${renderSortTh("geo-biomes", 3, "num", t("Share"))}
+            ${renderSortTh("geo-biomes", 4, "num", t("Habitability"), "right")}
           </tr></thead>
           <tbody>${biomeRows || `<tr><td colspan="5" class="so-muted">${t("No biome data available")}</td></tr>`}</tbody>
         </table>
@@ -2023,14 +2334,14 @@ function renderGeographicalTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="geo-rivers">${geography.rivers.length} / ${geography.rivers.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="geo-rivers">
           <thead><tr>
-            <th>${t("River")}</th>
-            <th>${t("Type")}</th>
-            <th class="right">${t("Total Length")}</th>
-            <th class="right">${t("Discharge")}</th>
-            <th class="right">${t("Width")}</th>
-            <th class="right">${t("Cells in State")}</th>
+            ${renderSortTh("geo-rivers", 0, "text", t("River"))}
+            ${renderSortTh("geo-rivers", 1, "text", t("Type"))}
+            ${renderSortTh("geo-rivers", 2, "num", t("Total Length"), "right")}
+            ${renderSortTh("geo-rivers", 3, "num", t("Discharge"), "right")}
+            ${renderSortTh("geo-rivers", 4, "num", t("Width"), "right")}
+            ${renderSortTh("geo-rivers", 5, "num", t("Cells in State"), "right")}
           </tr></thead>
           <tbody>${riverRows || `<tr><td colspan="6" class="so-muted">${t("No major rivers cross this state")}</td></tr>`}</tbody>
         </table>
@@ -2052,7 +2363,8 @@ function renderDiplomacyTab(d: StateDossier): string {
     `<button type="button" class="so-rel-pill ${activeRelationFilter === "all" ? "active" : ""}" data-rel-filter="all">${t("All")} (${d.diplomacy.rows.length})</button>`,
     ...relOrder.map(rel => {
       const count = d.diplomacy.counts.get(rel) || 0;
-      const color = RELATIONS[rel]?.color || "#e0e0e0";
+      const badge = RELATION_BADGE_STYLES[rel];
+      const color = badge?.bg || RELATIONS[rel]?.color || "#e0e0e0";
       return `<button type="button" class="so-rel-pill ${activeRelationFilter === rel ? "active" : ""}" data-rel-filter="${escapeHtml(rel)}" style="border-left: 4px solid ${escapeHtml(color)}">${escapeHtml(RELATIONS[rel]?.label || rel)} (${count})</button>`;
     })
   ].join("");
@@ -2060,13 +2372,18 @@ function renderDiplomacyTab(d: StateDossier): string {
   const rowsHtml = d.diplomacy.rows
     .map(row => {
       const kinText = kinshipLabel(row.kinship);
+      const relPriority = RELATION_PRIORITY[row.relation] ?? 99;
+      const badge = RELATION_BADGE_STYLES[row.relation];
+      const badgeStyle = badge
+        ? `background: ${badge.bg}; color: ${badge.color}; border-color: ${badge.border}`
+        : `background: ${escapeHtml(row.relationColor)}`;
       return `<tr ${rowFilterAttrs("diplomacy", `${row.fullName} ${row.form} ${row.relation} ${kinText}`, row.relation)}>
-        <td><span class="so-swatch" style="background: ${escapeHtml(row.color)}"></span><button type="button" class="so-link-btn" data-action="inspectState" data-id="${row.stateId}">${escapeHtml(row.fullName)}</button></td>
-        <td><span class="so-rel-badge" style="background: ${escapeHtml(row.relationColor)}">${escapeHtml(RELATIONS[row.relation]?.label || row.relation)}</span></td>
-        <td><span class="so-badge ${row.kinship >= 0 ? "accent" : ""}">${escapeHtml(kinText)}</span></td>
-        <td class="right">${si(row.population)}</td>
-        <td class="right">${row.gdp !== null ? formatPrice(row.gdp) : "—"}</td>
-        <td class="right">${si(row.troops)}</td>
+        <td data-sort-val="${escapeHtml(row.fullName)}"><span class="so-swatch" style="background: ${escapeHtml(row.color)}"></span><button type="button" class="so-link-btn" data-action="inspectState" data-id="${row.stateId}">${escapeHtml(row.fullName)}</button></td>
+        <td data-sort-val="${relPriority}"><span class="so-rel-badge" style="${badgeStyle}">${escapeHtml(RELATIONS[row.relation]?.label || row.relation)}</span></td>
+        <td data-sort-val="${row.kinship}"><span class="so-badge ${row.kinship >= 0 ? "accent" : ""}">${escapeHtml(kinText)}</span></td>
+        <td class="right" data-sort-val="${row.population}">${si(row.population)}</td>
+        <td class="right" data-sort-val="${row.gdp ?? -1}">${row.gdp !== null ? formatPrice(row.gdp) : "—"}</td>
+        <td class="right" data-sort-val="${row.troops}">${si(row.troops)}</td>
       </tr>`;
     })
     .join("");
@@ -2084,14 +2401,14 @@ function renderDiplomacyTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="diplomacy-list">${visibleInitial} / ${d.diplomacy.rows.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="diplomacy-list">
           <thead><tr>
-            <th>${t("State")}</th>
-            <th>${t("Relation")}</th>
-            <th>${t("Cultural Kinship")}</th>
-            <th class="right">${t("Population")}</th>
-            <th class="right">${t("GDP")}</th>
-            <th class="right">${t("Troops")}</th>
+            ${renderSortTh("diplomacy-list", 0, "text", t("State"))}
+            ${renderSortTh("diplomacy-list", 1, "num", t("Relation"))}
+            ${renderSortTh("diplomacy-list", 2, "num", t("Cultural Kinship"))}
+            ${renderSortTh("diplomacy-list", 3, "num", t("Population"), "right")}
+            ${renderSortTh("diplomacy-list", 4, "num", t("GDP"), "right")}
+            ${renderSortTh("diplomacy-list", 5, "num", t("Troops"), "right")}
           </tr></thead>
           <tbody>${rowsHtml || `<tr><td colspan="6" class="so-muted">${t("No other states on the map")}</td></tr>`}</tbody>
         </table>
@@ -2108,11 +2425,11 @@ function renderMilitaryTab(d: StateDossier): string {
 
   const unitRows = military.units
     .map(
-      u => `<tr ${rowFilterAttrs("military", u.name)}>
-        <td>${u.icon ? `<span class="so-good-icon">${escapeHtml(u.icon)}</span>` : ""}<b>${escapeHtml(u.name)}</b></td>
-        <td class="right">${si(u.troops)}</td>
-        <td><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, u.share)}%; background: var(--header)"></div></div><span>${rn(u.share, 1)}%</span></div></td>
-        <td class="right">${u.regiments}</td>
+      (u, idx) => `<tr ${rowFilterAttrs("military", u.name)}>
+        <td data-sort-val="${escapeHtml(u.name)}">${u.icon ? `<span class="so-good-icon">${escapeHtml(u.icon)}</span>` : ""}<b>${escapeHtml(u.name)}</b></td>
+        <td class="right" data-sort-val="${u.troops}">${si(u.troops)}</td>
+        <td data-sort-val="${u.share}"><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, u.share)}%; background: ${UNIT_CHART_COLORS[idx % UNIT_CHART_COLORS.length]}"></div></div><span>${rn(u.share, 1)}%</span></div></td>
+        <td class="right" data-sort-val="${u.regiments}">${u.regiments}</td>
       </tr>`
     )
     .join("");
@@ -2122,15 +2439,28 @@ function renderMilitaryTab(d: StateDossier): string {
       const typeLabel = regiment.n ? t("Naval") : t("Land");
       const terms = `${regiment.name} ${typeLabel} ${location} ${unitsText}`;
       return `<tr ${rowFilterAttrs("military", terms)}>
-        <td>${regiment.icon ? `<span class="so-good-icon">${escapeHtml(regiment.icon)}</span>` : ""}<b>${escapeHtml(regiment.name)}</b></td>
-        <td><span class="so-badge">${typeLabel}</span></td>
-        <td class="right">${si(troops)}</td>
-        <td>${escapeHtml(unitsText || "—")}</td>
-        <td><button type="button" class="so-link-btn" data-action="zoomPoint" data-x="${regiment.x}" data-y="${regiment.y}" data-scale="5">${escapeHtml(location)}</button></td>
+        <td data-sort-val="${escapeHtml(regiment.name)}">${regiment.icon ? `<span class="so-good-icon">${escapeHtml(regiment.icon)}</span>` : ""}<b>${escapeHtml(regiment.name)}</b></td>
+        <td data-sort-val="${escapeHtml(typeLabel)}"><span class="so-badge">${typeLabel}</span></td>
+        <td class="right" data-sort-val="${troops}">${si(troops)}</td>
+        <td data-sort-val="${escapeHtml(unitsText)}">${escapeHtml(unitsText || "—")}</td>
+        <td data-sort-val="${escapeHtml(location)}"><button type="button" class="so-link-btn" data-action="zoomPoint" data-x="${regiment.x}" data-y="${regiment.y}" data-scale="5">${escapeHtml(location)}</button></td>
         <td class="right"><button type="button" class="so-mini-btn icon-pencil" data-action="openRegimentEditor" data-id="${regiment.i}" data-tip="${t("Edit Regiment")}"></button></td>
       </tr>`;
     })
     .join("");
+
+  const unitChart = renderDonutChart(
+    t("Force Composition"),
+    military.units.map((u, idx) => ({
+      label: u.name,
+      color: UNIT_CHART_COLORS[idx % UNIT_CHART_COLORS.length],
+      value: u.troops,
+      share: u.share,
+      detail: si(u.troops)
+    })),
+    si(military.totalTroops),
+    t("troops")
+  );
 
   return /* html */ `
     <div class="so-cards">
@@ -2140,6 +2470,8 @@ function renderMilitaryTab(d: StateDossier): string {
       ${renderKpiCard(t("Upkeep Effectiveness"), `${rn(military.upkeep * 100)}%`, t("Supply readiness from military spending"))}
     </div>
 
+    ${unitChart}
+
     ${renderSearchToolbar("military", t("Filter units, regiments, or stationed locations..."), `<button type="button" data-action="openMilitaryOverview">${t("Military Overview")}</button>`)}
 
     <div class="so-section" data-filter-group="military" data-filter-id="military-units">
@@ -2148,12 +2480,12 @@ function renderMilitaryTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="military-units">${military.units.length} / ${military.units.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="military-units">
           <thead><tr>
-            <th>${t("Unit Type")}</th>
-            <th class="right">${t("Troops")}</th>
-            <th>${t("Share")}</th>
-            <th class="right">${t("Regiments")}</th>
+            ${renderSortTh("military-units", 0, "text", t("Unit Type"))}
+            ${renderSortTh("military-units", 1, "num", t("Troops"), "right")}
+            ${renderSortTh("military-units", 2, "num", t("Share"))}
+            ${renderSortTh("military-units", 3, "num", t("Regiments"), "right")}
           </tr></thead>
           <tbody>${unitRows || `<tr><td colspan="4" class="so-muted">${t("No active military units")}</td></tr>`}</tbody>
         </table>
@@ -2167,13 +2499,13 @@ function renderMilitaryTab(d: StateDossier): string {
         <span class="so-count" data-filter-count="military-regiments">${military.regiments.length} / ${military.regiments.length}</span>
       </div>
       <div class="so-table-wrap">
-        <table class="so-table">
+        <table class="so-table" data-sort-table="military-regiments">
           <thead><tr>
-            <th>${t("Regiment")}</th>
-            <th>${t("Type")}</th>
-            <th class="right">${t("Troops")}</th>
-            <th>${t("Composition")}</th>
-            <th>${t("Stationed In")}</th>
+            ${renderSortTh("military-regiments", 0, "text", t("Regiment"))}
+            ${renderSortTh("military-regiments", 1, "text", t("Type"))}
+            ${renderSortTh("military-regiments", 2, "num", t("Troops"), "right")}
+            ${renderSortTh("military-regiments", 3, "text", t("Composition"))}
+            ${renderSortTh("military-regiments", 4, "text", t("Stationed In"))}
             <th class="right"></th>
           </tr></thead>
           <tbody>${regimentRows || `<tr><td colspan="6" class="so-muted">${t("No stationed regiments")}</td></tr>`}</tbody>
@@ -2447,68 +2779,90 @@ function exportRegionsPdf(d: StateDossier, mode: "general" | "economy" | "goods"
 
 function renderStyle(): string {
   return /* html */ `<style id="stateOverviewStyle">
-    #${dialogId} { display: flex; flex-direction: column; width: auto; min-width: min(56em, calc(100vw - 36px)); box-sizing: border-box; }
+    #${dialogId} { display: flex; flex-direction: column; width: auto; min-width: min(56em, calc(100vw - 36px)); box-sizing: border-box; color: var(--ui-text, #222); }
+    #${dialogId}.so-docked { min-width: min(32em, calc(100vw - 36px)); height: 100%; }
+    #${dialogId}.so-docked .so-body { flex: 1; max-height: none; }
+    #${dialogId}.so-docked .so-banner, #${dialogId}.so-docked .so-hero { flex-wrap: wrap; }
     #${dialogId} * { box-sizing: border-box; }
-    #${dialogId} .so-banner { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 0.8em; padding: 0.4em 0.6em; background: rgba(128, 128, 128, 0.08); border-radius: 4px; margin-bottom: 0.45em; }
+    #${dialogId} .so-banner { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6em; padding: 0.45em 0.65em; background: var(--ui-surface-subtle, rgba(128, 128, 128, 0.08)); border: 1px solid var(--ui-border, #d8d8d8); border-radius: 6px; margin-bottom: 0.45em; }
     #${dialogId} .so-banner-left { display: flex; align-items: center; gap: 0.65em; min-width: 0; }
     #${dialogId} .so-banner-title { font-size: 1.15em; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #${dialogId} .so-banner-sub { font-size: 0.85em; color: #555; }
-    #${dialogId} .so-banner-actions { display: flex; gap: 0.35em; align-items: center; flex-shrink: 0; }
-    #${dialogId} .so-swatch-lg { width: 1.4em; height: 1.4em; border-radius: 3px; border: 1px solid rgba(0,0,0,0.3); flex-shrink: 0; }
+    #${dialogId} .so-banner-sub { font-size: 0.85em; color: var(--ui-text-muted, #555); }
+    #${dialogId} .so-banner-actions { display: flex; flex-wrap: wrap; gap: 0.35em; align-items: center; flex-shrink: 0; }
+    #${dialogId} .so-nav-group { display: inline-flex; align-items: center; gap: 0.2em; }
+    #${dialogId} .so-state-select { max-width: 13em; min-width: 7.5em; height: 1.75em; padding: 0 0.35em; font-size: 0.9em; }
+    #${dialogId} .so-swatch-lg { width: 1.4em; height: 1.4em; border-radius: 4px; border: 1px solid rgba(0,0,0,0.3); flex-shrink: 0; }
     #${dialogId} .so-swatch { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 2px; border: 1px solid rgba(0,0,0,0.25); margin-right: 0.35em; vertical-align: middle; }
-    #${dialogId} .so-tabs { width: 100%; display: flex; flex-wrap: wrap; gap: 0.25em; border-bottom: 2px solid var(--header); padding-bottom: 0.25em; margin-bottom: 0.55em; }
-    #${dialogId} .so-tab { padding: 0.32em 0.75em; border: 1px solid #ccc; border-bottom: none; border-radius: 4px 4px 0 0; background: #f3f3f3; cursor: pointer; font-weight: 600; font-size: 0.92em; }
-    #${dialogId} .so-tab.active { background: var(--header); color: var(--header-color, #fff); border-color: var(--header); }
+    #${dialogId} .so-tabs { width: 100%; display: flex; flex-wrap: wrap; gap: 0.25em; border-bottom: 2px solid var(--header); padding-bottom: 0.3em; margin-bottom: 0.55em; }
+    #${dialogId} .so-tab { padding: 0.34em 0.78em; border-radius: 5px 5px 0 0; background-color: var(--ui-btn-bg, #f3f3f3); color: var(--ui-text, inherit); cursor: pointer; font-weight: 600; font-size: 0.92em; }
+    #${dialogId} .so-tab.active { background-color: var(--header); color: var(--header-color, #fff); border-color: var(--header); }
     #${dialogId} .so-body { width: 100%; max-height: min(68vh, calc(100vh - 150px)); overflow-y: auto; overflow-x: hidden; min-width: 0; scrollbar-width: thin; padding-right: 6px; display: flex; flex-direction: column; gap: 0.75em; }
-    #${dialogId} .so-hero { display: flex; gap: 1em; align-items: center; padding: 0.6em; border: 1px solid #ddd; border-radius: 4px; background: rgba(255,255,255,0.6); }
-    #${dialogId} .so-coa-box { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 108px; height: 108px; border: 1px solid #e0e0e0; border-radius: 4px; background: #fafafa; }
+    #${dialogId} .so-hero { display: flex; gap: 1em; align-items: center; padding: 0.65em; border: 1px solid var(--ui-border, #ddd); border-radius: 6px; background: var(--ui-surface-elevated, rgba(255,255,255,0.6)); }
+    #${dialogId} .so-coa-box { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 108px; height: 108px; border: 1px solid var(--ui-border, #e0e0e0); border-radius: 6px; background: var(--ui-input-bg, #fafafa); }
     #${dialogId} .so-hero-info { flex: 1; min-width: 0; }
     #${dialogId} .so-hero-title { font-size: 1.25em; font-weight: bold; display: flex; flex-wrap: wrap; align-items: center; gap: 0.45em; margin-bottom: 0.4em; }
     #${dialogId} .so-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12em, 1fr)); gap: 0.25em 0.9em; font-size: 0.92em; }
     #${dialogId} .so-tags { display: flex; flex-wrap: wrap; gap: 0.3em; margin-top: 0.45em; align-items: center; }
-    #${dialogId} .so-pill { display: inline-block; padding: 0.1em 0.45em; font-size: 0.8em; background: #eee; border: 1px solid #d5d5d5; border-radius: 3px; }
+    #${dialogId} .so-pill { display: inline-block; padding: 0.1em 0.45em; font-size: 0.8em; background: var(--ui-surface-subtle, #eee); border: 1px solid var(--ui-border, #d5d5d5); border-radius: 4px; color: var(--ui-text, inherit); }
     #${dialogId} .so-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5em, 1fr)); gap: 0.45em; min-width: 0; }
-    #${dialogId} .so-card { border: 1px solid #ccc; border-top: 3px solid var(--header); padding: 0.4em 0.55em; background: rgba(255,255,255,0.75); border-radius: 2px; min-width: 0; }
-    #${dialogId} .so-card-label { font-size: 0.78em; text-transform: uppercase; color: #666; }
+    #${dialogId} .so-card { border: 1px solid var(--ui-border, #ccc); border-top: 3px solid var(--header); padding: 0.45em 0.6em; background: var(--ui-surface-elevated, rgba(255,255,255,0.75)); border-radius: 4px; min-width: 0; }
+    #${dialogId} .so-card-label { font-size: 0.78em; text-transform: uppercase; color: var(--ui-text-muted, #666); }
     #${dialogId} .so-card-value { font-size: 1.15em; font-weight: bold; margin: 0.1em 0; }
-    #${dialogId} .so-card-note { font-size: 0.8em; color: #666; }
+    #${dialogId} .so-card-note { font-size: 0.8em; color: var(--ui-text-muted, #666); }
     #${dialogId} .so-actions-bar { display: flex; flex-wrap: wrap; gap: 0.4em; }
     #${dialogId} .so-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5em; }
     #${dialogId} .so-search-wrap { display: inline-flex; align-items: center; gap: 0.4em; font-size: 0.92em; }
-    #${dialogId} .so-search { width: min(26em, 60vw); padding: 0.25em 0.45em; }
-    #${dialogId} .so-section, #${dialogId} .so-panel { border: 1px solid #ddd; border-radius: 4px; padding: 0.5em 0.65em; background: rgba(255,255,255,0.55); min-width: 0; max-width: 100%; }
-    #${dialogId} .so-section-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--dark-solid, #999); margin-bottom: 0.4em; padding-bottom: 0.2em; }
+    #${dialogId} .so-search { width: min(26em, 60vw); padding: 0.3em 0.55em; }
+    #${dialogId} .so-section, #${dialogId} .so-panel { border: 1px solid var(--ui-border, #ddd); border-radius: 6px; padding: 0.55em 0.7em; background: var(--ui-surface-elevated, rgba(255,255,255,0.55)); min-width: 0; max-width: 100%; }
+    #${dialogId} .so-section-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--ui-notch-dark, #999); box-shadow: 0 1px 0 var(--ui-notch-light, transparent); margin-bottom: 0.4em; padding-bottom: 0.25em; }
     #${dialogId} h4 { margin: 0; font-size: 0.98em; }
-    #${dialogId} .so-count { font-size: 0.82em; color: #666; }
+    #${dialogId} .so-count { font-size: 0.82em; color: var(--ui-text-muted, #666); }
     #${dialogId} .so-table-wrap { max-height: 22em; overflow: auto; max-width: 100%; scrollbar-width: thin; }
-    #${dialogId} .so-table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
-    #${dialogId} .so-table thead th { position: sticky; top: 0; background: #eee; text-align: left; padding: 0.32em 0.45em; border-bottom: 1px solid #ccc; z-index: 1; white-space: nowrap; }
+    #${dialogId} .so-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.9em; }
+    #${dialogId} .so-table thead th { position: sticky; top: 0; background: var(--ui-table-head, #eee); color: var(--ui-text, inherit); text-align: left; padding: 0.34em 0.45em; border-bottom: 1px solid var(--ui-notch-dark, #ccc); box-shadow: 0 1px 0 var(--ui-notch-light, transparent); z-index: 1; white-space: nowrap; }
+    #${dialogId} .so-table thead th.so-sortable { cursor: pointer; user-select: none; transition: background-color 110ms ease; }
+    #${dialogId} .so-table thead th.so-sortable:hover { background: var(--ui-hover, rgba(128,128,128,0.12)); }
+    #${dialogId} .so-table th[data-sort-dir="asc"] .so-sort-ind::after { content: " ▲"; font-size: 0.75em; opacity: 0.8; }
+    #${dialogId} .so-table th[data-sort-dir="desc"] .so-sort-ind::after { content: " ▼"; font-size: 0.75em; opacity: 0.8; }
     #${dialogId} .so-table th.right, #${dialogId} .so-table td.right { text-align: right; font-variant-numeric: tabular-nums; }
-    #${dialogId} .so-table tbody td { padding: 0.28em 0.45em; border-bottom: 1px solid #ececec; vertical-align: middle; }
-    #${dialogId} .so-table tbody tr:hover { background: rgba(128,128,128,0.08); }
+    #${dialogId} .so-table tbody td { padding: 0.32em 0.45em; vertical-align: middle; }
+    #${dialogId} .so-table tbody tr:not(:last-child) > td { border-bottom: 1px solid var(--ui-notch-dark, #ececec); }
+    #${dialogId} .so-table tbody tr:not(:first-child) > td { box-shadow: inset 0 1px 0 var(--ui-notch-light, transparent); }
+    #${dialogId} .so-table tbody tr:hover { background: var(--ui-hover, rgba(128,128,128,0.08)); }
+    #${dialogId} .so-donut-layout { display: flex; align-items: center; gap: 0.85em; margin-top: 0.35em; flex-wrap: wrap; }
+    #${dialogId} .so-donut { width: 92px; height: 92px; flex-shrink: 0; }
+    #${dialogId} .so-donut-center-val { font-size: 15px; font-weight: bold; fill: var(--ui-text, #222); }
+    #${dialogId} .so-donut-center-sub { font-size: 8.5px; fill: var(--ui-text-muted, #666); }
+    #${dialogId} .so-donut-legend { flex: 1; min-width: 11em; display: flex; flex-direction: column; font-size: 0.86em; }
+    #${dialogId} .so-donut-legend-row { display: flex; justify-content: space-between; align-items: center; gap: 0.5em; padding: 0.2em 0; }
+    #${dialogId} .so-donut-legend-row:not(:last-child) { border-bottom: 1px solid var(--ui-notch-dark, rgba(0,0,0,0.08)); box-shadow: 0 1px 0 var(--ui-notch-light, transparent); }
+    #${dialogId} .so-donut-legend-name { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #${dialogId} .so-donut-legend-val { color: var(--ui-text-muted, #555); white-space: nowrap; font-variant-numeric: tabular-nums; }
     #${dialogId} .so-bar-cell { display: flex; align-items: center; gap: 0.4em; min-width: 7.5em; }
-    #${dialogId} .so-bar { flex: 1; height: 0.65em; background: #e8e8e8; border-radius: 2px; overflow: hidden; min-width: 3em; }
+    #${dialogId} .so-bar { flex: 1; height: 0.65em; background: var(--ui-surface-subtle, #e8e8e8); border-radius: 3px; overflow: hidden; min-width: 3em; }
     #${dialogId} .so-bar-fill { height: 100%; }
-    #${dialogId} .so-stack { display: flex; height: 0.9em; border-radius: 2px; overflow: hidden; margin: 0.3em 0; }
+    #${dialogId} .so-stack { display: flex; height: 0.9em; border-radius: 3px; overflow: hidden; margin: 0.3em 0; }
     #${dialogId} .so-legend { display: flex; flex-wrap: wrap; gap: 0.6em; font-size: 0.86em; }
     #${dialogId} .so-two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22em), 1fr)); gap: 0.65em; min-width: 0; }
     #${dialogId} .so-two-col > *, #${dialogId} .so-policy-grid > * { min-width: 0; }
     #${dialogId} .so-policy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18em), 1fr)); gap: 0.8em; min-width: 0; }
-    #${dialogId} .so-subheading { font-weight: bold; font-size: 0.88em; color: #555; margin-bottom: 0.25em; }
-    #${dialogId} .so-kv { display: flex; justify-content: space-between; gap: 0.5em; line-height: 1.55; font-size: 0.9em; }
-    #${dialogId} .so-kv.total { border-top: 1px solid #ccc; margin-top: 0.2em; padding-top: 0.2em; font-weight: bold; }
-    #${dialogId} .so-budget-row { display: grid; grid-template-columns: minmax(0, 7.5em) 2.8em minmax(3em, 1fr) auto; align-items: center; gap: 0.4em; line-height: 1.5; font-size: 0.88em; }
+    #${dialogId} .so-subheading { font-weight: bold; font-size: 0.88em; color: var(--ui-text-muted, #555); margin-bottom: 0.25em; }
+    #${dialogId} .so-kv { display: flex; justify-content: space-between; gap: 0.5em; line-height: 1.55; font-size: 0.9em; padding: 0.12em 0; }
+    #${dialogId} .so-kv:not(:last-child):not(.total) { border-bottom: 1px solid var(--ui-notch-dark, rgba(0,0,0,0.08)); box-shadow: 0 1px 0 var(--ui-notch-light, transparent); }
+    #${dialogId} .so-kv.total { border-top: 1px solid var(--ui-border, #ccc); margin-top: 0.2em; padding-top: 0.2em; font-weight: bold; }
+    #${dialogId} .so-budget-row { display: grid; grid-template-columns: minmax(0, 7.5em) 2.8em minmax(3em, 1fr) auto; align-items: center; gap: 0.4em; line-height: 1.5; font-size: 0.88em; padding: 0.12em 0; }
+    #${dialogId} .so-budget-row:not(:last-of-type) { border-bottom: 1px solid var(--ui-notch-dark, rgba(0,0,0,0.08)); box-shadow: 0 1px 0 var(--ui-notch-light, transparent); }
     #${dialogId} .so-living-row { margin: 0.35em 0; }
     #${dialogId} .so-living-label { display: flex; justify-content: space-between; font-size: 0.88em; }
     #${dialogId} .so-subtabs-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.45em; }
     #${dialogId} .so-subtabs, #${dialogId} .so-export-group { display: flex; flex-wrap: wrap; gap: 0.3em; }
-    #${dialogId} .so-subtab { padding: 0.25em 0.65em; border: 1px solid #ccc; background: #f5f5f5; border-radius: 3px; cursor: pointer; }
-    #${dialogId} .so-subtab.active { background: var(--header); color: var(--header-color, #fff); border-color: var(--header); font-weight: 600; }
+    #${dialogId} .so-subtab { padding: 0.25em 0.65em; background-color: var(--ui-btn-bg, #f5f5f5); color: var(--ui-text, inherit); border-radius: 4px; cursor: pointer; }
+    #${dialogId} .so-subtab.active { background-color: var(--header); color: var(--header-color, #fff); border-color: var(--header); font-weight: 600; }
     #${dialogId} .so-rel-bar { display: flex; flex-wrap: wrap; gap: 0.3em; }
-    #${dialogId} .so-rel-pill { padding: 0.2em 0.55em; border: 1px solid #ccc; background: #f6f6f6; border-radius: 3px; cursor: pointer; font-size: 0.86em; }
-    #${dialogId} .so-rel-pill.active { outline: 2px solid var(--header); font-weight: bold; background: #fff; }
-    #${dialogId} .so-rel-badge { display: inline-block; padding: 0.1em 0.45em; border-radius: 3px; font-size: 0.85em; font-weight: 600; color: #222; }
-    #${dialogId} .so-badge { display: inline-block; padding: 0.05em 0.35em; font-size: 0.78em; border-radius: 2px; background: #eaeaea; }
+    #${dialogId} .so-rel-pill { padding: 0.2em 0.55em; background-color: var(--ui-btn-bg, #f6f6f6); color: var(--ui-text, inherit); border-radius: 4px; cursor: pointer; font-size: 0.86em; }
+    #${dialogId} .so-rel-pill.active { outline: 2px solid var(--header); font-weight: bold; background-color: var(--ui-surface-elevated, #fff); }
+    #${dialogId} .so-rel-badge { display: inline-block; padding: 0.14em 0.58em; border-radius: 999px; border: 1px solid transparent; font-size: 0.85em; font-weight: 600; letter-spacing: 0.01em; }
+    #${dialogId} .so-badge { display: inline-block; padding: 0.05em 0.35em; font-size: 0.78em; border-radius: 3px; background: var(--ui-surface-subtle, #eaeaea); color: var(--ui-text, inherit); }
     #${dialogId} .so-badge.accent { background: #dcebfa; color: #1b4d7e; }
     #${dialogId} .so-link-btn { background: none; border: none; padding: 0; color: inherit; cursor: pointer; text-decoration: underline dotted; font: inherit; text-align: left; }
     #${dialogId} .so-link-btn:hover { color: var(--header); }
@@ -2518,8 +2872,8 @@ function renderStyle(): string {
     #${dialogId} .so-good-label, #${dialogId} .so-good-chip { display: inline-flex; align-items: center; gap: 0.25em; }
     #${dialogId} .so-good-svg { vertical-align: middle; flex-shrink: 0; }
     #${dialogId} .so-good-icon { margin-right: 0.25em; }
-    #${dialogId} .so-notice, #${dialogId} .so-empty-filter { padding: 0.45em 0.6em; font-style: italic; color: #666; }
-    #${dialogId} .so-muted { color: #777; font-style: italic; }
+    #${dialogId} .so-notice, #${dialogId} .so-empty-filter { padding: 0.45em 0.6em; font-style: italic; color: var(--ui-text-muted, #666); }
+    #${dialogId} .so-muted { color: var(--ui-text-muted, #777); font-style: italic; }
   </style>`;
 }
 

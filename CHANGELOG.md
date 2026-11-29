@@ -4,6 +4,17 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.1.3] — 2026-11-29 (The UI Update)
+
+![Great Geopolitics Map Generator v0.1.3 — Imperial Parchment UI & Floating Map HUD](docs/images/v0.1.3-parchment-ui-and-hud.jpg)
+
+![Great Geopolitics Map Generator v0.1.3 — State Information Popup Charts & Sortable Tables](docs/images/v0.1.3-state-overview-charts.jpg)
+
+- **Imperial Parchment Default & True UI Themes:** Added **Imperial Parchment** (new default), **Atlas Light**, and **Grand Strategy Dark** UI themes with modernized glass panels, refined typography, theme-aware options/dialog chrome, and tabular numerals.
+- **Floating Geopolitical Map HUD:** Added a collapsible top pill bar (`#mapHud`) for quick layer toggling (`States`, `Provinces`, `Cultures`, `Religions`, `Markets`, `Military`), Omnibar `Search`, `Reset` zoom, and one-click UI theme switching.
+- **Tactile Controls, Layers & Skeuomorphic Sliders:** Added subtle curved tactile buttons across dialogs, crisp outset (off) vs. high-contrast inset (on) toggles on **Layers** and **View mode** buttons, a clean borderless bottom quick-action strip (`New Map`, `Export`, `Save`, `Load`, `Zoom Out`, `Search`), engraved inset divider notches across all lists/tables, and skeuomorphic grooved/dimpled sliders (`input[type="range"]` and `<slider-input>`).
+- **Elevated State Information Popup & Polished Editor Tables:** Added inline SVG donut charts (Cultures, Religions, Biomes, Force Composition), sortable table headers across every tab, Prev/Next/dropdown state navigation, dockable right-side inspector mode, high-contrast diplomatic relation badges (`Suzerain`, `Ally`, `Rival`, `Enemy`, etc.) and matrix legibility, plus sticky theme-aware Editor tables.
+
 ## [v0.1.2] — 2026-11-28
 
 ![Comprehensive State Information Popup](docs/images/v0.1.2-state-information-popup.jpg)
