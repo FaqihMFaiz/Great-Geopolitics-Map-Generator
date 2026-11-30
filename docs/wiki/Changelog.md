@@ -3,7 +3,7 @@
 ![Great Geopolitics Map Generator v0.2 — Infrastructure Impact & Economic Doctrine Policy](../images/v0.2-infrastructure-and-economic-policy.jpg)
 ![Great Geopolitics Map Generator v0.2 — Trade Dependency, Economic Leverage & Controlled Chokepoints](../images/v0.2-trade-dependency-and-chokepoints.jpg)
 
-- The Economy Update — Economic Doctrines & Expanded Fiscal Policy: added 6 state doctrines (`Agrarian`, `Mercantilist`, `Free Trade`, `Command`, `Laissez-Faire`, `Guild / Corporatist`) plus interactive **Land Tax**, **Export Duty**, and **Sector Subsidies** (`Rural`, `Craft`, `Trade`) in `StateBudgetEditor`
+- The Economy Update — Economic Doctrines & Expanded Fiscal Policy: added 5 state doctrines (`Agrarian`, `Mercantilist`, `Free Trade`, `Guild`, and `Dirigiste`) plus interactive **Land Tax**, **Export Duty**, and **Sector Subsidies** (`Rural`, `Craft`, `Trade`) in `StateBudgetEditor`
 - Geopolitical Trade Diplomacy & Customs Unions: create **Customs Unions** with common external tariffs, sign bilateral **Free Trade** / **Preferential** pacts, impose **Embargoes** / **Sanctions**, and levy **Transit Tolls** in the new `Trade Blocs` overview dialog
 - Strategic Chokepoints: automatically identify and rank high-traffic maritime straits, mountain passes, river crossings, port hubs, and border gates with map locate buttons and toll revenue accounting
 - Infrastructure Economic Transformation: funded infrastructure boosts rural produce (`+14%`–`+20%` with road/river connectivity), urban craft output (`+16%` + civic plaza/port/citadel synergy), and cuts road/trail carriage and port loading costs

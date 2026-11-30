@@ -7,6 +7,14 @@ What is shown to the user when opening the software, is the map (with a certain 
 The first time the software is activated, the layers shown on the map are of the predefined layer group "Political Map".
 The following times what will be active is the predefined group of layers that you selected last time.
 
+## Geopolitics Interface & Themes
+
+Great Geopolitics Map Generator includes modernized interface themes (**Imperial Parchment** default, **Atlas Light**, and **Grand Strategy Dark**), tactile **Layers** and **View mode** toggles, grooved sliders, and quick navigation tools:
+
+- **Floating Map HUD**: a collapsible top bar (`#mapHud`) for quick layer toggles (`States`, `Provinces`, `Cultures`, `Religions`, `Markets`, `Military`), Omnibar **Search**, **Reset** zoom, and theme switching.
+- **State Information (`StateOverview`)**: click any state on the map (with the `States` layer active) or the ledger icon in **States Editor** to open a 7-tab state dossier (`Main`, `Demographics`, `Economic`, `Regions`, `Geographical`, `Diplomacy`, `Military`) with inline SVG donut charts, sortable tables, Prev/Next/dropdown switching, minimize collapse, and right-side **Dock** mode.
+- **Trade Blocs (`TradeDiplomacyOverview`)**: accessible from State Information, State Budget Editor, Diplomacy Overview, and Economy Overview to manage Customs Unions, Trade Pacts & Sanctions, Strategic Chokepoints, and world Trade Dependency rankings.
+
 # Controls
 
 Understanding the different types of controls that make up the user interface can contribute to a general understanding of fmg.

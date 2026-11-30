@@ -1,6 +1,6 @@
-Welcome to the **_Fantasy Map Generator_** wiki!
+Welcome to the **_Great Geopolitics Map Generator_** wiki!
 
-_These pages are maintained in [docs/wiki](https://github.com/Azgaar/Fantasy-Map-Generator/tree/master/docs/wiki) in the main repository and mirrored here automatically — please open a pull request instead of editing the wiki directly._
+_This fork builds on [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator) and [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator), expanding geopolitical cultures, state dossiers, economic doctrines, trade diplomacy, and UI themes. Core wiki pages live in [docs/wiki](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/tree/main/docs/wiki) in the repository._
 
 ## Introduction
 

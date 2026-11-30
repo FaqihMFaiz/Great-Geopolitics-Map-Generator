@@ -723,4 +723,31 @@ describe("StateOverview", () => {
     expect(text).toContain("48 / 100 (Exposed)");
     expect(text).toContain("Oakhaven");
   });
+
+  it("updates other states' populations dynamically in Diplomacy tab when cells or burgs change", () => {
+    StateOverview.open(1, "diplomacy");
+    const rowText = () =>
+      document.querySelector('#stateOverviewBody table[data-sort-table="diplomacy-list"] tbody tr')?.textContent || "";
+
+    // Baseline State 2: cell 4 has pop 20 * 1000 = 20K, 0 burgs
+    expect(rowText()).toContain("Oakhaven");
+    expect(rowText()).toContain("20K");
+
+    // Mutate cell 4 rural population and add a burg in state 2 without touching stale state.rural / state.urban
+    pack.cells.pop[4] = 55;
+    pack.burgs.push({
+      i: 3,
+      name: "Oakburg",
+      state: 2,
+      cell: 4,
+      x: 30,
+      y: 30,
+      population: 50,
+      group: "town"
+    } as any);
+    document.querySelector<HTMLElement>('#stateOverview [data-action="refresh"]')!.click();
+
+    // Updated live population: rural 55 * 1000 (55K) + urban 50 * 1000 * 0.2 (10K) = 65K
+    expect(rowText()).toContain("65K");
+  });
 });

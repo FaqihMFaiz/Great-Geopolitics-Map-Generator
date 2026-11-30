@@ -19,6 +19,7 @@ import { PROSPERITY_LEVELS, Prosperity } from "@/model/economy/prosperity";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Icons } from "@/model/icons";
+import type { Burg } from "@/model/political/burgs-generator";
 import { Military, type Regiment } from "@/model/political/military-generator";
 import type { Province } from "@/model/political/provinces-generator";
 import { Stability } from "@/model/political/stability";
@@ -720,6 +721,9 @@ function collectStateDossier(stateId: number): StateDossier | null {
   let coastalCells = 0;
 
   const nCells = cells.i?.length ?? cells.state?.length ?? 0;
+  const stateCount = pack.states?.length ?? 0;
+  const stateRuralPop = new Float64Array(stateCount);
+  const stateUrbanPop = new Float64Array(stateCount);
   const stateProvinces = (pack.provinces ?? []).filter(p => p?.i && !p.removed && p.state === stateId);
   const validProvinceIds = new Set(stateProvinces.map(p => p.i));
   const provinceStats = new Map<number, ProvinceStat>(
@@ -727,9 +731,13 @@ function collectStateDossier(stateId: number): StateDossier | null {
   );
 
   for (let c = 0; c < nCells; c++) {
-    if (cells.state[c] !== stateId) continue;
+    const cellState = cells.state[c];
     const h = cells.h?.[c] ?? 20;
     if (h < 20) continue;
+    if (cellState > 0 && cellState < stateCount) {
+      stateRuralPop[cellState] += (cells.pop?.[c] || 0) * popScale;
+    }
+    if (cellState !== stateId) continue;
 
     cellCount++;
     const rawArea = cells.area?.[c] || 0;
@@ -847,10 +855,16 @@ function collectStateDossier(stateId: number): StateDossier | null {
     }
   }
 
-  // Burgs in the state (including shared-cell and flying burgs)
-  const livingBurgs = (pack.burgs ?? []).filter(
-    b => b?.i && !b.removed && (b.state ?? cells.state?.[b.cell]) === stateId
-  );
+  // Burgs in the state (including shared-cell and flying burgs) and live urban pop per state
+  const livingBurgs: Burg[] = [];
+  for (const b of pack.burgs ?? []) {
+    if (!b?.i || b.removed) continue;
+    const bState = b.state ?? cells.state?.[b.cell] ?? 0;
+    if (bState > 0 && bState < stateCount) {
+      stateUrbanPop[bState] += Math.round((b.population || 0) * popScale * urbanRate);
+    }
+    if (bState === stateId) livingBurgs.push(b);
+  }
 
   // Deal volumes indexed per burg in a single pass over pack.deals
   const burgTradeTotals = new Map<number, { sales: number; purchases: number }>();
@@ -1077,7 +1091,10 @@ function collectStateDossier(stateId: number): StateDossier | null {
     const rawRel = state.diplomacy?.[other.i];
     const rel = rawRel && rawRel !== "x" ? rawRel : "Neutral";
     relationCounts.set(rel, (relationCounts.get(rel) || 0) + 1);
-    const otherPop = getPeople(other.rural || 0, other.urban || 0);
+    const otherPop =
+      nCells > 0 && other.i < stateCount
+        ? Math.round(stateRuralPop[other.i] + stateUrbanPop[other.i])
+        : getPeople(other.rural || 0, other.urban || 0);
     const otherAcc = Accounts.ofState(other.i);
     const otherTroops = (other.military ?? []).reduce((sum, reg) => sum + Military.getTroops(reg.a), 0);
     const sameUnion = TradeDiplomacy.sameCustomsUnion(stateId, other.i);

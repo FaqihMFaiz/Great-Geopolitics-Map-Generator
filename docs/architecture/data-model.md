@@ -221,8 +221,17 @@ States (countries) data is stored as an array of objects with strict element ord
   - `collected`: `number` - all the taxes collected in the last economy run, before corruption and expenses, set by `Taxes.collect()`; the tax burden reads it
   - `spent`: `{ court, administration, infrastructure, military }` - what each expense bought in the last economy run, set by `StateOrders`
   - `pocketed`: `number` - what officials pocketed of the taxes collected in the last economy run, set by `Taxes.collect()`. The Taxes panels show it, so a corruption rate changed since stays out of it until the next run. `0` for maps saved before v1.157.0
-  - `treasury`: `number` - the treasury balance from the last economy run, the taxes less the expenses, negative for a state spending beyond them. Reset and refilled by `Taxes.collect()` from `deal.tax` (sales tax) plus `deal.tariff` (import tariffs) plus the poll tax its burgs and rural people paid (`Taxes.getPollTax`) plus the market fees of markets centered in it (`Taxes.getMarketFees`), less corruption and what its expenses spent. Always `0` for neutrals
+  - `treasury`: `number` - the treasury balance from the last economy run, the taxes less the expenses, negative for a state spending beyond them. Reset and refilled by `Taxes.collect()` from `deal.tax` (sales tax) plus `deal.tariff` (import tariffs) plus `Taxes.getLandTax` plus `Taxes.getExportDuties` plus `Taxes.getTransitTolls` plus the poll tax its burgs and rural people paid (`Taxes.getPollTax`) plus the market fees of markets centered in it (`Taxes.getMarketFees`), less corruption, `subsidySpent`, and what its expenses spent. Always `0` for neutrals
   - `tariffs`: `TariffRule[]` - list of import tariff and embargo rules `{ states: number[] | "all", goods: number[] | "all", rate: number | "embargo" }`. Procedurally seeded from diplomacy relations with a `0.05` baseline for all foreign states and goods. Empty array `[]` for neutrals
+  - `doctrine`: `EconomicDoctrineId` - optional. State economic doctrine (`"agrarian" | "mercantilist" | "freeTrade" | "guild" | "dirigiste"`). Unset on legacy saves (`1.0` neutral multipliers via `getDoctrineModifiers`)
+  - `landTax`: `number` - optional. Tax rate (`0..0.5`) levied on rural produce earnings sold at markets
+  - `exportDuty`: `number` - optional. Duty rate (`0..0.5`) levied on goods exported to foreign markets outside a customs union or free-trade pact
+  - `subsidies`: `{ rural: number; craft: number; trade: number }` - optional. Sector subsidy allocations (`0..50` % of collected taxes per sector)
+  - `subsidySpent`: `number` - optional. Currency spent on sector subsidies in the last economy run
+  - `customsUnion`: `string` - optional. Id of the state's customs union (`pack.states[0].economy.unions`)
+  - `tradePacts`: `Record<number, "freeTrade" | "preferential" | "sanctions">` - optional. Bilateral trade pacts keyed by partner state id
+  - `transitToll`: `number` - optional. Rate (`0..0.25`) levied on third-party transit trade passing through the state's territory
+  - `unions`: `Record<string, { id: string; name: string; externalTariff: number; color?: string }>` - optional. Map-wide customs unions stored on neutral state `0` (`pack.states[0].economy.unions`)
 - `lock`: `boolean` - `true` if state is locked (not affected by regeneration)
 - `removed`: `boolean` - `true` if state is removed
 - `note`: `string` - optional. The user's note (legend) about the state, as html. Removed with it
@@ -504,7 +513,7 @@ Markets (regional economic hubs) are stored in `pack.markets: Market[]`. Note th
 - `color`: `string` - market color in hex, used for territory rendering
 - `goods`: `Record<goodId, {stock: number; price: number}>` - per-good state. A single midpoint `price` is stored; customer-facing `buyPrice` / `sellPrice` are derived on demand from the market's margin rate (`Markets.getMarginRate`: `MARKET_MARGIN`, raised by its `feePaid`)
 - `name`: `string` - optional market name, derived from the center burg's name
-- `rural`: `{ earned: number; spent: number; bought: [goodId, units][]; kept?: [goodId, units][]; margin?: number; pollTax?: [stateId, owed, paid][] }` - optional. Its rural people's last day, kept by the economy run: what their produce earned, what they spent and bought, their produce left unsold, the margin the market's center took on their produce sold and their purchases, and the poll tax they owed and paid to the states of their cells. Absent until the economy runs
+- `rural`: `{ earned: number; spent: number; bought: [goodId, units][]; kept?: [goodId, units][]; margin?: number; pollTax?: [stateId, owed, paid][]; landTax?: [stateId, paid][] }` - optional. Its rural people's last day, kept by the economy run: what their produce earned, what they spent and bought, their produce left unsold, the margin the market's center took on their produce sold and their purchases, and the poll and land taxes owed/paid to the states of their cells. Absent until the economy runs
 - `feePaid`: `number` - optional. The license fee its center burg paid its state in the last economy run: the state's `marketFee`, 0 in neutral lands. The market's margin rises with it. Absent until the economy runs
 - `note`: `string` - optional. The user's note (legend) about the market, as html. Removed with it
 
