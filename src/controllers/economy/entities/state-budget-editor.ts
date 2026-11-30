@@ -1,11 +1,29 @@
 import { sum } from "d3";
 import { Controllers } from "@/controllers";
+import {
+  ECONOMIC_DOCTRINE_IDS,
+  ECONOMIC_DOCTRINES,
+  type EconomicDoctrineId,
+  formatDoctrineEffects,
+  getSubsidyBoost,
+  getTotalSubsidyShare,
+  isEconomicDoctrine,
+  MAX_EXPORT_DUTY,
+  MAX_LAND_TAX,
+  MAX_SUBSIDY_SHARE,
+  noSubsidies,
+  type StateSubsidies,
+  SUBSIDY_SECTORS,
+  type SubsidySector
+} from "@/data/economic-doctrines";
 import { EXPENSES, type Expense } from "@/data/expenses";
 import { EXPENSE_LABELS } from "@/data/id-labels";
 import { Accounts } from "@/model/economy/accounts";
 import { Corruption } from "@/model/economy/corruption";
 import { Goods } from "@/model/economy/goods-generator";
+import { Infrastructure } from "@/model/economy/infrastructure";
 import { StateOrders } from "@/model/economy/state-orders";
+import { MAX_TRANSIT_TOLL, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Military } from "@/model/political/military-generator";
 import {
   type State,
@@ -47,21 +65,37 @@ const STYLE = /* css */ `
   #stateBudgetForm .muted { color: #666 }
   #stateBudgetForm tr.total td { font-weight: bold; border-top: 1px solid #ccc }
   #stateBudgetForm tr.minor td { color: #666; }
-  #stateBudgetForm input[type="range"] { appearance: none; width: 100%; height: 0.7em; margin: 0; padding: 0; border: 0; border-radius: 2px; vertical-align: middle }
-  #stateBudgetForm input[type="range"]::-webkit-slider-thumb { appearance: none; width: 0.6em; height: 1.2em; border-radius: 2px; background: var(--light-solid); border: 1px solid var(--dark-solid); cursor: pointer }
-  #stateBudgetForm input[type="range"]::-moz-range-thumb { width: 0.5em; height: 1.1em; border-radius: 2px; background: var(--light-solid); border: 1px solid var(--dark-solid); cursor: pointer }
-  #stateBudgetForm input[type="range"]::-moz-range-track { background: transparent }
+  #stateBudgetForm input.share[type="range"] { appearance: none; width: 100%; height: 0.7em; margin: 0; padding: 0; border: 0; border-radius: 2px; vertical-align: middle }
+  #stateBudgetForm input.share[type="range"]::-webkit-slider-thumb { appearance: none; width: 0.6em; height: 1.2em; border-radius: 2px; background: var(--light-solid); border: 1px solid var(--dark-solid); cursor: pointer }
+  #stateBudgetForm input.share[type="range"]::-moz-range-thumb { width: 0.5em; height: 1.1em; border-radius: 2px; background: var(--light-solid); border: 1px solid var(--dark-solid); cursor: pointer }
+  #stateBudgetForm input.share[type="range"]::-moz-range-track { background: transparent }
+  #stateBudgetForm input.subsidy[type="range"] { width: 100%; margin: 0; vertical-align: middle }
   #stateBudgetForm select { width: 100%; margin: 0 }
   #stateBudgetForm .scroll { max-height: 13em; overflow-y: auto }
   #stateBudgetForm .pick { width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis }
+  #stateBudgetForm td.wrap { white-space: normal; font-size: 0.88em; line-height: 1.35; padding: 0.2em 0 0.35em }
 `;
+
+const SUBSIDY_LABELS: Record<SubsidySector, () => string> = {
+  rural: () => t("Rural Subsidy"),
+  craft: () => t("Craft Subsidy"),
+  trade: () => t("Trade Subsidy")
+};
+
+const SUBSIDY_TIPS: Record<SubsidySector, () => string> = {
+  rural: () => t("Share of collected taxes spent subsidizing rural estates and resource extraction"),
+  craft: () => t("Share of collected taxes spent subsidizing urban workshops and manufacturing"),
+  trade: () => t("Share of collected taxes spent subsidizing merchants, caravans, and market hubs")
+};
 
 const dialogId = "stateBudgetEditor";
 
 let stateId = 0;
 let onApplied: (() => void) | undefined;
 let edit: {
+  doctrine: EconomicDoctrineId | undefined;
   budget: StateBudget;
+  subsidies: StateSubsidies;
   rules: TariffRule[];
   adjustments: StateFinance["adjustments"];
   collected: number; // the taxes collected in the last run, before adjustments
@@ -80,7 +114,7 @@ function open(id: number, onApply?: () => void): void {
 
   Dialog.open(dialogId, {
     title: t("Budget: {{- state}}", { state: state.name }),
-    width: "32em",
+    width: "34em",
     position: { my: "center", at: "center", of: "svg" },
     footer: economyWikiButton("stateTaxesWiki"),
     buttons: [
@@ -113,16 +147,26 @@ function render(): void {
   const state = pack.states[stateId];
   const taxes = Accounts.getBudget(stateId);
   edit = {
+    doctrine: state.economy.doctrine,
     budget: { ...state.economy.budget },
+    subsidies: { ...noSubsidies(), ...state.economy.subsidies },
     rules: copyRules(state.economy.tariffs),
     adjustments: [...state.economy.adjustments],
-    collected: taxes.salesTax + taxes.tariffs + taxes.pollTax + taxes.marketFees
+    collected:
+      taxes.salesTax +
+      taxes.exportDuties +
+      taxes.tariffs +
+      taxes.landTax +
+      taxes.transitTolls +
+      taxes.pollTax +
+      taxes.marketFees
   };
   ensureEl("stateBudgetForm").innerHTML = renderForm(state);
   mountAdjustments(ensureEl("stateAdjustments"), edit.adjustments, EconomyTerms.adjustments(), adjustments => {
     edit.adjustments = adjustments;
     drawCollected();
   });
+  drawDoctrine();
   drawCollected();
   drawBudget();
   drawRules();
@@ -132,17 +176,25 @@ function apply(): void {
   const state = pack.states[stateId];
   const read = (id: string) => ensureEl<HTMLInputElement>(id).valueAsNumber;
   const sales = minmax(read("stateSalesTax") / 100, 0, 1);
+  const land = minmax(read("stateLandTax") / 100, 0, MAX_LAND_TAX);
+  const exportDuty = minmax(read("stateExportDuty") / 100, 0, MAX_EXPORT_DUTY);
+  const transitToll = minmax(read("stateTransitToll") / 100, 0, MAX_TRANSIT_TOLL);
   const poll = Math.max(0, read("statePollTax"));
   const fee = Math.max(0, read("stateMarketFee"));
+  if (edit.doctrine) States.setDoctrine(stateId, edit.doctrine);
   States.setTaxes(
     stateId,
     Number.isFinite(sales) ? sales : state.economy.salesTax,
     Number.isFinite(poll) ? poll : state.economy.pollTax
   );
+  if (Number.isFinite(land)) States.setLandTax(stateId, land);
+  if (Number.isFinite(exportDuty)) States.setExportDuty(stateId, exportDuty);
+  if (Number.isFinite(transitToll)) States.setTransitToll(stateId, transitToll);
   if (Number.isFinite(fee)) States.setMarketFee(stateId, fee);
   const { corruption, ...expenses } = edit.budget;
   States.setCorruption(stateId, corruption);
   States.setBudget(stateId, expenses);
+  States.setSubsidies(stateId, edit.subsidies);
   States.setTariffs(stateId, edit.rules);
   States.setAdjustments(stateId, edit.adjustments);
 
@@ -165,34 +217,90 @@ const amount = (value: number, tone = "", tipText = "", id = "") =>
 
 /** The form's markup: revenue with adjustments, expenses and what they achieved, then tariffs */
 function renderForm(state: State): string {
-  const { salesTax, tariffs, pollTax, pollTaxOwed, marketFees, markets, corruption } = Accounts.getBudget(state.i);
-  const { budget } = state.economy;
+  const {
+    salesTax,
+    exportDuties,
+    tariffs,
+    landTax,
+    transitTolls,
+    pollTax,
+    pollTaxOwed,
+    marketFees,
+    markets,
+    corruption,
+    subsidies
+  } = Accounts.getBudget(state.i);
+  const { budget, doctrine } = state.economy;
+  const union = TradeDiplomacy.getStateUnion(state.i);
+  const currentSubsidies = { ...noSubsidies(), ...state.economy.subsidies };
+  const totalSubsidyPct = getTotalSubsidyShare(currentSubsidies);
+  const totalCollected = salesTax + exportDuties + tariffs + landTax + transitTolls + pollTax + marketFees;
   const percent = (id: string, value: number, step = 1, max = 100) =>
     `<td><input id="${id}" type="number" min="0" max="${max}" step="${step}" value="${value}"/> %</td>`;
   const shareRow = (key: Expense | "corruption", label: string, tipText: string, value: number, last: string) =>
     `<tr class="${key === "corruption" ? "minor" : ""}"><td data-tip="${tipText}">${label}</td>
       <td><input class="share" data-key="${key}" type="range" min="0" max="100" step="1" value="${value}"/></td>
       <td><input class="share" data-key="${key}" type="number" min="0" max="100" step="1" value="${value}"/> %</td>${last}</tr>`;
+  const subsidyRow = (sector: SubsidySector) => {
+    const shareVal = currentSubsidies[sector];
+    const spentVal = totalSubsidyPct > 0 ? rn((subsidies * shareVal) / totalSubsidyPct, 2) : 0;
+    const boostPct = rn(
+      (getSubsidyBoost({ ...state, economy: { ...state.economy, doctrine, subsidies: currentSubsidies } }, sector) -
+        1) *
+        100,
+      1
+    );
+    const tipText = `${SUBSIDY_TIPS[sector]()} (${t("Current boost: +{{boost}}%", { boost: boostPct })})`;
+    return `<tr><td data-tip="${tipText}">${SUBSIDY_LABELS[sector]()}</td>
+      <td><input class="subsidy" data-sector="${sector}" type="range" min="0" max="${MAX_SUBSIDY_SHARE}" step="1" value="${shareVal}"/></td>
+      <td><input class="subsidy" data-sector="${sector}" type="number" min="0" max="${MAX_SUBSIDY_SHARE}" step="1" value="${shareVal}"/> %</td>${amount(-spentVal, "negative")}</tr>`;
+  };
+  const doctrineOptions = [
+    ...(!doctrine ? [`<option value="" selected>${t("Balanced (Legacy)")}</option>`] : []),
+    ...ECONOMIC_DOCTRINE_IDS.map(
+      id => `<option value="${id}" ${doctrine === id ? "selected" : ""}>${ECONOMIC_DOCTRINES[id].name()}</option>`
+    )
+  ].join("");
   const columns = `<colgroup><col style="width: 8.5em"/><col/><col style="width: 5.2em"/><col style="width: 6.5em"/></colgroup>`;
   const effect = (label: string, value: string, tipText: string) =>
     `<tr><td colspan="3" data-tip="${tipText}">${label}</td><td class="amount" data-tip="${tipText}">${value}</td></tr>`;
   const share = (value: number) => `${rn(value * 100)}%`;
   const curbed = rn(Corruption.ofState(state, state.economy.collected));
   const uncurbed = rn(Corruption.getStateTendency(state)); // the setting as the expenses' districts weigh it
+  const infra = Infrastructure.getStateSummary(state.i);
+  const infraTip = t("Funded infrastructure boosts rural output, craft workshops, road carriage, and port loading");
+  const infraBonuses =
+    infra.level > 0
+      ? t("Rural +{{rural}}% · Craft +{{craft}}% · Roads -{{road}}%", {
+          rural: infra.ruralBonusPct,
+          craft: infra.craftBonusPct,
+          road: infra.roadCostReductionPct
+        })
+      : t("None (fund infrastructure)");
 
   return /* html */ `<table>${columns}
       <tbody>
+        <tr><th colspan="3" data-tip="${t("Overarching economic strategy shaping rural output, urban workshops, and trade")}">${t("Economic Doctrine")}</th><th class="actions"><button id="stateDoctrineDefaults" type="button" class="icon-arrows-cw" data-tip="${t("Apply default land tax, export duty, and subsidies for this doctrine")}">${t("Defaults")}</button></th></tr>
+        <tr><td>${t("Doctrine")}</td><td colspan="3"><select id="stateDoctrine">${doctrineOptions}</select></td></tr>
+        <tr><td colspan="4" id="stateDoctrineSummary" class="wrap muted"></td></tr>
+        <tr><td>${t("Customs Union")}</td><td colspan="2" class="muted">${union ? escapeHtml(union.name) : `<i>${t("None")}</i>`}</td><td class="actions amount"><button id="stateOpenTradeDiplomacy" type="button" class="icon-bank" data-tip="${t("Manage customs unions, trade pacts, and chokepoints")}">${t("Trade Blocs")}</button></td></tr>
+      </tbody>
+      <tbody>
         <tr><th colspan="4" data-tip="${t("State taxes. Changes apply on regeneration")}">${t("Revenue")}</th></tr>
         <tr><td>${t("Sales Tax")}</td><td></td>${percent("stateSalesTax", rn(state.economy.salesTax * 100, 2), 0.5)}${amount(salesTax, "positive")}</tr>
+        <tr><td data-tip="${t("Tax levied on rural produce earnings sold at markets")}">${t("Land Tax")}</td><td></td>${percent("stateLandTax", rn((state.economy.landTax || 0) * 100, 2), 0.5, MAX_LAND_TAX * 100)}${amount(landTax, "positive")}</tr>
+        <tr><td data-tip="${t("Duty charged on goods exported to foreign states")}">${t("Export Duty")}</td><td></td>${percent("stateExportDuty", rn((state.economy.exportDuty || 0) * 100, 2), 0.5, MAX_EXPORT_DUTY * 100)}${amount(exportDuties, "positive")}</tr>
+        <tr><td data-tip="${t("Toll levied on third-party trade crossing this state's territory or straits")}">${t("Transit Toll")}</td><td></td>${percent("stateTransitToll", rn((state.economy.transitToll || 0) * 100, 2), 0.5, MAX_TRANSIT_TOLL * 100)}${amount(transitTolls, "positive")}</tr>
         <tr><td>${t("Poll Tax")}</td><td></td><td><input id="statePollTax" type="number" min="0" max="10" step="0.01" value="${state.economy.pollTax}"/></td>${amount(pollTax, "positive", pollTaxOwed ? EconomyTerms.collected(pollTax, pollTaxOwed) : "")}</tr>
         <tr><td data-tip="${t("Paid a day by each market centered in the state, from its margin")}">${t("Market License")}</td><td class="muted">${t("Markets: {{markets}}", { markets })}</td><td><input id="stateMarketFee" type="number" min="0" step="1" value="${state.economy.marketFee || 0}"/></td>${amount(marketFees, "positive")}</tr>
         <tr><td>${t("Import Tariffs")}</td><td></td><td></td>${amount(tariffs, "positive")}</tr>
         <tr><td colspan="4" id="stateAdjustments"></td></tr>
-        <tr class="total"><td colspan="3">${t("Collected")}</td>${amount(salesTax + tariffs + pollTax + marketFees, "", "", "stateCollected")}</tr>
+        <tr class="total"><td colspan="3">${t("Collected")}</td>${amount(totalCollected, "", "", "stateCollected")}</tr>
       </tbody>
       <tbody id="stateBudget">
-        <tr><th colspan="3" data-tip="${EconomyTerms.budget()}">${t("Expenses")}</th><th class="actions"><button id="stateBudgetReset" type="button" class="icon-arrows-cw" data-tip="${t("Reset the budget to the state's defaults")}">${t("Reset")}</button></th></tr>
+        <tr><th colspan="3" data-tip="${EconomyTerms.budget()}">${t("Expenses & Subsidies")}</th><th class="actions"><button id="stateBudgetReset" type="button" class="icon-arrows-cw" data-tip="${t("Reset the budget and subsidies to defaults")}">${t("Reset")}</button></th></tr>
         ${EXPENSES.map(expense => shareRow(expense, EXPENSE_LABELS[expense], EconomyTerms.expenseTip(expense), budget[expense], amount(-state.economy.spent[expense], "negative"))).join("")}
+        ${SUBSIDY_SECTORS.map(subsidyRow).join("")}
         <tr class="total"><td data-tip="${EconomyTerms.stateTreasury()}">${t("Day Balance")}</td><td></td><td id="stateBudgetBalance"></td>${amount(state.economy.treasury, tone(state.economy.treasury), EconomyTerms.stateTreasury())}</tr>
         ${shareRow("corruption", t("Corruption"), EconomyTerms.corruption(), budget.corruption, amount(-corruption, "negative"))}
       </tbody>
@@ -201,6 +309,7 @@ function renderForm(state: State): string {
         ${effect(t("Army upkeep"), share(Military.getUpkeep(state.i)), EconomyTerms.upkeep())}
         ${effect(t("Corruption curbed"), `${uncurbed}% → ${curbed}%`, EconomyTerms.expenseTip("administration"))}
         ${effect(t("Infrastructure served"), share(StateOrders.getProvision(state, "infrastructure")), EconomyTerms.expenseTip("infrastructure"))}
+        <tr><td data-tip="${infraTip}">${t("Infrastructure bonuses")}</td><td colspan="3" class="amount" data-tip="${infraTip}">${infraBonuses}</td></tr>
         ${effect(t("Court and clergy served"), share(StateOrders.getProvision(state, "court")), EconomyTerms.expenseTip("court"))}
       </tbody>
     </table>
@@ -211,12 +320,23 @@ function renderForm(state: State): string {
     <div class="scroll"><table><colgroup><col/><col/><col style="width: 6.5em"/><col style="width: 5.2em"/><col style="width: 1.4em"/></colgroup><tbody id="stateTariffRules"></tbody></table></div>`;
 }
 
+function drawDoctrine(): void {
+  const el = ensureEl("stateDoctrineSummary");
+  if (!edit.doctrine) {
+    el.innerHTML = escapeHtml(t("No active doctrine (neutral 1.0× modifiers). Select a doctrine to enable bonuses."));
+    return;
+  }
+  const d = ECONOMIC_DOCTRINES[edit.doctrine];
+  const effects = formatDoctrineEffects(edit.doctrine);
+  el.innerHTML = `${escapeHtml(d.summary())}${effects ? `<br><b>${t("Modifiers")}:</b> ${escapeHtml(effects)}` : ""}`;
+}
+
 /** Adjustments: the user's own lines, added to what the state collects */
 function drawCollected(): void {
   ensureEl("stateCollected").innerHTML = formatPrice(edit.collected + sum(edit.adjustments, line => line.value));
 }
 
-/** Expenses: each a share of the taxes, officials' part grayed; the balance is left or lacking */
+/** Expenses & subsidies: each a share of the taxes, officials' part grayed; the balance is left or lacking */
 function drawBudget(): void {
   const { economy } = pack.states[stateId];
   const set = economy.budget.corruption;
@@ -230,7 +350,11 @@ function drawBudget(): void {
         key === "corruption" ? 100 : edit.budget.corruption * taken
       );
   }
-  const balance = 100 - sum(EXPENSES.map(expense => edit.budget[expense]));
+  for (const input of ensureEl("stateBudget").querySelectorAll<HTMLInputElement>("input.subsidy")) {
+    const sector = input.dataset.sector as SubsidySector;
+    input.value = String(edit.subsidies[sector]);
+  }
+  const balance = 100 - sum(EXPENSES.map(expense => edit.budget[expense])) - getTotalSubsidyShare(edit.subsidies);
   ensureEl("stateBudgetBalance").innerHTML = `<span class="${tone(balance)}">${balance}%</span>`;
 }
 
@@ -257,13 +381,25 @@ const ruleRow = (target: HTMLElement) => target.closest<HTMLElement>("#stateTari
 
 function onInput(event: Event): void {
   const input = event.target as HTMLInputElement;
-  if (!input.matches("#stateBudget input.share")) return;
-  edit.budget[input.dataset.key as keyof StateBudget] = minmax(Math.round(input.valueAsNumber || 0), 0, 100);
-  drawBudget();
+  if (input.matches("#stateBudget input.share")) {
+    edit.budget[input.dataset.key as keyof StateBudget] = minmax(Math.round(input.valueAsNumber || 0), 0, 100);
+    drawBudget();
+  } else if (input.matches("#stateBudget input.subsidy")) {
+    const sector = input.dataset.sector as SubsidySector;
+    edit.subsidies[sector] = minmax(Math.round(input.valueAsNumber || 0), 0, MAX_SUBSIDY_SHARE);
+    drawBudget();
+  }
 }
 
 function onChange(event: Event): void {
-  const row = ruleRow(event.target as HTMLElement);
+  const target = event.target as HTMLElement;
+  if (target.id === "stateDoctrine") {
+    const val = (target as HTMLSelectElement).value;
+    edit.doctrine = isEconomicDoctrine(val) ? val : undefined;
+    drawDoctrine();
+    return;
+  }
+  const row = ruleRow(target);
   const rule = row && edit.rules[+row.dataset.index!];
   if (!rule) return;
   const rate = row.querySelector<HTMLInputElement>("input.rate")?.valueAsNumber;
@@ -275,8 +411,22 @@ function onChange(event: Event): void {
 function onClick(event: MouseEvent): void {
   const target = event.target as HTMLElement;
   const state = pack.states[stateId];
-  if (target.closest("#stateBudgetReset")) {
+  if (target.closest("#stateOpenTradeDiplomacy")) {
+    void Controllers.TradeDiplomacyOverview.open(stateId, "unions");
+  } else if (target.closest("#stateDoctrineDefaults")) {
+    const doctrine = edit.doctrine ?? States.defineDoctrine(state);
+    edit.doctrine = doctrine;
+    const doctrineSelect = ensureEl<HTMLSelectElement>("stateDoctrine");
+    doctrineSelect.value = doctrine;
+    const fiscal = States.defineFiscalPolicy(state, doctrine);
+    ensureEl<HTMLInputElement>("stateLandTax").value = String(rn(fiscal.landTax * 100, 2));
+    ensureEl<HTMLInputElement>("stateExportDuty").value = String(rn(fiscal.exportDuty * 100, 2));
+    edit.subsidies = { ...fiscal.subsidies };
+    drawDoctrine();
+    drawBudget();
+  } else if (target.closest("#stateBudgetReset")) {
     edit.budget = { ...States.defineExpenses(state), corruption: States.defineCorruption(state) };
+    edit.subsidies = { ...States.defineFiscalPolicy(state, edit.doctrine).subsidies };
     drawBudget();
   } else if (target.closest("#stateTariffAdd")) {
     edit.rules.push({ states: "all", goods: "all", rate: 0.1 });

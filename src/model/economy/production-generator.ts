@@ -1,4 +1,5 @@
 import { sum } from "d3";
+import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import { noExpenses } from "@/data/expenses";
 import type { Burg } from "@/model/political/burgs-generator";
 import type { DealKind, Good, Market, Transaction } from "@/types/economy";
@@ -18,6 +19,7 @@ import {
 } from "./demand";
 import { EconomyDebug } from "./economy-debug";
 import { Goods } from "./goods-generator";
+import { Infrastructure } from "./infrastructure";
 import { Markets } from "./markets-generator";
 import { Output } from "./output";
 import { Prosperity } from "./prosperity";
@@ -176,7 +178,11 @@ export class ProductionModule {
       burg.pollTaxPaid = 0;
       burg.treasury = sum(burg.adjustments ?? [], line => line.value);
     }
-    for (const state of pack.states) if (state.i && !state.removed) state.economy.spent = noExpenses();
+    for (const state of pack.states)
+      if (state.i && !state.removed) {
+        state.economy.spent = noExpenses();
+        state.economy.subsidySpent = 0;
+      }
     pack.cells.prosperity = new Uint8Array(pack.cells.i.length);
     Taxes.collect();
   }
@@ -848,7 +854,14 @@ export class ProductionModule {
 
   /** The good's modifiers at the burg, fixed for the run; a deposit gives more while it lasts */
   private getBurgModifiers(day: BurgDay, good: Good): number {
-    day.modifiers[good.i] ??= Output.getModifiers(good, day.burg.cell);
+    if (day.modifiers[good.i] === undefined) {
+      const state = pack.states?.[day.burg.state || 0];
+      const craftMult =
+        getDoctrineModifiers(state).craftOutputMult *
+        getSubsidyBoost(state, "craft") *
+        Infrastructure.getCraftMultiplier(day.burg);
+      day.modifiers[good.i] = Output.getModifiers(good, day.burg.cell) * craftMult;
+    }
     return day.modifiers[good.i] * (this.isWorkingDeposit(day, good) ? DEPOSIT_OUTPUT : 1);
   }
 
@@ -863,7 +876,8 @@ export class ProductionModule {
     const market = marketWorkforce ? (index.marketWorkers[day.market.i]?.[goodId] || 0) / marketWorkforce : 0;
     const world = index.worldWorkforce ? (index.worldWorkers[goodId] || 0) / index.worldWorkforce : 0;
     const excess = world ? Math.min(Math.max(market / world - 1, 0), 1) : 0;
-    return 1 + BURG_SPECIALIZATION * Math.min(own, 1) + MARKET_SPECIALIZATION * excess;
+    const specMult = getDoctrineModifiers(pack.states?.[day.burg.state || 0]).specializationMult;
+    return 1 + BURG_SPECIALIZATION * specMult * Math.min(own, 1) + MARKET_SPECIALIZATION * excess;
   }
 
   /** Output value per worker: the lot's best price less sales tax, as input prices include theirs */

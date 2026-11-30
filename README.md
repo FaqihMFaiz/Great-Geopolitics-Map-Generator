@@ -2,11 +2,11 @@
   <img src="public/images/icons/icon_x512.png" alt="Great Geopolitics Map Generator" width="180" />
 </p>
 
-# Great Geopolitics Map Generator (`v0.1.3a`)
+# Great Geopolitics Map Generator (`v0.2`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.1 Foundational Update (`v0.1.3a`)** establishes our distinct geopolitical identity with **Imperial Parchment & dark/light UI themes**, a **Burgundy & Gold Globe-Compass emblem and splash screen**, **comprehensive state intelligence ledgers**, **connected continental geography**, **deep cultural trees & geopolitical kinship**, and **provincial economic, resource, and trade reporting** with CSV and PDF export.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.2 Economy Update (`v0.2`)** builds atop our Imperial Parchment geopolitical foundation with **Economic Doctrines & Fiscal Policy**, **Customs Unions & Trade Diplomacy**, **Strategic Chokepoints & Transit Tolls**, **Infrastructure Economic Transformation**, and the **Trade Dependency & Economic Leverage Index**.
 
 ![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
 
@@ -18,8 +18,8 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 
 | Version | Milestone | Focus |
 | --- | --- | --- |
-| **v0.1** *(Current)* | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
-| **v0.2** | **Economy Update** | Deepened economic simulation, production chains, trade dynamics, markets, and state finances |
+| **v0.1** | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
+| **v0.2** *(Current)* | **Economy Update** | Economic Doctrines, Land Tax, Export Duties & Sector Subsidies; Customs Unions, Trade Pacts, Embargoes & Transit Tolls; Strategic Chokepoints; Infrastructure production/logistics scaling; and Trade Dependency & Economic Leverage Index |
 | **v0.3** | **States and Politics Update** | Internal politics, factions, governments, stability, succession, and statecraft mechanics |
 | **v0.4** | **Religions Update** | Expanded religious hierarchies, schisms, doctrines, syncretism, and confessional geopolitics |
 | **v0.5** | **Geography Update** | Terrain generation refinements, climate/biome depth, strategic chokepoints, and worldbuilding tools |
@@ -27,6 +27,18 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | **v0.7** | **Diplomacy and International Relations** | Treaties, alliances, spheres of influence, vassalage tiers, wars, and congresses |
 | **v0.8** | **Laws, Regions and Autonomy Update** | Constitutional laws, regional governance, decentralized autonomy, and administrative charters |
 | **v0.9** | **Modern Era Update** | Industrialization, modern borders, ideologies, demographic shifts, and contemporary geopolitics |
+
+## What's New in v0.2 — The Economy Update
+
+![Great Geopolitics Map Generator v0.2 — Infrastructure Impact & Economic Doctrine Policy](docs/images/v0.2-infrastructure-and-economic-policy.jpg)
+
+![Great Geopolitics Map Generator v0.2 — Trade Dependency, Economic Leverage & Controlled Chokepoints](docs/images/v0.2-trade-dependency-and-chokepoints.jpg)
+
+- **Economic Doctrines & Expanded Fiscal Policy:** Six distinct economic doctrines (`Agrarian`, `Mercantilist`, `Free Trade`, `Command`, `Laissez-Faire`, and `Guild / Corporatist`), plus interactive **Land Tax**, **Export Duty**, and **Sector Subsidies** (`Rural`, `Craft`, `Trade`) integrated directly into `StateBudgetEditor`, `StateOverview`, production, and trade.
+- **Geopolitical Trade Diplomacy & Customs Unions:** Form multi-state **Customs Unions** with shared external tariffs, bilateral **Free Trade** / **Preferential** agreements or **Embargoes** / **Sanctions**, and **Transit Tolls** on cross-border corridors in the dedicated **Trade Diplomacy Overview (`Trade Blocs`)** dialog.
+- **Strategic Chokepoints:** Automatic detection and global ranking of high-volume **Maritime Straits**, **Mountain Passes**, **River Crossings**, **Port Hubs**, and **Border Gates** with map zoom links and daily toll revenue tracking.
+- **Infrastructure Economic Transformation:** Funded state and provincial infrastructure actively scales rural output (`+14%`–`+20%` with road/river access), urban craft output (`+16%` base + civic plaza/port/citadel synergy), and trade route logistics (`-30%` paved road cost, `-10%` trail cost, `-40%` port loading cost).
+- **Trade Dependency & Economic Leverage Index:** Evaluates every state (`0–100`: `Autarkic`, `Balanced`, `Exposed`, `Dependent`) by Trade/GDP exposure, HHI partner concentration, and critical commodity imports with per-partner `Leverage Score` breakdowns, plus fixed State Overview dialog minimization.
 
 ## What's New in v0.1.3 / v0.1.3a — The UI & Identity Update
 

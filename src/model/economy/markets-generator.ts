@@ -1,5 +1,6 @@
 import Alea from "alea";
 import { quadtree } from "d3";
+import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import type { Burg } from "@/model/political/burgs-generator";
 import type { Market } from "@/types/economy";
 import { getColors, getRandomColor, requireFill } from "@/utils/color-utils";
@@ -7,6 +8,7 @@ import { FlatQueue } from "@/utils/flat-queue";
 import { t } from "@/utils/i18n";
 import { notify } from "@/utils/notices";
 import { minmax } from "@/utils/number-utils";
+import { TradeDiplomacy } from "./trade-diplomacy";
 
 const OTHER_LANDMASS_SPACING = 0.5; // share of the market spacing a market on another landmass keeps clear
 const MARKET_FEE_DETERRENCE = 35; // market fee a day that halves a burg's chance to be a center and doubles each market's area
@@ -119,7 +121,10 @@ export class MarketsModule {
   }
 
   private feeFactor(burg: Burg) {
-    return 1 + this.getFee(burg.state || 0) / MARKET_FEE_DETERRENCE;
+    const state = pack.states?.[burg.state || 0];
+    const { marketFeeMult } = getDoctrineModifiers(state);
+    const tradeBoost = getSubsidyBoost(state, "trade");
+    return (1 + this.getFee(burg.state || 0) / MARKET_FEE_DETERRENCE) * (marketFeeMult / tradeBoost);
   }
 
   /** Moves each market to the best burg it serves: spacing can seat a hamlet beside a blocked city */
@@ -231,9 +236,10 @@ export class MarketsModule {
           if (cells.f[burg.cell] !== cells.f[neighborId]) cost += ISLAND_CHANGE_COST;
           const neighborState = cells.state[neighborId];
           if (neighborState && !isNative) {
-            cost += DIFFERENT_STATE_COST;
-            const isEnemy = pack.states[burg.state || 0]?.diplomacy?.[neighborState] === "Enemy";
-            if (isEnemy && cells.state[cellId] !== neighborState) cost += ENEMY_STATE_COST;
+            const sameUnion = TradeDiplomacy.sameCustomsUnion(burg.state || 0, neighborState);
+            cost += sameUnion ? DIFFERENT_STATE_COST * 0.25 : DIFFERENT_STATE_COST;
+            if (TradeDiplomacy.isBlocked(burg.state || 0, neighborState) && cells.state[cellId] !== neighborState)
+              cost += ENEMY_STATE_COST;
           }
         }
 

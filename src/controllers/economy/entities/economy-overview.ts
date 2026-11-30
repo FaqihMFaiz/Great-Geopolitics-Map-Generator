@@ -1,4 +1,5 @@
 import { Controllers } from "@/controllers";
+import { getTotalSubsidyShare } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
 import { EXPENSE_LABELS } from "@/data/id-labels";
 import { Accounts, type GroupLiving, type ProvinceAccounts, type StateAccounts } from "@/model/economy/accounts";
@@ -197,11 +198,15 @@ function renderStateCards(
 
 /** What the state collected today, by tax */
 function renderRevenue(stateId: number, accounts: StateAccounts): string {
-  const { salesTax, tariffs, pollTax, pollTaxOwed, marketFees } = Accounts.getBudget(stateId);
+  const { salesTax, exportDuties, tariffs, landTax, transitTolls, pollTax, pollTaxOwed, marketFees } =
+    Accounts.getBudget(stateId);
   const { economy } = pack.states[stateId];
   const share = accounts.product ? rn((accounts.taxes / accounts.product) * 100, 1) : 0;
   return `<div><h4 data-tip="${t("What the state collected today")}"><span>${t("Revenue")}</span>${budgetButton()}</h4>
     ${line(t("Sales tax: {{rate}}%", { rate: rn((economy.salesTax || 0) * 100, 1) }), salesTax, "", "positive")}
+    ${(economy.landTax || 0) > 0 || landTax > 0 ? line(t("Land tax: {{rate}}%", { rate: rn((economy.landTax || 0) * 100, 1) }), landTax, "", "positive") : ""}
+    ${(economy.exportDuty || 0) > 0 || exportDuties > 0 ? line(t("Export duty: {{rate}}%", { rate: rn((economy.exportDuty || 0) * 100, 1) }), exportDuties, "", "positive") : ""}
+    ${(economy.transitToll || 0) > 0 || (transitTolls || 0) > 0 ? line(t("Transit toll: {{rate}}%", { rate: rn((economy.transitToll || 0) * 100, 1) }), transitTolls || 0, "", "positive") : ""}
     ${line(t("Import tariffs"), tariffs, "", "positive")}
     ${line(t("Poll tax: {{rate}} a head", { rate: economy.pollTax || 0 }), pollTax, pollTax ? EconomyTerms.collected(pollTax, pollTaxOwed) : "", "positive")}
     ${line(t("Market licenses: {{fee}} each", { fee: economy.marketFee || 0 }), marketFees, "", "positive")}
@@ -215,12 +220,15 @@ function renderRevenue(stateId: number, accounts: StateAccounts): string {
 function renderExpenses(stateId: number): string {
   const { economy } = pack.states[stateId];
   const { budget } = economy;
-  const balance = 100 - EXPENSES.reduce((total, expense) => total + budget[expense], 0); // below 0 when the state spends beyond its taxes
+  const subsidyShare = getTotalSubsidyShare(economy.subsidies);
+  const subsidySpent = economy.subsidySpent || 0;
+  const balance = 100 - EXPENSES.reduce((total, expense) => total + budget[expense], 0) - subsidyShare; // below 0 when the state spends beyond its taxes
   const row = (name: string, share: number, bar: string, value: number, tip: string, tone: string) =>
     `<div data-tip="${tip}" class="row budget"><span class="name">${name}</span><span class="right">${share}%</span>${bar}<span class="right ${tone}">${formatPrice(value)}</span></div>`;
   const corruption = Corruption.ofState(pack.states[stateId], economy.collected);
   return `<div><h4 data-tip="${EconomyTerms.budget()}"><span>${t("Expenses")}</span>${budgetButton()}</h4>
     ${EXPENSES.map(expense => row(EXPENSE_LABELS[expense], budget[expense], `<div class="bar" style="background: ${budgetBackground(budget[expense], corruption)}"></div>`, -economy.spent[expense], EconomyTerms.expenseTip(expense), "negative")).join("")}
+    ${subsidyShare > 0 || subsidySpent > 0 ? row(t("Sector subsidies"), subsidyShare, "<span></span>", -subsidySpent, t("State subsidies paid to rural, craft, and trade sectors"), "negative") : ""}
     <div class="total">${row(t("Day Balance"), balance, "<span></span>", economy.treasury, EconomyTerms.stateTreasury(), tone(economy.treasury))}</div>
     ${pocketedLine(corruption, economy.pocketed, EconomyTerms.corruption())}
   </div>`;

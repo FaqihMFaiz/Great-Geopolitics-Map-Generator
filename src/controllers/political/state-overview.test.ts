@@ -662,4 +662,65 @@ describe("StateOverview", () => {
     expect(badge.style.color).toMatch(/^(#ffffff|rgb\(255, 255, 255\))$/i);
     expect(badge.style.background).not.toBe("");
   });
+
+  it("renders active economic doctrine, land tax, export duty, and sector subsidies in Economic tab", () => {
+    pack.states[1].economy.doctrine = "mercantilist";
+    pack.states[1].economy.landTax = 0.06;
+    pack.states[1].economy.exportDuty = 0.08;
+    pack.states[1].economy.transitToll = 0.04;
+    pack.states[1].economy.customsUnion = "golden-league";
+    pack.states[0].economy.unions = {
+      "golden-league": { id: "golden-league", name: "Golden League", externalTariff: 0.12 }
+    };
+    pack.states[1].economy.subsidies = { rural: 0, craft: 6, trade: 2 };
+    StateOverview.open(1, "economic");
+
+    const text = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(text).toContain("Doctrine: Mercantilist");
+    expect(text).toContain("Customs Union: Golden League");
+    expect(text).toContain("Land Tax");
+    expect(text).toContain("6%");
+    expect(text).toContain("Export Duty");
+    expect(text).toContain("8%");
+    expect(text).toContain("Transit Toll");
+    expect(text).toContain("4%");
+    expect(text).toContain("Sector Subsidies");
+
+    pack.states[1].economy.tradePacts = { 2: "freeTrade" };
+    document.querySelector<HTMLElement>('[data-tab="diplomacy"]')!.click();
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("Free Trade");
+  });
+
+  it("toggles dialog-minimized when clicking the minimize button on floating or docked dialog", () => {
+    StateOverview.open(1, "economic");
+    const frame = document.getElementById("stateOverview")!.closest(".dialog-window")!;
+    const collapseBtn = frame.querySelector<HTMLElement>(".dialog-titlebar-collapse")!;
+
+    expect(frame.classList.contains("dialog-minimized")).toBe(false);
+    collapseBtn.click();
+    expect(frame.classList.contains("dialog-minimized")).toBe(true);
+    collapseBtn.click();
+    expect(frame.classList.contains("dialog-minimized")).toBe(false);
+
+    // Works identically when docked
+    frame.classList.add("dialog-docked");
+    collapseBtn.click();
+    expect(frame.classList.contains("dialog-minimized")).toBe(true);
+  });
+
+  it("renders infrastructure impact and trade dependency leverage in Economic tab", () => {
+    pack.states[1].economy.spent.infrastructure = 20;
+    pack.states[1].rural = 100;
+    pack.states[1].urban = 20;
+    StateOverview.open(1, "economic");
+
+    const text = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(text).toContain("Trade Dependency");
+    expect(text).toContain("Infrastructure Impact");
+    expect(text).toContain("Rural Output Boost");
+    expect(text).toContain("Craft Output Boost");
+    expect(text).toContain("Trade Dependency & Economic Leverage");
+    expect(text).toContain("48 / 100 (Exposed)");
+    expect(text).toContain("Oakhaven");
+  });
 });

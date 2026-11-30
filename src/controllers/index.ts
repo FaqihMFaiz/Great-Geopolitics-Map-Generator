@@ -95,6 +95,8 @@ export const Controllers = createRegistry(
     TradeAnimationEditor: () =>
       import("@/controllers/economy/trade/trade-animation-editor").then(m => m.TradeAnimationEditor),
     TradeDetails: () => import("@/controllers/economy/trade/trade-details").then(m => m.TradeDetails),
+    TradeDiplomacyOverview: () =>
+      import("@/controllers/economy/trade/trade-diplomacy-overview").then(m => m.TradeDiplomacyOverview),
     WrapTool: () => import("@/controllers/graph/wrap-tool").then(m => m.WrapTool),
     TransformTool: () => import("@/controllers/graph/transform-tool").then(m => m.TransformTool),
     TransportEditor: () => import("@/controllers/story/journeys/transport-editor").then(m => m.TransportEditor),

@@ -61,6 +61,7 @@ export type RuralDay = {
   kept?: [goodId: number, units: number][]; // their produce left unsold, which they keep; missing in maps saved before it
   margin?: number; // what the market's center took on their produce sold and their purchases, in no deal
   pollTax?: [stateId: number, owed: number, paid: number][];
+  landTax?: [stateId: number, paid: number][];
 };
 
 /** sale, input, demand, kept, order: named by DEAL_KINDS */

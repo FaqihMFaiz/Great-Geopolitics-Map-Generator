@@ -2,10 +2,28 @@ import Alea from "alea";
 import { mean, median, quadtree, sum } from "d3";
 import { CULTURE_TYPES } from "@/data/culture-types";
 import { getInverseRelation, RELATIONS } from "@/data/diplomacy";
+import {
+  ECONOMIC_DOCTRINE_IDS,
+  ECONOMIC_DOCTRINES,
+  type EconomicDoctrineId,
+  MAX_EXPORT_DUTY,
+  MAX_LAND_TAX,
+  MAX_SUBSIDY_SHARE,
+  noSubsidies,
+  pickDefaultDoctrine,
+  type StateSubsidies,
+  SUBSIDY_SECTORS
+} from "@/data/economic-doctrines";
 import { EXPENSES, type Expense, noExpenses } from "@/data/expenses";
 import { getCanonicalNameBase } from "@/data/name-bases";
 import type { Label } from "@/model/annotations/labels-generator";
 import { Goods } from "@/model/economy/goods-generator";
+import {
+  type CustomsUnion,
+  MAX_TRANSIT_TOLL,
+  TradeDiplomacy,
+  type TradePactType
+} from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Emblems } from "@/model/political/emblems-generator";
@@ -81,6 +99,15 @@ export interface StateFinance {
   pocketed: number; // what officials pocketed in the last run
   treasury: number;
   tariffs: TariffRule[];
+  doctrine?: EconomicDoctrineId;
+  landTax?: number; // share (0–0.5) taxed on rural produce earnings
+  exportDuty?: number; // share (0–0.5) levied on foreign exports
+  subsidies?: StateSubsidies; // % of collected taxes spent subsidizing rural/craft/trade
+  subsidySpent?: number; // currency spent on subsidies last run
+  customsUnion?: string; // customs union id
+  tradePacts?: Record<number, TradePactType>; // bilateral partner state id -> trade pact
+  transitToll?: number; // share (0–0.25) levied on third-party transit trade
+  unions?: Record<string, CustomsUnion>; // map-wide customs unions, stored on state 0
 }
 
 /** Anarchies levy nothing, like the neutral lands */
@@ -97,7 +124,12 @@ export const noFinance = (): StateFinance => ({
   spent: noExpenses(),
   pocketed: 0,
   treasury: 0,
-  tariffs: []
+  tariffs: [],
+  landTax: 0,
+  exportDuty: 0,
+  subsidies: noSubsidies(),
+  subsidySpent: 0,
+  transitToll: 0
 });
 
 interface Campaign {
@@ -999,6 +1031,7 @@ class StatesModule {
     valid.forEach(s => {
       if (!s.lock) s.economy.tariffs = this.defineTariffs(s);
     });
+    TradeDiplomacy.generate();
     log.timeEnd("generateDiplomacy");
   }
 
@@ -1184,7 +1217,30 @@ class StatesModule {
       s.economy.tariffs = this.defineTariffs(s);
       s.alert = this.defineAlert(s);
       s.economy.budget = this.defineBudget(s, this.defineCorruption(s));
+      const doctrine = this.defineDoctrine(s);
+      const fiscal = this.defineFiscalPolicy(s, doctrine);
+      s.economy.doctrine = doctrine;
+      s.economy.landTax = fiscal.landTax;
+      s.economy.exportDuty = fiscal.exportDuty;
+      s.economy.subsidies = fiscal.subsidies;
     }
+  }
+
+  defineDoctrine(state: State): EconomicDoctrineId {
+    return pickDefaultDoctrine(state);
+  }
+
+  defineFiscalPolicy(
+    state: State,
+    doctrine = state.economy.doctrine ?? this.defineDoctrine(state)
+  ): { landTax: number; exportDuty: number; subsidies: StateSubsidies } {
+    if (!levies(state)) return { landTax: 0, exportDuty: 0, subsidies: noSubsidies() };
+    const { defaultLandTax, defaultExportDuty, defaultSubsidies } = ECONOMIC_DOCTRINES[doctrine];
+    return {
+      landTax: defaultLandTax,
+      exportDuty: defaultExportDuty,
+      subsidies: { ...defaultSubsidies }
+    };
   }
 
   /** A title for a people before the Bronze Age; others keep the form's */
@@ -1531,6 +1587,7 @@ class StatesModule {
       if (other.i && !other.removed && other.neighbors) other.neighbors = other.neighbors.filter(n => n !== stateId);
     pack.states[stateId] = { i: stateId, removed: true } as State;
     this.pruneTariffs({ states: [stateId] });
+    TradeDiplomacy.prune([stateId]);
     this.collectStatistics();
   }
 
@@ -1576,6 +1633,7 @@ class StatesModule {
       if (ids.has(owner)) pack.cells.state[cell] = rulingStateId;
     });
     this.pruneTariffs({ states: ids });
+    TradeDiplomacy.prune(ids);
     this.movePollTax(rulingStateId, ids);
     this.findNeighbors();
     this.collectStatistics();
@@ -1583,18 +1641,28 @@ class StatesModule {
     if (asProvinces) Provinces.getPoles();
   }
 
-  /** Last run's rural poll tax, kept per market by state, follows the lands to their new ruler */
+  /** Last run's rural taxes, kept per market by state, follow the lands to their new ruler */
   private movePollTax(rulingStateId: number, stateIds: Set<number>): void {
     for (const market of pack.markets ?? []) {
       const rural = market?.rural;
-      if (!rural?.pollTax?.some(([stateId]) => stateIds.has(stateId))) continue;
-      const rows = new Map<number, [number, number, number]>();
-      for (const [id, owed, paid] of rural.pollTax) {
-        const stateId = stateIds.has(id) ? rulingStateId : id;
-        const row = rows.get(stateId) ?? [stateId, 0, 0];
-        rows.set(stateId, [stateId, row[1] + owed, row[2] + paid]);
+      if (!rural) continue;
+      if (rural.pollTax?.some(([stateId]) => stateIds.has(stateId))) {
+        const rows = new Map<number, [number, number, number]>();
+        for (const [id, owed, paid] of rural.pollTax) {
+          const stateId = stateIds.has(id) ? rulingStateId : id;
+          const row = rows.get(stateId) ?? [stateId, 0, 0];
+          rows.set(stateId, [stateId, row[1] + owed, row[2] + paid]);
+        }
+        rural.pollTax = [...rows.values()];
       }
-      rural.pollTax = [...rows.values()];
+      if (rural.landTax?.some(([stateId]) => stateIds.has(stateId))) {
+        const rows = new Map<number, number>();
+        for (const [id, paid] of rural.landTax) {
+          const stateId = stateIds.has(id) ? rulingStateId : id;
+          rows.set(stateId, (rows.get(stateId) || 0) + paid);
+        }
+        rural.landTax = [...rows.entries()];
+      }
     }
   }
 
@@ -1649,6 +1717,63 @@ class StatesModule {
       throw new Error("The poll tax must be a non-negative number");
     state.economy.salesTax = rn(salesTax, 4);
     state.economy.pollTax = rn(pollTax, 4);
+  }
+
+  /** Set a state's economic doctrine; optionally resets land tax, export duty and subsidies to its defaults */
+  setDoctrine(stateId: number, doctrine: EconomicDoctrineId, applyDefaults = false): void {
+    const state = this.ruled(stateId);
+    requireOneOf(doctrine, ECONOMIC_DOCTRINE_IDS, "The economic doctrine");
+    state.economy.doctrine = doctrine;
+    if (applyDefaults) {
+      const fiscal = this.defineFiscalPolicy(state, doctrine);
+      state.economy.landTax = fiscal.landTax;
+      state.economy.exportDuty = fiscal.exportDuty;
+      state.economy.subsidies = fiscal.subsidies;
+    }
+  }
+
+  /** Set a state's land tax (0 to MAX_LAND_TAX) levied on rural produce earnings */
+  setLandTax(stateId: number, landTax: number): void {
+    const state = this.ruled(stateId);
+    if (typeof landTax !== "number" || !Number.isFinite(landTax) || landTax < 0 || landTax > MAX_LAND_TAX)
+      throw new Error(`The land tax must be a number from 0 to ${MAX_LAND_TAX}`);
+    state.economy.landTax = rn(landTax, 4);
+  }
+
+  /** Set a state's export duty (0 to MAX_EXPORT_DUTY) levied on foreign exports */
+  setExportDuty(stateId: number, exportDuty: number): void {
+    const state = this.ruled(stateId);
+    if (
+      typeof exportDuty !== "number" ||
+      !Number.isFinite(exportDuty) ||
+      exportDuty < 0 ||
+      exportDuty > MAX_EXPORT_DUTY
+    )
+      throw new Error(`The export duty must be a number from 0 to ${MAX_EXPORT_DUTY}`);
+    state.economy.exportDuty = rn(exportDuty, 4);
+  }
+
+  /** Set sector subsidies in whole percents (0 to MAX_SUBSIDY_SHARE per sector) */
+  setSubsidies(stateId: number, subsidies: Partial<StateSubsidies>): void {
+    const state = this.ruled(stateId);
+    const next: StateSubsidies = { ...noSubsidies(), ...state.economy.subsidies };
+    for (const sector of SUBSIDY_SECTORS) {
+      if (!(sector in subsidies)) continue;
+      const value = subsidies[sector];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_SUBSIDY_SHARE)
+        throw new Error(`Subsidy for ${sector} must be a number from 0 to ${MAX_SUBSIDY_SHARE}`);
+      next[sector] = Math.round(value);
+    }
+    state.economy.subsidies = next;
+  }
+
+  /** Set a state's transit toll (0 to MAX_TRANSIT_TOLL) charged on third-party trade crossing it */
+  setTransitToll(stateId: number, toll: number): void {
+    const state = this.ruled(stateId);
+    if (typeof toll !== "number" || !Number.isFinite(toll) || toll < 0 || toll > MAX_TRANSIT_TOLL)
+      throw new Error(`The transit toll must be a number from 0 to ${MAX_TRANSIT_TOLL}`);
+    state.economy.transitToll = rn(toll, 4);
+    TradeDiplomacy.revision++;
   }
 
   /** Set the percent of each expense officials pocket, 0–100; takes effect when production is regenerated */

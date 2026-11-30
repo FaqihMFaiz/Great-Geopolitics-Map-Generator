@@ -4,6 +4,19 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.2] — 2026-11-30 (The Economy Update)
+
+![Great Geopolitics Map Generator v0.2 — Infrastructure Impact & Economic Doctrine Policy](docs/images/v0.2-infrastructure-and-economic-policy.jpg)
+
+![Great Geopolitics Map Generator v0.2 — Trade Dependency, Economic Leverage & Controlled Chokepoints](docs/images/v0.2-trade-dependency-and-chokepoints.jpg)
+
+- **Economic Doctrines & Expanded Fiscal Policy:** Added 6 selectable state economic doctrines (`Agrarian`, `Mercantilist`, `Free Trade`, `Command`, `Laissez-Faire`, and `Guild / Corporatist`) with unique rural/craft output, import carriage, market fee, and subsidy efficacy modifiers; added procedural doctrine generation plus interactive **Land Tax**, **Export Duty**, and **Sector Subsidies** (`Rural`, `Craft`, `Trade`) in `StateBudgetEditor` and `StateOverview`.
+- **Geopolitical Trade Diplomacy & Customs Unions:** Added **Customs Unions** (with shared external tariffs and zero intra-bloc tariffs/export duties), bilateral trade statuses (`Free Trade Agreement`, `Preferential`, `Embargo`, and `Sanctions`) enforced during trade routing and settlements, and configurable **Transit Tolls** collected when foreign trade traverses a state's territory.
+- **Strategic Chokepoints & Global Trade Diplomacy Overview:** Added ranked **Strategic Chokepoints** (maritime straits, mountain passes, river crossings, port hubs, and border gates) with hub deduplication, map-locate zoom links, daily flow tracking, and toll revenue breakdown, plus a dedicated **Trade Diplomacy Overview (`Trade Blocs`)** dialog linked from `StateOverview`, `StateBudgetEditor`, `DiplomacyOverview`, and `EconomyOverview`.
+- **Infrastructure Economic Transformation:** Funded state/provincial infrastructure (`StateOrders` & fiscal budget) now boosts **Rural Output** (`+14%` to `+20%` with paved-road/river connectivity), **Urban Craft Output** (`+16%` base scaled by civic plazas, ports, and fortifications vs. shanty drag), and trade logistics (**-30%** paved road cost, **-10%** trail cost, and **-40%** port loading switch cost), displayed in `StateOverview` and `StateBudgetEditor`.
+- **Trade Dependency & Economic Leverage Index:** Added composite `0–100` Trade Dependency scoring (`Autarkic`, `Balanced`, `Exposed`, `Dependent`) across Trade/GDP openness, bilateral HHI partner concentration, and critical import reliance (`food`, `military`, `construction`, `utilities`), plus per-partner `Leverage Score` rankings in `StateOverview` and the new **Trade Dependency** tab in `TradeDiplomacyOverview`.
+- **Dialog Minimize Fix:** Fixed `#stateOverview` and docked dialogs so clicking the collapse button in the titlebar reliably minimizes any dialog window cleanly.
+
 ## [v0.1.3a] — 2026-11-29 (New Logo, Imperial Parchment Splash & Roadmap)
 
 - **Brand Emblem & App Icons:** Replaced upstream heightmap-crop icons with our bespoke **Burgundy & Gold Globe-Compass** vector emblem (`public/images/icons/logo.svg`) and regenerated all browser favicons (`16×16`, `32×32`), safe-zone Imperial Parchment maskable PWA icons (`128×128`–`512×512`), and Electron desktop icon (`build/icon.png`), plus updated `public/manifest.webmanifest`.

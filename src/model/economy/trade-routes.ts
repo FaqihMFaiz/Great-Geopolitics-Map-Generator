@@ -1,3 +1,5 @@
+import { Infrastructure } from "@/model/economy/infrastructure";
+import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import type { Point } from "@/model/graph/voronoi";
 import { FlatQueue } from "@/utils/flat-queue";
 
@@ -14,7 +16,9 @@ type RouteGraph = {
   targets: Int32Array;
   costs: Float64Array;
   water: Uint8Array;
+  paved: Uint8Array;
   isPort: Uint8Array; // by cell
+  cellState: ArrayLike<number>;
   switchCost: number;
   landingCost: number;
 };
@@ -22,19 +26,72 @@ type RouteGraph = {
 /** Travel over routes, for prices and the animation: goods pay for the path they are drawn along */
 export class TradeRoutesModule {
   /** Cheapest travel from a cell; with an end cell, stops there and returns its state, else -1 */
-  search(startCell: number, endCell = -1, graph = this.buildGraph(), search = this.createSearch()) {
-    const { offsets, targets, costs, water, isPort, switchCost, landingCost } = graph;
+  search(startCell: number, endCell = -1, graph = this.buildGraph(), search = this.createSearch(), originState = 0) {
+    const { offsets, targets, costs, water, paved, isPort, cellState, switchCost, landingCost } = graph;
     const { cost, prevCell, prevState } = search;
     cost.fill(Infinity);
     cost[startCell * 2] = 0;
     cost[startCell * 2 + 1] = 0;
     const queue = new FlatQueue();
 
+    const stateCount = pack.states?.length || 0;
+    let blocked: Uint8Array | null = null;
+    let tollMult: Float64Array | null = null;
+    let roadMult: Float64Array | null = null;
+    let trailMult: Float64Array | null = null;
+    let portMult: Float64Array | null = null;
+    if (originState > 0 && stateCount > 0) {
+      blocked = new Uint8Array(stateCount);
+      tollMult = new Float64Array(stateCount).fill(1);
+      roadMult = new Float64Array(stateCount).fill(1);
+      trailMult = new Float64Array(stateCount).fill(1);
+      portMult = new Float64Array(stateCount).fill(1);
+      for (let s = 1; s < stateCount; s++) {
+        roadMult[s] = Infrastructure.getRoadCostMultiplier(s, true);
+        trailMult[s] = Infrastructure.getRoadCostMultiplier(s, false);
+        portMult[s] = Infrastructure.getPortSwitchMultiplier(s);
+        if (s === originState) continue;
+        if (TradeDiplomacy.isTransitBlocked(originState, s)) blocked[s] = 1;
+        const toll = pack.states?.[s]?.economy?.transitToll || 0;
+        if (
+          toll > 0 &&
+          !TradeDiplomacy.sameCustomsUnion(originState, s) &&
+          TradeDiplomacy.getTradePact(originState, s) !== "freeTrade"
+        ) {
+          tollMult[s] = 1 + toll * 2;
+        }
+      }
+    }
+
     const visit = (from: number, fromState: number, link: number, baseCost: number) => {
       const isWater = water[link] === 1;
+      const nextCell = targets[link];
+      const nextState = !isWater && originState > 0 ? cellState[nextCell] || 0 : 0;
+      if (nextState > 0 && nextState !== originState) {
+        if (blocked?.[nextState] && nextCell !== endCell) return;
+      }
       const switching = fromState !== -1 && isWater !== ((fromState & 1) === 1);
-      const total = baseCost + costs[link] + (switching ? (isPort[from] ? switchCost : landingCost) : 0);
-      const state = targets[link] * 2 + (isWater ? 1 : 0);
+      let linkCost = costs[link];
+      if (!isWater && originState > 0) {
+        const landState = nextState || cellState[from] || 0;
+        if (landState > 0 && roadMult && trailMult) {
+          linkCost *= paved[link] ? (roadMult[landState] ?? 1) : (trailMult[landState] ?? 1);
+        }
+        if (nextState > 0 && nextState !== originState && tollMult) {
+          linkCost *= tollMult[nextState] || 1;
+        }
+      }
+      let switchFee = 0;
+      if (switching) {
+        if (isPort[from]) {
+          const portState = originState > 0 ? cellState[from] || 0 : 0;
+          switchFee = switchCost * (portState > 0 && portMult ? (portMult[portState] ?? 1) : 1);
+        } else {
+          switchFee = landingCost;
+        }
+      }
+      const total = baseCost + linkCost + switchFee;
+      const state = nextCell * 2 + (isWater ? 1 : 0);
       if (total >= cost[state]) return;
       cost[state] = total;
       prevCell[state] = from;
@@ -66,7 +123,7 @@ export class TradeRoutesModule {
       const center = pack.burgs[market.centerBurgId];
       if (!center) continue;
 
-      const { cost } = this.search(center.cell, -1, graph, search).search;
+      const { cost } = this.search(center.cell, -1, graph, search, center.state || 0).search;
       const row = new Float32Array(pack.burgs.length).fill(Infinity);
       for (const burg of pack.burgs) {
         if (!burg?.i || burg.removed) continue;
@@ -86,24 +143,31 @@ export class TradeRoutesModule {
   buildGraph(): RouteGraph {
     const { cells, routes } = pack;
     const isWaterRoute: boolean[] = [];
-    for (const route of routes) isWaterRoute[route.i] = route.group === "searoutes";
+    const isPavedRoute: boolean[] = [];
+    for (const route of routes) {
+      isWaterRoute[route.i] = route.group === "searoutes";
+      isPavedRoute[route.i] = route.group === "roads" || route.group === "traderoutes";
+    }
 
     const cellCount = cells.h.length;
     const offsets = new Int32Array(cellCount + 1);
     const targets: number[] = [];
     const costs: number[] = [];
     const water: number[] = [];
+    const paved: number[] = [];
     for (let cell = 0; cell < cellCount; cell++) {
       offsets[cell] = targets.length;
       const links = cells.routes[cell];
       if (!links) continue;
       const [x1, y1] = this.getCellPoint(cell);
       for (const next in links) {
-        const isWater = isWaterRoute[links[+next]] ?? false;
+        const routeId = links[+next];
+        const isWater = isWaterRoute[routeId] ?? false;
         const [x2, y2] = this.getCellPoint(+next);
         targets.push(+next);
         costs.push(Math.hypot(x2 - x1, y2 - y1) * (isWater ? WATER_COST : 1));
         water.push(isWater ? 1 : 0);
+        paved.push(!isWater && (isPavedRoute[routeId] ?? false) ? 1 : 0);
       }
     }
     offsets[cellCount] = targets.length;
@@ -116,7 +180,9 @@ export class TradeRoutesModule {
       targets: Int32Array.from(targets),
       costs: Float64Array.from(costs),
       water: Uint8Array.from(water),
+      paved: Uint8Array.from(paved),
       isPort,
+      cellState: cells.state ?? [],
       switchCost: SWITCH_SPACINGS * grid.spacing,
       landingCost: LANDING_SPACINGS * grid.spacing
     };

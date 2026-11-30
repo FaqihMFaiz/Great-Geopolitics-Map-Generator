@@ -1,3 +1,15 @@
+**[0.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2) - 2026-11-30**:
+
+![Great Geopolitics Map Generator v0.2 — Infrastructure Impact & Economic Doctrine Policy](../images/v0.2-infrastructure-and-economic-policy.jpg)
+![Great Geopolitics Map Generator v0.2 — Trade Dependency, Economic Leverage & Controlled Chokepoints](../images/v0.2-trade-dependency-and-chokepoints.jpg)
+
+- The Economy Update — Economic Doctrines & Expanded Fiscal Policy: added 6 state doctrines (`Agrarian`, `Mercantilist`, `Free Trade`, `Command`, `Laissez-Faire`, `Guild / Corporatist`) plus interactive **Land Tax**, **Export Duty**, and **Sector Subsidies** (`Rural`, `Craft`, `Trade`) in `StateBudgetEditor`
+- Geopolitical Trade Diplomacy & Customs Unions: create **Customs Unions** with common external tariffs, sign bilateral **Free Trade** / **Preferential** pacts, impose **Embargoes** / **Sanctions**, and levy **Transit Tolls** in the new `Trade Blocs` overview dialog
+- Strategic Chokepoints: automatically identify and rank high-traffic maritime straits, mountain passes, river crossings, port hubs, and border gates with map locate buttons and toll revenue accounting
+- Infrastructure Economic Transformation: funded infrastructure boosts rural produce (`+14%`–`+20%` with road/river connectivity), urban craft output (`+16%` + civic plaza/port/citadel synergy), and cuts road/trail carriage and port loading costs
+- Trade Dependency & Economic Leverage Index: score each state (`0–100`, `Autarkic` to `Dependent`) by Trade/GDP exposure, partner concentration, and critical food/military/construction/utility imports with partner `Leverage Score` rankings
+- UI Fix: fixed State Information popup and docked dialogs so they collapse cleanly when minimized
+
 **[0.1.3a](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.1.3a) - 2026-11-29**:
 
 - Brand Emblem & App Icons: replaced upstream heightmap icons with the **Burgundy & Gold Globe-Compass** emblem (`logo.svg`) across browser favicons, maskable PWA icons, and the Electron desktop icon

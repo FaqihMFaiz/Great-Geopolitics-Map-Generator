@@ -136,25 +136,35 @@ class AccountsModule {
   /** Last run's taxes and fees collected, poll tax owed, and what officials pocketed */
   getBudget(stateId: number): {
     salesTax: number;
+    exportDuties: number;
     tariffs: number;
+    landTax: number;
+    transitTolls: number;
     pollTax: number;
     pollTaxOwed: number;
     marketFees: number;
     markets: number;
     adjustments: number;
     corruption: number;
+    subsidies: number;
   } {
-    const { salesTax, tariffs } = Taxes.getTaxesByState();
+    const { salesTax, tariffs, exportDuties } = Taxes.getTaxesByState();
     const { owed, paid } = Taxes.getPollTax();
+    const landTax = Taxes.getLandTax();
+    const transitTolls = Taxes.getTransitTolls();
     return {
       salesTax: salesTax[stateId] || 0,
+      exportDuties: exportDuties?.[stateId] || 0,
       tariffs: tariffs[stateId] || 0,
+      landTax: landTax[stateId] || 0,
+      transitTolls: transitTolls[stateId] || 0,
       pollTax: paid[stateId] || 0,
       pollTaxOwed: owed[stateId] || 0,
       marketFees: Taxes.getMarketFees()[stateId] || 0,
       markets: pack.markets.filter(market => Markets.getState(market) === stateId).length,
       adjustments: sum(pack.states[stateId]?.economy.adjustments ?? [], line => line.value),
-      corruption: pack.states[stateId]?.economy.pocketed || 0
+      corruption: pack.states[stateId]?.economy.pocketed || 0,
+      subsidies: pack.states[stateId]?.economy.subsidySpent || 0
     };
   }
 
@@ -280,8 +290,16 @@ class AccountsModule {
       for (const accounts of withWorld(Markets.getState(market))) accounts.trade += margin;
     }
 
-    const { salesTax, tariffs } = Taxes.getTaxesByState();
-    const taxes = [salesTax, tariffs, Taxes.getPollTax().paid, Taxes.getMarketFees()];
+    const { salesTax, tariffs, exportDuties = [] } = Taxes.getTaxesByState();
+    const taxes = [
+      salesTax,
+      exportDuties,
+      tariffs,
+      Taxes.getLandTax(),
+      Taxes.getTransitTolls(),
+      Taxes.getPollTax().paid,
+      Taxes.getMarketFees()
+    ];
 
     for (const [stateId, accounts] of this.states) {
       accounts.taxes = sum(taxes, byState => byState[stateId] || 0);

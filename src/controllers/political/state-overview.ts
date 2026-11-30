@@ -1,13 +1,23 @@
 import { Controllers } from "@/controllers";
 import { RELATIONS } from "@/data/diplomacy";
+import {
+  ECONOMIC_DOCTRINES,
+  formatDoctrineEffects,
+  getTotalSubsidyShare,
+  isEconomicDoctrine
+} from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
 import { EXPENSE_LABELS, PROSPERITY_LEVEL_LABELS } from "@/data/id-labels";
 import { Accounts, type ProvinceGoodProduction, type StateAccounts, type StateTrade } from "@/model/economy/accounts";
+import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { Corruption } from "@/model/economy/corruption";
 import { DEAL_KINDS, Deals } from "@/model/economy/deals";
 import { Goods } from "@/model/economy/goods-generator";
+import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
 import { PROSPERITY_LEVELS, Prosperity } from "@/model/economy/prosperity";
+import { TradeDependency } from "@/model/economy/trade-dependency";
+import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Icons } from "@/model/icons";
 import { Military, type Regiment } from "@/model/political/military-generator";
 import type { Province } from "@/model/political/provinces-generator";
@@ -210,6 +220,7 @@ export type StateDiplomacyRow = {
   relation: string;
   relationColor: string;
   kinship: -1 | 0 | 1 | 2;
+  tradeStatus: string;
   population: number;
   gdp: number | null;
   troops: number;
@@ -595,6 +606,11 @@ function onClick(event: MouseEvent): void {
     return void Controllers.ProvincesEditor.open();
   }
   if (action === "openDiplomacyEditor") return void Controllers.DiplomacyEditor.open(stateId);
+  if (action === "openTradeDiplomacy")
+    return void Controllers.TradeDiplomacyOverview.open(
+      stateId,
+      (actionEl.dataset.tab as "unions" | "pacts" | "chokepoints" | "dependency") || "unions"
+    );
   if (action === "openMilitaryOverview") return void Controllers.MilitaryOverview.open();
   if (action === "openBudgetEditor") return void Controllers.StateBudgetEditor.open(stateId, () => refresh());
   if (action === "openEconomyOverview") return void Controllers.EconomyOverview.open("state", stateId);
@@ -1064,6 +1080,18 @@ function collectStateDossier(stateId: number): StateDossier | null {
     const otherPop = getPeople(other.rural || 0, other.urban || 0);
     const otherAcc = Accounts.ofState(other.i);
     const otherTroops = (other.military ?? []).reduce((sum, reg) => sum + Military.getTroops(reg.a), 0);
+    const sameUnion = TradeDiplomacy.sameCustomsUnion(stateId, other.i);
+    const pact = TradeDiplomacy.getTradePact(stateId, other.i);
+    const tradeStatus =
+      rel === "Enemy"
+        ? t("War Embargo")
+        : pact === "sanctions"
+          ? TRADE_PACT_LABELS.sanctions()
+          : sameUnion
+            ? t("Customs Union")
+            : pact
+              ? TRADE_PACT_LABELS[pact]()
+              : "";
     diplomacyRows.push({
       stateId: other.i,
       name: other.name,
@@ -1073,6 +1101,7 @@ function collectStateDossier(stateId: number): StateDossier | null {
       relation: rel,
       relationColor: RELATIONS[rel]?.color || "#d0d0d0",
       kinship: Cultures.getKinship(state.culture, other.culture),
+      tradeStatus,
       population: otherPop,
       gdp: otherAcc?.product ?? null,
       troops: otherTroops
@@ -1747,7 +1776,20 @@ function renderEconomicTab(d: StateDossier): string {
   // Budget & Policy
   const budgetData = Accounts.getBudget(stateId);
   const corrRate = d.corruption ?? 0;
-  const budgetBalancePct = 100 - EXPENSES.reduce((sum, exp) => sum + (economy?.budget?.[exp] ?? 0), 0);
+  const subsidies = economy?.subsidies;
+  const subsidyShare = getTotalSubsidyShare(subsidies);
+  const budgetBalancePct = 100 - EXPENSES.reduce((sum, exp) => sum + (economy?.budget?.[exp] ?? 0), 0) - subsidyShare;
+  const doctrineId = economy?.doctrine;
+  const doctrineInfo = doctrineId && isEconomicDoctrine(doctrineId) ? ECONOMIC_DOCTRINES[doctrineId] : null;
+  const doctrineEffects = doctrineInfo ? formatDoctrineEffects(doctrineInfo.id) : "";
+  const unionInfo = TradeDiplomacy.getStateUnion(stateId);
+  const unionMembersCount = unionInfo ? TradeDiplomacy.getUnionMembers(unionInfo.id).length : 0;
+  const stateChokepoints = Chokepoints.ofState(stateId, 10);
+  const infraSummary = Infrastructure.getStateSummary(stateId);
+  const dep = accounts ? TradeDependency.ofState(stateId) : null;
+  const subsidySplit = subsidyShare
+    ? `${t("Rural")} ${subsidies?.rural ?? 0}% · ${t("Craft")} ${subsidies?.craft ?? 0}% · ${t("Trade")} ${subsidies?.trade ?? 0}%`
+    : t("None");
   const tariffsSummary = (economy?.tariffs ?? []).map(rule => {
     const statesText =
       rule.states === "all" ? t("All states") : rule.states.map(id => pack.states[id]?.name || `#${id}`).join(", ");
@@ -1842,6 +1884,20 @@ function renderEconomicTab(d: StateDossier): string {
       ${renderKpiCard(t("Development"), d.avgDevelopment !== null ? `${rn(d.avgDevelopment, 1)}` : "—", d.eraName || t("No development data"))}
       ${renderKpiCard(t("Day Balance"), `<span class="${tone(treasury)}">${formatPrice(treasury)}</span>`, `${t("Stability")}: ${d.stability !== null ? `${rn(d.stability * 100)}%` : "—"} · ${t("Corruption")}: ${rn(corrRate)}%`)}
       ${renderKpiCard(t("Trade Balance"), `<span class="${tone(tradeBalance)}">${tradeBalance >= 0 ? "+" : ""}${formatPrice(tradeBalance)}</span>`, `${t("Exports")}: ${formatPrice(trade.exports)} · ${t("Imports")}: ${formatPrice(trade.imports)}`)}
+      ${renderKpiCard(
+        t("Trade Dependency"),
+        dep
+          ? `<span class="${dep.tier === "dependent" ? "negative" : dep.tier === "autarkic" ? "positive" : ""}">${dep.index} / 100 (${escapeHtml(dep.tierLabel)})</span>`
+          : "—",
+        dep
+          ? dep.topLeveragePartner
+            ? t("Top leverage: {{name}} ({{score}})", {
+                name: escapeHtml(dep.topLeveragePartner.name),
+                score: dep.topLeveragePartner.leverageScore
+              })
+            : t("Self-sufficient")
+          : EconomyTerms.noData()
+      )}
     </div>
 
     ${
@@ -1871,13 +1927,55 @@ function renderEconomicTab(d: StateDossier): string {
 
     <div class="so-panel">
       <div class="so-section-head">
-        <h4>${t("State Economic Policy & Budget")}</h4>
-        <button type="button" data-action="openBudgetEditor" class="icon-bank">${t("Edit Policy & Budget")}</button>
+        <h4>${t("Infrastructure Impact")}</h4>
+        <span class="so-badge accent">${escapeHtml(infraSummary.rating)} · ${t("Provision")}: ${rn(infraSummary.provision * 100)}%</span>
       </div>
+      <div class="so-policy-grid">
+        <div>
+          <div class="so-kv"><span>${t("Rural Output Boost")}</span><b>+${infraSummary.ruralBonusPct}%</b></div>
+          <div class="so-kv"><span>${t("Craft Output Boost")}</span><b>+${infraSummary.craftBonusPct}%</b></div>
+        </div>
+        <div>
+          <div class="so-kv"><span>${t("Road Carriage Cost")}</span><b>-${infraSummary.roadCostReductionPct}%</b></div>
+          <div class="so-kv"><span>${t("Port Loading Cost")}</span><b>-${infraSummary.portEfficiencyPct}%</b></div>
+        </div>
+      </div>
+      <div class="so-tags" style="margin-top: 0.45em">
+        <span class="so-badge">${t("Paved road cells")}: ${infraSummary.roadCells}</span>
+        <span class="so-badge">${t("Trail cells")}: ${infraSummary.trailCells}</span>
+        <span class="so-badge">${t("Ports")}: ${infraSummary.portCount}</span>
+        <span class="so-badge">${t("Civic plazas")}: ${infraSummary.plazaCount}</span>
+      </div>
+    </div>
+
+    <div class="so-panel">
+      <div class="so-section-head">
+        <h4>${t("State Economic Policy & Budget")}</h4>
+        <div>
+          <button type="button" data-action="openTradeDiplomacy" data-tab="unions" class="icon-bank">${t("Trade Blocs")}</button>
+          <button type="button" data-action="openBudgetEditor" class="icon-bank">${t("Edit Policy & Budget")}</button>
+        </div>
+      </div>
+      ${
+        doctrineInfo || unionInfo
+          ? `<div class="so-tags" style="margin-bottom: 0.45em">${
+              doctrineInfo
+                ? `<span class="so-badge accent" data-tip="${escapeHtml(doctrineInfo.summary())}"><b>${t("Doctrine")}: ${escapeHtml(doctrineInfo.name())}</b></span>`
+                : ""
+            }${
+              unionInfo
+                ? `<span class="so-badge accent" data-tip="${t("Common external tariff: {{rate}}% · {{members}} members", { rate: rn(unionInfo.externalTariff * 100, 1), members: unionMembersCount })}"><b>${t("Customs Union")}: ${escapeHtml(unionInfo.name)}</b></span>`
+                : ""
+            }${doctrineEffects ? `<span class="so-muted" style="font-style: normal; font-size: 0.86em">${escapeHtml(doctrineEffects)}</span>` : ""}</div>`
+          : ""
+      }
       <div class="so-policy-grid">
         <div>
           <div class="so-subheading">${t("Tax & Fee Rates")}</div>
           <div class="so-kv"><span>${t("Sales Tax")}</span><b>${rn((economy?.salesTax || 0) * 100, 1)}% (${formatPrice(budgetData.salesTax)})</b></div>
+          <div class="so-kv"><span>${t("Land Tax")}</span><b>${rn((economy?.landTax || 0) * 100, 1)}% (${formatPrice(budgetData.landTax || 0)})</b></div>
+          <div class="so-kv"><span>${t("Export Duty")}</span><b>${rn((economy?.exportDuty || 0) * 100, 1)}% (${formatPrice(budgetData.exportDuties || 0)})</b></div>
+          <div class="so-kv"><span>${t("Transit Toll")}</span><b>${rn((economy?.transitToll || 0) * 100, 1)}% (${formatPrice(budgetData.transitTolls || 0)})</b></div>
           <div class="so-kv"><span>${t("Poll Tax")}</span><b>${rn(economy?.pollTax || 0, 2)} / ${t("head")} (${formatPrice(budgetData.pollTax)})</b></div>
           <div class="so-kv"><span>${t("Market License Fee")}</span><b>${rn(economy?.marketFee || 0, 1)} (${formatPrice(budgetData.marketFees)})</b></div>
           <div class="so-kv"><span>${t("Import Tariffs")}</span><b>${formatPrice(budgetData.tariffs)}</b></div>
@@ -1895,6 +1993,11 @@ function renderEconomicTab(d: StateDossier): string {
               <span class="right negative">${formatPrice(-spent)}</span>
             </div>`;
           }).join("")}
+          ${
+            subsidyShare > 0 || (budgetData.subsidies || 0) > 0
+              ? `<div class="so-kv" data-tip="${escapeHtml(subsidySplit)}"><span>${t("Sector Subsidies")} (${subsidyShare}%)</span><b class="negative">${formatPrice(-(budgetData.subsidies || 0))}</b></div>`
+              : ""
+          }
           <div class="so-kv total"><span>${t("Day Balance")} (${budgetBalancePct}%)</span><b class="${tone(treasury)}">${formatPrice(treasury)}</b></div>
         </div>
       </div>
@@ -1965,7 +2068,98 @@ function renderEconomicTab(d: StateDossier): string {
         </div>
         <div class="so-empty-filter" hidden>${t("No markets match the filter")}</div>
       </div>
-    </div>`;
+    </div>
+    ${
+      dep && (dep.partners.length || dep.criticalImports.length)
+        ? `<div class="so-section">
+            <div class="so-section-head">
+              <h4>${t("Trade Dependency & Economic Leverage")}</h4>
+              <button type="button" data-action="openTradeDiplomacy" data-tab="dependency" class="icon-bank">${t("All Rankings")}</button>
+            </div>
+            <div class="so-tags" style="margin-bottom: 0.45em">
+              <span class="so-badge">${t("Index")}: <b>${dep.index} / 100 (${escapeHtml(dep.tierLabel)})</b></span>
+              <span class="so-badge">${t("Trade / GDP")}: ${rn(dep.openness * 100, 1)}%</span>
+              <span class="so-badge">${t("Import Dep.")}: ${rn(dep.importDependence * 100, 1)}%</span>
+              <span class="so-badge">${t("Export Dep.")}: ${rn(dep.exportDependence * 100, 1)}%</span>
+              <span class="so-badge">${t("Partner Concentration")}: ${rn(dep.concentration * 100, 1)}%</span>
+            </div>
+            ${
+              dep.partners.length
+                ? `<div class="so-table-wrap">
+                    <table class="so-table">
+                      <thead><tr>
+                        <th>${t("Partner")}</th>
+                        <th class="right">${t("Trade Share")}</th>
+                        <th class="right">${t("Exports / Imports")}</th>
+                        <th>${t("Critical Goods")}</th>
+                        <th class="right">${t("Leverage Score")}</th>
+                      </tr></thead>
+                      <tbody>${dep.partners
+                        .slice(0, 8)
+                        .map(
+                          p => `<tr>
+                            <td><button type="button" class="so-link-btn" data-action="inspectState" data-id="${p.partnerId}"><span class="so-color" style="background:${p.color}"></span><b>${escapeHtml(p.name)}</b></button></td>
+                            <td class="right">${rn(p.tradeShare * 100, 1)}%</td>
+                            <td class="right">${formatPrice(p.exports)} / ${formatPrice(p.imports)}</td>
+                            <td>${p.criticalGoods.length ? escapeHtml(p.criticalGoods.join(", ")) : "—"}</td>
+                            <td class="right"><span class="so-badge ${p.leverageScore >= 50 ? "accent" : ""}">${p.leverageScore}</span></td>
+                          </tr>`
+                        )
+                        .join("")}</tbody>
+                    </table>
+                  </div>`
+                : ""
+            }
+            ${
+              dep.criticalImports.length
+                ? `<div class="so-tags" style="margin-top: 0.45em">
+                    ${dep.criticalImports
+                      .slice(0, 8)
+                      .map(
+                        ci =>
+                          `<span class="so-badge" data-tip="${t("Category")}: ${ci.category}">${escapeHtml(ci.name)}: ${rn(ci.importShare * 100)}% (${escapeHtml(ci.topSupplierName)})</span>`
+                      )
+                      .join("")}
+                  </div>`
+                : ""
+            }
+          </div>`
+        : ""
+    }
+    ${
+      stateChokepoints.length
+        ? `<div class="so-section">
+            <div class="so-section-head">
+              <h4>${t("Controlled Chokepoints")}</h4>
+              <button type="button" data-action="openTradeDiplomacy" data-tab="chokepoints" class="icon-bank">${t("All Chokepoints")}</button>
+            </div>
+            <div class="so-table-wrap">
+              <table class="so-table" data-sort-table="economic-chokepoints">
+                <thead><tr>
+                  ${renderSortTh("economic-chokepoints", 0, "text", t("Chokepoint"))}
+                  ${renderSortTh("economic-chokepoints", 1, "text", t("Type"))}
+                  ${renderSortTh("economic-chokepoints", 2, "num", t("Daily Flow"), "right")}
+                  ${renderSortTh("economic-chokepoints", 3, "num", t("World Share"), "right")}
+                  ${renderSortTh("economic-chokepoints", 4, "num", t("Toll Revenue"), "right")}
+                  <th></th>
+                </tr></thead>
+                <tbody>${stateChokepoints
+                  .map(
+                    cp => `<tr>
+                      <td data-sort-val="${escapeHtml(cp.name)}"><button type="button" class="so-link-btn" data-action="zoomPoint" data-x="${cp.x}" data-y="${cp.y}" data-scale="5"><b>${escapeHtml(cp.name)}</b></button></td>
+                      <td data-sort-val="${escapeHtml(CHOKEPOINT_KIND_LABELS[cp.kind]())}"><span class="so-badge">${escapeHtml(CHOKEPOINT_KIND_LABELS[cp.kind]())}</span></td>
+                      <td class="right" data-sort-val="${cp.tradeValue}">${formatPrice(cp.tradeValue)}</td>
+                      <td class="right" data-sort-val="${cp.worldShare}">${cp.worldShare}%</td>
+                      <td class="right" data-sort-val="${cp.transitTollRevenue}">${cp.transitTollRevenue > 0 ? formatPrice(cp.transitTollRevenue) : "—"}</td>
+                      <td class="right"><button type="button" class="so-mini-btn" data-action="zoomPoint" data-x="${cp.x}" data-y="${cp.y}" data-scale="5" data-tip="${t("Locate on map")}">${t("Locate")}</button></td>
+                    </tr>`
+                  )
+                  .join("")}</tbody>
+              </table>
+            </div>
+          </div>`
+        : ""
+    }`;
 }
 
 function renderRegionsTab(d: StateDossier): string {
@@ -2377,9 +2571,10 @@ function renderDiplomacyTab(d: StateDossier): string {
       const badgeStyle = badge
         ? `background: ${badge.bg}; color: ${badge.color}; border-color: ${badge.border}`
         : `background: ${escapeHtml(row.relationColor)}`;
-      return `<tr ${rowFilterAttrs("diplomacy", `${row.fullName} ${row.form} ${row.relation} ${kinText}`, row.relation)}>
+      return `<tr ${rowFilterAttrs("diplomacy", `${row.fullName} ${row.form} ${row.relation} ${kinText} ${row.tradeStatus}`, row.relation)}>
         <td data-sort-val="${escapeHtml(row.fullName)}"><span class="so-swatch" style="background: ${escapeHtml(row.color)}"></span><button type="button" class="so-link-btn" data-action="inspectState" data-id="${row.stateId}">${escapeHtml(row.fullName)}</button></td>
         <td data-sort-val="${relPriority}"><span class="so-rel-badge" style="${badgeStyle}">${escapeHtml(RELATIONS[row.relation]?.label || row.relation)}</span></td>
+        <td data-sort-val="${escapeHtml(row.tradeStatus)}">${row.tradeStatus ? `<span class="so-badge ${row.tradeStatus === "Sanctions" || row.tradeStatus === "War Embargo" ? "" : "accent"}">${escapeHtml(row.tradeStatus)}</span>` : `<span class="so-muted">—</span>`}</td>
         <td data-sort-val="${row.kinship}"><span class="so-badge ${row.kinship >= 0 ? "accent" : ""}">${escapeHtml(kinText)}</span></td>
         <td class="right" data-sort-val="${row.population}">${si(row.population)}</td>
         <td class="right" data-sort-val="${row.gdp ?? -1}">${row.gdp !== null ? formatPrice(row.gdp) : "—"}</td>
@@ -2394,7 +2589,7 @@ function renderDiplomacyTab(d: StateDossier): string {
 
   return /* html */ `
     <div class="so-rel-bar">${pillsHtml}</div>
-    ${renderSearchToolbar("diplomacy", t("Filter states, relations, or kinship..."), `<button type="button" data-action="openDiplomacyEditor">${t("Diplomacy Editor")}</button>`)}
+    ${renderSearchToolbar("diplomacy", t("Filter states, relations, or trade pacts..."), `<button type="button" data-action="openTradeDiplomacy" data-tab="pacts">${t("Trade Diplomacy")}</button> <button type="button" data-action="openDiplomacyEditor">${t("Diplomacy Editor")}</button>`)}
     <div class="so-section" data-filter-group="diplomacy" data-filter-id="diplomacy-list">
       <div class="so-section-head">
         <h4>${t("Diplomatic Relations")}</h4>
@@ -2405,12 +2600,13 @@ function renderDiplomacyTab(d: StateDossier): string {
           <thead><tr>
             ${renderSortTh("diplomacy-list", 0, "text", t("State"))}
             ${renderSortTh("diplomacy-list", 1, "num", t("Relation"))}
-            ${renderSortTh("diplomacy-list", 2, "num", t("Cultural Kinship"))}
-            ${renderSortTh("diplomacy-list", 3, "num", t("Population"), "right")}
-            ${renderSortTh("diplomacy-list", 4, "num", t("GDP"), "right")}
-            ${renderSortTh("diplomacy-list", 5, "num", t("Troops"), "right")}
+            ${renderSortTh("diplomacy-list", 2, "text", t("Trade"))}
+            ${renderSortTh("diplomacy-list", 3, "num", t("Cultural Kinship"))}
+            ${renderSortTh("diplomacy-list", 4, "num", t("Population"), "right")}
+            ${renderSortTh("diplomacy-list", 5, "num", t("GDP"), "right")}
+            ${renderSortTh("diplomacy-list", 6, "num", t("Troops"), "right")}
           </tr></thead>
-          <tbody>${rowsHtml || `<tr><td colspan="6" class="so-muted">${t("No other states on the map")}</td></tr>`}</tbody>
+          <tbody>${rowsHtml || `<tr><td colspan="7" class="so-muted">${t("No other states on the map")}</td></tr>`}</tbody>
         </table>
       </div>
       <div class="so-empty-filter" hidden>${t("No diplomatic relations match the filter")}</div>

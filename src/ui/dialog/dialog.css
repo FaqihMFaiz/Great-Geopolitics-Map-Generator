@@ -121,9 +121,14 @@
   overflow: auto;
 }
 
+.dialog-window.dialog-minimized {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
 .dialog-window.dialog-minimized > .dialog-content,
 .dialog-window.dialog-minimized > .dialog-buttonpane {
-  display: none;
+  display: none !important;
 }
 
 .dialog-window button.pressed {

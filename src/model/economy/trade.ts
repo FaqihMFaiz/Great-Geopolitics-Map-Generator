@@ -1,3 +1,4 @@
+import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import type { Burg } from "@/model/political/burgs-generator";
 import { getDecima } from "@/model/units";
 import type { Deal, DealKind, DemandCategory, Good, Market, Transaction } from "@/types/economy";
@@ -14,6 +15,7 @@ import {
 import { Goods } from "./goods-generator";
 import { Markets } from "./markets-generator";
 import { type TariffRate, Taxes } from "./taxes";
+import { TradeDiplomacy } from "./trade-diplomacy";
 import { TradeRoutes } from "./trade-routes";
 
 const PRICE_FLOOR_FACTOR = 0.02;
@@ -49,6 +51,10 @@ type MarketDay = {
   bought: number[];
   pollTaxDue: number[]; // by the state of the rural people's cells
   pollTaxShare?: number; // the share of it they pay, settled before the day's last orders
+  ruralValueByState?: number[];
+  ruralValueTotal?: number;
+  landTaxRate?: number;
+  landTaxPaid?: number;
 };
 
 type Carriage = {
@@ -80,6 +86,7 @@ type TradePair = {
   taxRate: number;
   exporterStateId: number;
   importerStateId: number;
+  exportDutyRate: number;
   tariffs: TariffRate[]; // by good
 };
 export type TradeTerms = (source: Market, market: Market, good: Good, price: number) => TradeCosts | null;
@@ -103,6 +110,7 @@ export class TradeModule {
   private dealIdsSource: Deal[] | null = null;
   private routeCosts: Float32Array[] | null = null; // by market then burg id, in map units
   private routeCostsSource: unknown[] = []; // the route links, markets, their revision and burg count they were measured on
+  private routeDiplomacyRev = TradeDiplomacy.revision;
   private decima = 0; // a tenth of the map's diagonal, kept with the routes
   private days: MarketDay[] = []; // by market, for the economy run
   private taxes: number[] = []; // by state: sales tax and tariffs collected so far in the economy run
@@ -127,7 +135,11 @@ export class TradeModule {
         margin: 0,
         covered: [],
         bought: [],
-        pollTaxDue: []
+        pollTaxDue: [],
+        ruralValueByState: [],
+        ruralValueTotal: 0,
+        landTaxRate: 0,
+        landTaxPaid: 0
       };
 
     for (const cellId of pack.cells.i) {
@@ -145,7 +157,20 @@ export class TradeModule {
         const marketGood = this.getMarketGood(market, good);
         marketGood.stock = rn(marketGood.stock + amount, 2);
         day.rural[good.i] = (day.rural[good.i] || 0) + amount;
+        const val = amount * good.value;
+        day.ruralValueByState![stateId] = (day.ruralValueByState![stateId] || 0) + val;
+        day.ruralValueTotal = (day.ruralValueTotal || 0) + val;
       }
+    }
+
+    for (const day of this.days) {
+      if (!day?.ruralValueTotal || !day.ruralValueByState) continue;
+      const totalValue = day.ruralValueTotal;
+      let weighted = 0;
+      day.ruralValueByState.forEach((value, stateId) => {
+        if (value > 0) weighted += (value / totalValue) * Taxes.getLandTaxRate(stateId);
+      });
+      day.landTaxRate = weighted;
     }
   }
 
@@ -329,8 +354,10 @@ export class TradeModule {
       if (fromRural > 0) {
         day.rural[good.i] -= fromRural;
         const earned = fromRural * this.customerSellPrice(market, price);
-        day.cash += earned;
+        const landTax = earned * (day.landTaxRate || 0);
+        day.cash += earned - landTax;
         day.income += earned;
+        day.landTaxPaid = (day.landTaxPaid || 0) + landTax;
         const margin = fromRural * price * Markets.getMarginRate(market);
         this.payMarginAmount(market, margin);
         day.margin += margin;
@@ -339,12 +366,13 @@ export class TradeModule {
     this.trade(market, good, rn(Math.max(0, marketGood.stock - units), 2), units, 0);
   }
 
-  /** Rural people spend earnings, less savings and poll tax, at their market up to their wants */
+  /** Rural people spend earnings, less savings, land tax and poll tax, at their market up to their wants */
   spendRural(market: Market) {
     const day = this.days[market.i];
     if (!day) return;
     const pollTax = day.pollTaxDue.reduce((total, due) => total + (due || 0), 0);
-    const budget = Math.min(day.cash, Math.min((1 - SAVINGS_RATE) * day.income, day.income - pollTax) - day.spent);
+    const netIncome = day.income - (day.landTaxPaid || 0);
+    const budget = Math.min(day.cash, Math.min((1 - SAVINGS_RATE) * netIncome, netIncome - pollTax) - day.spent);
     if (budget <= 0.01) return;
     DEMAND_PRIORITY.forEach((category, categoryIndex) => {
       let money = budget * WANT_SHARES[category];
@@ -418,10 +446,12 @@ export class TradeModule {
     return paid;
   }
 
-  /** The best market to sell at, after carriage and the importer's tariff; none under an embargo */
+  /** The best market to sell at, after carriage, export duty and the importer's tariff; none under an embargo */
   getOutlet(burg: Burg, good: Good, terms = this.getTradeTerms()): Outlet | null {
     const { atDecimas, atFactors, ownAt, nearestOther } = this.getCarriage(burg);
     const own = Markets.ofBurg(burg);
+    const ownState = Markets.getState(own);
+    const baseExportRate = Taxes.getExportDuty(ownState);
     const { rows, sellPrices, bySell } = this.getBook(good);
     const markets = pack.markets;
     const leastCarriage = nearestOther * good.carriage;
@@ -444,7 +474,12 @@ export class TradeModule {
       const market = markets[at];
       const tariff = this.getSaleTariff(own, market, good, rows[at].price, terms);
       if (tariff === null) continue;
-      const price = beforeTariff - tariff;
+      const marketState = Markets.getState(market);
+      const exportRate =
+        baseExportRate && own && own !== market && Taxes.isForeign(ownState, marketState)
+          ? TradeDiplomacy.getEffectiveExportDuty(ownState, marketState, baseExportRate)
+          : 0;
+      const price = beforeTariff - tariff - exportRate * rows[at].price;
       if (!best || price > bestPrice || (price === bestPrice && at < bestAt))
         [best, bestPrice, bestCarriage, bestAt] = [market, price, carriage, at];
     }
@@ -509,13 +544,18 @@ export class TradeModule {
     this.carriage = [];
   }
 
-  /** Route costs from every market's center, measured again once routes, markets or burgs change */
+  /** Route costs from every market's center, measured again once routes, markets, diplomacy or burgs change */
   private getRouteCosts(): Float32Array[] {
     if (this.carriage && this.routeCosts) return this.routeCosts; // measured for this run
     const source = [pack.cells.routes, pack.markets, Markets.revision, pack.burgs.length];
-    if (!this.routeCosts || source.some((value, index) => value !== this.routeCostsSource[index])) {
+    if (
+      !this.routeCosts ||
+      this.routeDiplomacyRev !== TradeDiplomacy.revision ||
+      source.some((value, index) => value !== this.routeCostsSource[index])
+    ) {
       this.routeCosts = TradeRoutes.measure();
       this.routeCostsSource = source;
+      this.routeDiplomacyRev = TradeDiplomacy.revision;
       this.decima = getDecima() || 1;
     }
     return this.routeCosts;
@@ -545,6 +585,15 @@ export class TradeModule {
       const pollTax = day.pollTaxDue.flatMap((owed, stateId) =>
         owed ? [[stateId, rn(owed, 2), rn(owed * share, 2)] as [number, number, number]] : []
       );
+      const landTax: [number, number][] = [];
+      if ((day.landTaxPaid || 0) > 0 && (day.ruralValueTotal || 0) > 0 && day.ruralValueByState) {
+        const totalValue = day.ruralValueTotal!;
+        day.ruralValueByState.forEach((value, stateId) => {
+          if (!value) return;
+          const paid = rn(day.income * (value / totalValue) * Taxes.getLandTaxRate(stateId), 2);
+          if (paid > 0) landTax.push([stateId, paid]);
+        });
+      }
       market.rural = {
         earned: rn(day.income, 2),
         spent: rn(day.spent, 2),
@@ -553,6 +602,7 @@ export class TradeModule {
         margin: rn(day.margin, 2)
       };
       if (pollTax.length) market.rural.pollTax = pollTax;
+      if (landTax.length) market.rural.landTax = landTax;
     }
     this.carriage = null;
     this.run = null;
@@ -593,8 +643,11 @@ export class TradeModule {
     for (let at = 0; at < markets.length; at++) {
       const market = markets[at];
       const distance = this.getDecimas(market, burg);
+      const foreignState = Markets.getState(market);
       const factor =
-        own && own !== market && Taxes.isForeign(Markets.getState(market), ownState) ? IMPORT_CARRIAGE_FACTOR : 1;
+        own && own !== market && Taxes.isForeign(foreignState, ownState)
+          ? this.getForeignCarriageFactor(ownState, foreignState)
+          : 1;
       decimas[market.i] = atDecimas[at] = distance;
       factors[market.i] = atFactors[at] = factor;
       if (market === own) ownAt = at;
@@ -605,8 +658,18 @@ export class TradeModule {
     return carriage;
   }
 
+  private getForeignCarriageFactor(ownState: number, foreignState: number): number {
+    if (TradeDiplomacy.sameCustomsUnion(ownState, foreignState)) return 1;
+    const state = pack.states?.[ownState];
+    const pactMult = TradeDiplomacy.getPactCarriageMultiplier(ownState, foreignState);
+    const mult = (getDoctrineModifiers(state).importCarriageMult * pactMult) / getSubsidyBoost(state, "trade");
+    return Math.max(1, IMPORT_CARRIAGE_FACTOR * mult);
+  }
+
   getCarriageFactor(market: Market, burg: Burg): number {
-    return this.isImportFor(market, burg) ? IMPORT_CARRIAGE_FACTOR : 1;
+    if (!this.isImportFor(market, burg)) return 1;
+    const ownState = Markets.getState(Markets.ofBurg(burg));
+    return this.getForeignCarriageFactor(ownState, Markets.getState(market));
   }
 
   private isImportFor(market: Market, burg: Burg): boolean {
@@ -759,7 +822,8 @@ export class TradeModule {
     if (!market || units <= 0) return null;
 
     const marketGood = this.getMarketGood(market, good);
-    const tariffRate = this.getSaleTariff(Markets.ofBurg(burg), market, good, 1, terms);
+    const own = Markets.ofBurg(burg);
+    const tariffRate = this.getSaleTariff(own, market, good, 1, terms);
     if (tariffRate === null) return null;
     const transport = this.getTransport(market, burg, good);
     const sold = rn(Math.min(units, this.getSellable(market, good, transport, tariffRate)), 2);
@@ -767,7 +831,11 @@ export class TradeModule {
 
     const lot = this.getLotPrice(market, good, -sold); // the lot pays its own impact
     const price = rn(this.customerSellPrice(market, lot) - transport, 2);
-    const tax = rn(sold * price * taxRate, 2);
+    const exportDutyRate =
+      own && own !== market && Taxes.isForeign(Markets.getState(own), Markets.getState(market))
+        ? Taxes.getEffectiveExportDuty(Markets.getState(own), Markets.getState(market))
+        : 0;
+    const tax = rn(sold * price * (taxRate + exportDutyRate), 2);
     const trade = { units: sold, price, tax, tariff: rn(sold * tariffRate * lot, 2), carriage: rn(transport, 2) };
     this.recordDeal(burg.i!, market.i, good.i, DEAL_KINDS.sale, trade);
     this.payMargin(market, DEAL_KINDS.sale, trade);
@@ -855,10 +923,13 @@ export class TradeModule {
       const sourceCenter = pack.burgs[source.centerBurgId];
       const marketCenter = pack.burgs[market.centerBurgId];
       if (!sourceCenter || !marketCenter) return null;
+      const exporterStateId = sourceCenter.state || 0;
+      const importerStateId = marketCenter.state || 0;
       return {
         taxRate: Taxes.getSalesTax(sourceCenter),
-        exporterStateId: sourceCenter.state || 0,
-        importerStateId: marketCenter.state || 0,
+        exporterStateId,
+        importerStateId,
+        exportDutyRate: Taxes.getEffectiveExportDuty(exporterStateId, importerStateId),
         tariffs: []
       };
     };
@@ -877,14 +948,15 @@ export class TradeModule {
       if (!pair) return null;
 
       let tariffRate: TariffRate = 0;
-      if (Taxes.isForeign(pair.exporterStateId, pair.importerStateId)) {
+      const foreign = Taxes.isForeign(pair.exporterStateId, pair.importerStateId);
+      if (foreign) {
         pair.tariffs[good.i] ??= resolvePolicy(pair, good.i);
         tariffRate = pair.tariffs[good.i];
         if (tariffRate === "embargo") return null;
       }
 
       return {
-        taxPerUnit: pair.taxRate * price,
+        taxPerUnit: (pair.taxRate + (foreign ? pair.exportDutyRate : 0)) * price,
         tariffPerUnit: tariffRate * price
       };
     };

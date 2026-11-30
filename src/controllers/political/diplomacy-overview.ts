@@ -102,6 +102,7 @@ function renderDialog(): void {
           class="icon-brush"
         ></button>
         <button id="diplomacyRegenerate" data-tip="${t("Regenerate diplomatical relations")}" class="icon-retweet"></button>
+        <button id="diplomacyTradeBlocs" data-tip="${t("Trade diplomacy, customs unions, and chokepoints")}" class="icon-bank"></button>
         <button id="diplomacyHistory" data-tip="${t("Relations history")}" class="icon-hourglass-1"></button>
         <button id="diplomacyShowMatrix" data-tip="${t("Show relations matrix")}" class="icon-list-bullet"></button>
         <button
@@ -122,6 +123,10 @@ function renderDialog(): void {
 
   ensureEl("diplomacyOverviewRefresh").addEventListener("click", refreshDiplomacyOverview);
   ensureEl("diplomacyRegenerate").addEventListener("click", regenerateRelations);
+  ensureEl("diplomacyTradeBlocs").addEventListener(
+    "click",
+    () => void Controllers.TradeDiplomacyOverview.open(selectedDiplomacyId)
+  );
   ensureEl("diplomacyShowMatrix").addEventListener("click", showMatrix);
   ensureEl("diplomacyHistory").addEventListener("click", showHistory);
   ensureEl("diplomacyEditRelations").addEventListener("click", editRelations);

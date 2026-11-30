@@ -1,4 +1,7 @@
 import { DEAL_KINDS } from "@/model/economy/deals";
+import { rn } from "@/utils/number-utils";
+import { Goods } from "./goods-generator";
+import { TradeDiplomacy } from "./trade-diplomacy";
 import { TradeRoutes } from "./trade-routes";
 
 /** A route link's traffic: units of each good carried over it either way a day, by good id */
@@ -8,7 +11,10 @@ export class TradeTrafficModule {
   private source: unknown = null; // the deals the cache describes
   private network: unknown = null; // and the route links they followed
   private routeCount = 0;
+  private diplomacyRev = -1;
   private links = new Map<number, TrafficLink>(); // by link key
+  private transitRevenueByState: number[] = [];
+  private cellTransitRevenue = new Map<number, number>();
 
   /** Every link that carried goods in the last run */
   getLinks(): TrafficLink[] {
@@ -22,47 +28,141 @@ export class TradeTrafficModule {
     return this.links.get(this.key(cellA, cellB));
   }
 
+  /** Daily transit toll revenue collected by each state from third-party trade crossing its land or straits */
+  getTransitRevenueByState(): number[] {
+    this.index();
+    return this.transitRevenueByState;
+  }
+
+  /** Transit toll revenue attributed to individual bottleneck cells */
+  getCellTransitRevenue(): Map<number, number> {
+    this.index();
+    return this.cellTransitRevenue;
+  }
+
   private key(a: number, b: number): number {
     const count = pack.cells.h.length;
     return a < b ? a * count + b : b * count + a;
   }
 
+  private getControllerState(cell: number): number {
+    const { cells } = pack;
+    const direct = cells.state?.[cell] || 0;
+    if (direct > 0) return direct;
+    if ((cells.h?.[cell] ?? 20) >= 20) return 0;
+    const neighbors = cells.c?.[cell];
+    if (!neighbors?.length) return 0;
+    const counts = new Map<number, number>();
+    for (const n of neighbors) {
+      if ((cells.h[n] ?? 0) < 20) continue;
+      const st = cells.state?.[n] || 0;
+      if (st > 0) counts.set(st, (counts.get(st) || 0) + 1);
+    }
+    let best = 0;
+    let bestCount = 0;
+    let tie = false;
+    for (const [st, c] of counts) {
+      if (c > bestCount) {
+        best = st;
+        bestCount = c;
+        tie = false;
+      } else if (c === bestCount) {
+        tie = true;
+      }
+    }
+    return tie ? 0 : best;
+  }
+
   /** Each deal's goods follow the cheapest route, as their carriage was priced */
   private index(): void {
-    const { cells, routes } = pack;
-    if (this.source === pack.deals && this.network === cells.routes && this.routeCount === routes.length) return;
+    const { cells } = pack;
+    const routes = pack.routes ?? [];
+    if (
+      this.source === pack.deals &&
+      this.network === cells.routes &&
+      this.routeCount === routes.length &&
+      this.diplomacyRev === TradeDiplomacy.revision
+    )
+      return;
     this.source = pack.deals;
     this.network = cells.routes;
     this.routeCount = routes.length;
+    this.diplomacyRev = TradeDiplomacy.revision;
     this.links.clear();
-    if (!pack.deals?.length) return;
+    this.transitRevenueByState = [];
+    this.cellTransitRevenue.clear();
+    if (!pack.deals?.length || !routes.length || !cells.routes) return;
 
-    const goodsByMarket = new Map<number, Map<number, Map<number, number>>>(); // market id → burg cell → good id → units
-    for (const [burgId, marketId, goodId, kind, units] of pack.deals) {
-      const cell = pack.burgs[burgId]?.cell;
+    const hasTolls = (pack.states ?? []).some(s => s?.i && !s.removed && (s.economy?.transitToll || 0) > 0);
+    const flowsByMarket = new Map<
+      number,
+      Map<number, { goods: Map<number, number>; value: number; burgState: number }>
+    >();
+    for (const [burgId, marketId, goodId, kind, units, price] of pack.deals) {
+      const burg = pack.burgs[burgId];
+      const cell = burg?.cell;
       if (kind === DEAL_KINDS.kept || !units || cell === undefined) continue;
-      const cells = goodsByMarket.get(marketId) ?? new Map<number, Map<number, number>>();
-      const goods = cells.get(cell) ?? new Map<number, number>();
-      goods.set(goodId, (goods.get(goodId) ?? 0) + Math.abs(units));
-      cells.set(cell, goods);
-      goodsByMarket.set(marketId, cells);
+      const flows = flowsByMarket.get(marketId) ?? new Map();
+      let entry = flows.get(cell);
+      if (!entry) {
+        entry = { goods: new Map(), value: 0, burgState: burg?.state || 0 };
+        flows.set(cell, entry);
+      }
+      entry.goods.set(goodId, (entry.goods.get(goodId) ?? 0) + Math.abs(units));
+      if (hasTolls) {
+        const unitPrice = price || Goods.get(goodId)?.value || 0;
+        entry.value += Math.abs(units) * unitPrice;
+      }
+      flowsByMarket.set(marketId, flows);
     }
 
     const graph = TradeRoutes.buildGraph();
     const search = TradeRoutes.createSearch();
     for (const market of pack.markets) {
       const center = pack.burgs[market.centerBurgId];
-      const cells = goodsByMarket.get(market.i);
-      if (!center || !cells) continue;
+      const flows = flowsByMarket.get(market.i);
+      if (!center || !flows) continue;
 
-      const { cost, prevCell, prevState } = TradeRoutes.search(center.cell, -1, graph, search).search;
-      for (const [cell, goods] of cells) {
+      const marketState = center.state || 0;
+      const { cost, prevCell, prevState } = TradeRoutes.search(center.cell, -1, graph, search, marketState).search;
+      for (const [cell, entry] of flows) {
         if (cell === center.cell) continue;
         let state = cost[cell * 2] <= cost[cell * 2 + 1] ? cell * 2 : cell * 2 + 1;
         if (cost[state] === Infinity) continue;
+
+        const transitCells = hasTolls && entry.value > 0 ? new Map<number, number>() : null;
         while (state !== -1) {
-          this.add(prevCell[state], state >> 1, goods, (state & 1) === 1);
+          const from = prevCell[state];
+          const to = state >> 1;
+          this.add(from, to, entry.goods, (state & 1) === 1);
+          if (transitCells) {
+            const st = this.getControllerState(to);
+            if (st > 0 && st !== marketState && st !== entry.burgState && !transitCells.has(st)) {
+              transitCells.set(st, to);
+            }
+          }
           state = prevState[state];
+        }
+
+        if (transitCells?.size) {
+          for (const [transitState, bottleneckCell] of transitCells) {
+            const toll = pack.states?.[transitState]?.economy?.transitToll || 0;
+            if (toll <= 0) continue;
+            if (
+              TradeDiplomacy.sameCustomsUnion(transitState, marketState) ||
+              TradeDiplomacy.sameCustomsUnion(transitState, entry.burgState) ||
+              TradeDiplomacy.getTradePact(transitState, marketState) === "freeTrade" ||
+              TradeDiplomacy.getTradePact(transitState, entry.burgState) === "freeTrade"
+            )
+              continue;
+            const fee = rn(entry.value * toll, 2);
+            if (fee <= 0) continue;
+            this.transitRevenueByState[transitState] = rn((this.transitRevenueByState[transitState] || 0) + fee, 2);
+            this.cellTransitRevenue.set(
+              bottleneckCell,
+              rn((this.cellTransitRevenue.get(bottleneckCell) || 0) + fee, 2)
+            );
+          }
         }
       }
     }

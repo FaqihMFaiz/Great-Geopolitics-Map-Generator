@@ -1,10 +1,12 @@
 import { sum } from "d3";
 import { DEFAULT_CULTURE_TYPE } from "@/data/culture-types";
+import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import type { Zone } from "@/model/political/zones-generator";
 import { Development } from "@/model/society/development-generator";
 import type { Good } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
 import { Goods } from "./goods-generator";
+import { Infrastructure } from "./infrastructure";
 
 const RURAL_OUTPUT_FACTOR = 0.9;
 export const EMPTY_RURAL_OUTPUT = Object.freeze({}) as Record<number, number>;
@@ -48,6 +50,7 @@ class OutputModule {
     let hasOutput = false;
 
     const modifier = (good: Good) => this.getModifiers(good, cellId);
+    const ruralMult = this.getRuralPolicyMultiplier(cellId);
     const add = (goodId: number, amount: number) => {
       produced[goodId] = rn((produced[goodId] || 0) + amount * RURAL_OUTPUT_FACTOR, 2);
       hasOutput = true;
@@ -55,7 +58,7 @@ class OutputModule {
 
     for (const { goodId, production } of biomes[pack.cells.biome[cellId]] || []) {
       const good = Goods.get(goodId);
-      if (good) add(goodId, pop * production * modifier(good));
+      if (good) add(goodId, pop * production * modifier(good) * ruralMult);
     }
 
     const deposit = Goods.get(pack.cells.good[cellId]);
@@ -67,11 +70,21 @@ class OutputModule {
     return hasOutput ? produced : EMPTY_RURAL_OUTPUT;
   }
 
+  private getRuralPolicyMultiplier(cellId: number): number {
+    const working = this.getWorkingCell(cellId);
+    const state = pack.states?.[pack.cells.state[working]];
+    return (
+      getDoctrineModifiers(state).ruralOutputMult *
+      getSubsidyBoost(state, "rural") *
+      Infrastructure.getRuralMultiplier(working)
+    );
+  }
+
   /** Units a day, capped by people; more on bigger maps, as their deposits are as few */
   getDeposit(good: Good, cellId: number): number {
     const pop = Math.min(this.getCellPopulation(cellId), DEPOSIT_MAX_POPULATION);
     const mapScale = pack.cells.i.length / DEPOSIT_MAP_CELLS;
-    return pop * DEPOSIT_RICHNESS * mapScale * this.getModifiers(good, cellId);
+    return pop * DEPOSIT_RICHNESS * mapScale * this.getModifiers(good, cellId) * this.getRuralPolicyMultiplier(cellId);
   }
 
   /** A land cell's people, or a water cell's from the land around it */
