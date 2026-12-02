@@ -5,6 +5,7 @@ import { StateOrders } from "@/model/economy/state-orders";
 import { Pack } from "@/model/graph/pack-generator";
 import { minmax } from "@/utils/number-utils";
 import { Military } from "./military-generator";
+import { Politics } from "./politics";
 
 export const STABILITY_PARTS = [
   "base",
@@ -17,7 +18,8 @@ export const STABILITY_PARTS = [
   "burden",
   "inequality",
   "affordability",
-  "fiscal"
+  "fiscal",
+  "legitimacy"
 ] as const;
 export type StabilityPart = (typeof STABILITY_PARTS)[number];
 type StateStability = { stability: number; parts: Record<StabilityPart, number> };
@@ -79,6 +81,8 @@ class StabilityModule {
     const troops = (state.military ?? []).reduce((sum, regiment) => sum + (regiment.a || 0), 0);
     const army = points ? Math.min(1, troops / points / ARMY_SHARE) : 0;
     const strata = accounts.strata;
+    const politics = state.politics ? Politics.analyze(stateId) : null;
+    const remotenessMultiplier = politics?.admin.remotenessMultiplier ?? 1;
     const shared = {
       base: BASE,
       court: COURT * StateOrders.getProvision(state, "court"),
@@ -92,7 +96,8 @@ class StabilityModule {
       fiscal: -Math.min(
         0.22,
         (state.economy.fiscalCrisis ? 0.14 : 0) + minmax((state.economy.inflation || 0) * 0.25, 0, 0.12)
-      )
+      ),
+      legitimacy: politics ? ((politics.legitimacy.total - 50) / 50) * 0.14 : 0
     };
 
     return Corruption.getProvinces(stateId).map(province => {
@@ -101,7 +106,7 @@ class StabilityModule {
       const parts: Record<StabilityPart, number> = {
         ...shared,
         prosperity: PROSPERITY * Math.min(1, prosperity / PROSPERITY_TOP),
-        remoteness: -REMOTENESS * province.remoteness,
+        remoteness: -REMOTENESS * province.remoteness * remotenessMultiplier,
         diversity: -DIVERSITY * province.diversity,
         corruption: -CORRUPTION * Math.min(1, corruption / CORRUPTION_TOP)
       };

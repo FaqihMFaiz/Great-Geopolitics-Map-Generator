@@ -8,6 +8,7 @@ import {
 } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
 import { EXPENSE_LABELS, PROSPERITY_LEVEL_LABELS } from "@/data/id-labels";
+import { CONSTITUTION_PILLARS, getPillarOption, PRIVILEGE_CATALOG } from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { SOCIAL_STRATA_IDS } from "@/model/economy/demand";
@@ -19,6 +20,7 @@ import { Prosperity } from "@/model/economy/prosperity";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
+import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
 import { Stability } from "@/model/political/stability";
 import {
@@ -2530,11 +2532,183 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
   );
 }
 
+function exportPoliticsCsv(d: StateDossier): void {
+  const snap = Politics.analyze(d.stateId);
+  if (!snap) {
+    tip(t("No political data to export"), false, "error");
+    return;
+  }
+  const rows: string[][] = [
+    ["Regime", "Emergent Regime", snap.regimeLabel, snap.stateForm],
+    ["Legitimacy", "Total", String(snap.legitimacy.total), snap.legitimacy.label],
+    ["Legitimacy", "Regime Pillar", String(snap.legitimacy.regimePillar), ""],
+    ["Legitimacy", "Faction Support", String(snap.legitimacy.factionSupport), ""],
+    ["Legitimacy", "Privilege Bonus", String(snap.legitimacy.privilegeBonus), ""],
+    ["Legitimacy", "Transition Penalty", String(snap.legitimacy.reformPenalty), ""],
+    ["Admin", "Capacity / Sprawl", `${snap.admin.capacity} / ${snap.admin.sprawl}`, `${snap.admin.ratio}x`],
+    ["Admin", "Overextension Graft", `${snap.admin.corruptionPenalty}%`, `${snap.admin.remotenessMultiplier}x`],
+    ["Admin", "Tax Efficiency", `${rn(snap.taxEfficiency * 100)}%`, ""],
+    ...CONSTITUTION_PILLARS.map(({ key, label }) => [
+      "Constitution",
+      label(),
+      getPillarOption(key, snap.constitution[key]).label(),
+      snap.constitution[key]
+    ]),
+    ...snap.estates.map(e => [
+      "Estate",
+      e.label,
+      `${e.clout}% (${e.approval}/100)`,
+      `${e.privilegeActive ? PRIVILEGE_CATALOG[e.privilegeId].label() : "No Charter"} | ${e.drivers.join("; ")}`
+    ]),
+    ...snap.parliament.parties.map(p => [
+      "Parliament",
+      p.label,
+      `${p.seats} / 100`,
+      p.inCoalition ? "Coalition" : "Opposition"
+    ])
+  ];
+  Csv.download(`State ${d.state.name} Politics`, ["Section", "Item", "Value", "Notes"], rows);
+}
+
+function exportPoliticsPdf(d: StateDossier): void {
+  const snap = Politics.analyze(d.stateId);
+  if (!snap) {
+    tip(t("No political data to export"), false, "error");
+    return;
+  }
+  const fullName = d.state.fullName || d.state.name;
+  const adminStatus =
+    snap.admin.overextension > 0
+      ? t("overextended (+{{pct}}% corruption tendency)", { pct: snap.admin.corruptionPenalty })
+      : t("within capacity ({{ratio}}x)", { ratio: snap.admin.ratio });
+
+  const narrative = t(
+    "{{- state}} operates as a {{regime}} ({{form}}) with {{leg}}/100 legitimacy ({{legLabel}}) and {{stab}} political stability. Administrative infrastructure provides {{cap}} capacity against {{sprawl}} empire sprawl, leaving governance {{adminStatus}}. Power rests primarily with the {{estate}} ({{clout}}% clout).",
+    {
+      state: fullName,
+      regime: snap.regimeLabel,
+      form: d.state.formName || snap.stateForm,
+      leg: snap.legitimacy.total,
+      legLabel: snap.legitimacy.label,
+      stab: fmtPct(d.stability),
+      cap: snap.admin.capacity,
+      sprawl: snap.admin.sprawl,
+      adminStatus,
+      estate: snap.dominantEstate.label,
+      clout: snap.dominantEstate.clout
+    }
+  );
+
+  const blocks: PdfReportBlock[] = [
+    { type: "narrative", title: t("Constitutional & Governance Summary"), text: narrative },
+    {
+      type: "kpis",
+      items: [
+        {
+          label: t("Emergent Regime"),
+          value: snap.regimeLabel,
+          note: `${d.state.formName || snap.stateForm}`,
+          tone: "accent"
+        },
+        {
+          label: t("Legitimacy"),
+          value: `${snap.legitimacy.total}/100`,
+          note: snap.legitimacy.label,
+          tone: snap.legitimacy.total >= 60 ? "positive" : snap.legitimacy.total < 40 ? "negative" : "neutral"
+        },
+        {
+          label: t("Admin Capacity"),
+          value: `${snap.admin.capacity} / ${snap.admin.sprawl}`,
+          note: `${snap.admin.ratio}x · +${snap.admin.corruptionPenalty}% ${t("graft")}`,
+          tone: snap.admin.overextension > 0 ? "negative" : "positive"
+        },
+        {
+          label: t("Tax Efficiency"),
+          value: `${rn(snap.taxEfficiency * 100)}%`,
+          note: `${t("Avg Approval")}: ${snap.avgApproval}/100`,
+          tone: "neutral"
+        }
+      ]
+    },
+    { type: "section", title: t("Constitutional Architecture") },
+    {
+      type: "keyValue",
+      columns: 2,
+      items: [
+        ...CONSTITUTION_PILLARS.map(({ key, label }) => {
+          const opt = getPillarOption(key, snap.constitution[key]);
+          return { label: label(), value: opt.label(), note: opt.description() };
+        }),
+        {
+          label: t("Legitimacy Components"),
+          value: `${snap.legitimacy.total}/100`,
+          note: `Base +${snap.legitimacy.base} | Regime ${snap.legitimacy.regimePillar >= 0 ? "+" : ""}${snap.legitimacy.regimePillar} | Factions ${snap.legitimacy.factionSupport >= 0 ? "+" : ""}${snap.legitimacy.factionSupport}`
+        }
+      ]
+    },
+    {
+      type: "bars",
+      title: t("Balance of Estates (Political Clout)"),
+      items: snap.estates.map(e => ({
+        label: e.label,
+        valueText: `${e.clout}% (${t("Approval")} ${e.approval}/100)`,
+        share: e.clout,
+        color: e.color
+      }))
+    },
+    { type: "section", title: t("Economic Estates & Active Privileges") },
+    {
+      type: "table",
+      columns: [
+        { label: t("Estate"), weight: 2 },
+        { label: t("Clout"), weight: 0.9, align: "right" },
+        { label: t("Approval"), weight: 1, align: "right" },
+        { label: t("Active Charter"), weight: 1.8 },
+        { label: t("Drivers"), weight: 2.5 }
+      ],
+      rows: snap.estates.map(e => [
+        e.label,
+        `${e.clout}%`,
+        `${e.approval}/100`,
+        e.privilegeActive ? PRIVILEGE_CATALOG[e.privilegeId].label() : "-",
+        e.drivers.join("; ") || "-"
+      ])
+    }
+  ];
+
+  if (snap.parliament.isElected && snap.parliament.parties.length) {
+    blocks.push({
+      type: "section",
+      title: `${t("Parliamentary Chamber")} (${snap.parliament.chamberLabel})`,
+      subtitle: `${t("Coalition")}: ${snap.parliament.coalitionSeats}/100`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Party"), weight: 2.4 },
+        { label: t("Seats"), weight: 1, align: "right" },
+        { label: t("Role"), weight: 1.4 }
+      ],
+      rows: snap.parliament.parties.map(p => [
+        p.label,
+        `${p.seats} / 100`,
+        p.inCoalition ? t("Ruling Coalition") : t("Opposition")
+      ])
+    });
+  }
+
+  downloadReportPdf(
+    `State - ${d.state.name} - Politics`,
+    makeReportBase(d, t("Political & Constitutional Report"), fullName, blocks, "portrait")
+  );
+}
+
 export function exportStateTabCsv(d: StateDossier, tab: StateOverviewTab, regionsSubtab: RegionsSubtab): void {
   const exporters: Record<Exclude<StateOverviewTab, "regions">, (dossier: StateDossier) => void> = {
     main: exportMainCsv,
     demographics: exportDemographicsCsv,
     economic: exportEconomicCsv,
+    politics: exportPoliticsCsv,
     geographical: exportGeographicalCsv,
     diplomacy: exportDiplomacyCsv,
     military: exportMilitaryCsv
@@ -2548,6 +2722,7 @@ export function exportStateTabPdf(d: StateDossier, tab: StateOverviewTab, region
     main: exportMainPdf,
     demographics: exportDemographicsPdf,
     economic: exportEconomicPdf,
+    politics: exportPoliticsPdf,
     geographical: exportGeographicalPdf,
     diplomacy: exportDiplomacyPdf,
     military: exportMilitaryPdf

@@ -1,0 +1,768 @@
+import Alea from "alea";
+import {
+  CONSTITUTION_PILLARS,
+  computeConstitutionalDistance,
+  ESTATE_CATALOG,
+  ESTATE_IDS,
+  getPillarOption,
+  PARTY_CATALOG,
+  PARTY_IDS,
+  PRIVILEGE_CATALOG,
+  PRIVILEGE_IDS,
+  synthesizeRegime
+} from "@/data/politics";
+import { Accounts } from "@/model/economy/accounts";
+import { Corruption } from "@/model/economy/corruption";
+import { Infrastructure } from "@/model/economy/infrastructure";
+import { StateOrders } from "@/model/economy/state-orders";
+import { Pack } from "@/model/graph/pack-generator";
+import { Military } from "@/model/political/military-generator";
+import { Stability } from "@/model/political/stability";
+import type { State } from "@/model/political/states-generator";
+import type {
+  AdminCapacityMetrics,
+  Constitution,
+  EstateId,
+  EstateMetrics,
+  ExecutiveType,
+  FranchiseType,
+  JudiciaryType,
+  LegislatureType,
+  ParliamentMetrics,
+  PartyId,
+  PartySeat,
+  PoliticalEditMode,
+  PoliticsSnapshot,
+  PrivilegeId,
+  ReformPreview,
+  StatePolitics,
+  StateStructureType
+} from "@/types/politics";
+import { t } from "@/utils/i18n";
+import { minmax, rn } from "@/utils/number-utils";
+
+const TRIBAL_DEV_THRESHOLD = 16;
+
+function getStateAvgDevelopment(stateId: number): number {
+  const cells = pack.cells;
+  if (!cells?.state || !cells?.development) return 30;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < cells.i.length; i++) {
+    if (cells.state[i] !== stateId) continue;
+    const dev = cells.development[i] || 0;
+    if (dev > 0) {
+      sum += dev;
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : 30;
+}
+
+function getReligiousUnity(stateId: number): number {
+  const cells = pack.cells;
+  const state = pack.states?.[stateId];
+  if (!cells?.religion || !cells?.state || !state) return 0.7;
+  const capital = state.capital ? pack.burgs?.[state.capital] : undefined;
+  const stateRel = capital ? cells.religion[capital.cell] || 0 : 0;
+  let total = 0;
+  let matching = 0;
+  for (let i = 0; i < cells.i.length; i++) {
+    if (cells.state[i] !== stateId) continue;
+    const pop = cells.pop?.[i] || 0;
+    if (pop <= 0) continue;
+    total += pop;
+    if ((cells.religion[i] || 0) === stateRel) matching += pop;
+  }
+  return total > 0 ? matching / total : 0.75;
+}
+
+function getLegitimacyLabel(score: number): string {
+  if (score >= 80) return t("Unquestioned");
+  if (score >= 60) return t("Secure");
+  if (score >= 40) return t("Contested");
+  if (score >= 20) return t("Fragile");
+  return t("Crisis");
+}
+
+function cloneConstitution(c: Constitution): Constitution {
+  return {
+    executive: c.executive,
+    legislature: c.legislature,
+    judiciary: c.judiciary,
+    franchise: c.franchise,
+    structure: c.structure
+  };
+}
+
+function sanitizePrivileges(list: unknown): PrivilegeId[] {
+  if (!Array.isArray(list)) return [];
+  const valid = new Set<PrivilegeId>();
+  for (const item of list) {
+    if (typeof item === "string" && (PRIVILEGE_IDS as readonly string[]).includes(item)) {
+      valid.add(item as PrivilegeId);
+    }
+  }
+  return Array.from(valid);
+}
+
+class PoliticsModule {
+  private sources: unknown[] = [];
+  private cache = new Map<number, PoliticsSnapshot>();
+
+  clearCache(): void {
+    this.cache.clear();
+    this.sources = [];
+  }
+
+  getEditMode(): PoliticalEditMode {
+    const mode = pack.states?.[0]?.politics?.defaultEditMode;
+    return mode === "instant" ? "instant" : "reform";
+  }
+
+  setEditMode(mode: PoliticalEditMode): void {
+    if (!pack.states?.[0]) return;
+    pack.states[0].politics ??= {
+      constitution: {
+        executive: "hereditary_monarch",
+        legislature: "none",
+        judiciary: "ruler_prerogative",
+        franchise: "none",
+        structure: "unitary"
+      },
+      privileges: [],
+      defaultEditMode: mode
+    };
+    pack.states[0].politics.defaultEditMode = mode;
+    Pack.markChanged();
+  }
+
+  generateForState(state: State): StatePolitics {
+    const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
+    const rng = Alea(`${mapSeed}-politics-${state.i}-${state.name}`);
+    const avgDev = getStateAvgDevelopment(state.i);
+    const pop = (state.urban || 0) + (state.rural || 0);
+    const urbanShare = pop > 0 ? (state.urban || 0) / pop : 0.1;
+    const provinces = state.provinces?.length || 1;
+    const form = state.form || "Monarchy";
+    const formName = state.formName || "";
+
+    let executive: ExecutiveType = "hereditary_monarch";
+    if (form === "Theocracy") {
+      executive = "supreme_cleric";
+    } else if (form === "Republic") {
+      executive =
+        urbanShare >= 0.18 || formName.includes("Merchant") || formName.includes("Most Serene")
+          ? rng() < 0.55
+            ? "collective_council"
+            : "elected_president"
+          : "elected_president";
+    } else if (form === "Union") {
+      executive = avgDev < TRIBAL_DEV_THRESHOLD ? "tribal_chief" : "collective_council";
+    } else if (form === "Anarchy" || avgDev < TRIBAL_DEV_THRESHOLD || formName === "Tribe" || formName === "Horde") {
+      executive = "tribal_chief";
+    } else if (formName.includes("Elective") || (provinces >= 4 && rng() < 0.18)) {
+      executive = "elective_monarch";
+    } else if (rng() < 0.08 && (state.expansionism || 1) >= 1.4) {
+      executive = "military_dictator";
+    }
+
+    let legislature: LegislatureType = "none";
+    if (executive === "tribal_chief") {
+      legislature = rng() < 0.72 ? "tribal_assembly" : "none";
+    } else if (executive === "elected_president" || executive === "collective_council") {
+      if (avgDev >= 45 || (avgDev >= 30 && rng() < 0.6)) legislature = "parliamentary";
+      else if (avgDev >= 22 || rng() < 0.75) legislature = "oligarchic_senate";
+      else legislature = "advisory_estates";
+    } else if (executive === "supreme_cleric") {
+      legislature = avgDev >= 48 && rng() < 0.35 ? "oligarchic_senate" : rng() < 0.55 ? "advisory_estates" : "none";
+    } else if (executive === "military_dictator") {
+      legislature = avgDev >= 50 && rng() < 0.3 ? "oligarchic_senate" : "none";
+    } else {
+      if (avgDev >= 55 && rng() < 0.45) legislature = "parliamentary";
+      else if (avgDev >= 34 && rng() < 0.35) legislature = "oligarchic_senate";
+      else if (avgDev >= 18 || rng() < 0.6) legislature = "advisory_estates";
+      else legislature = "none";
+    }
+
+    let judiciary: JudiciaryType = "ruler_prerogative";
+    if (avgDev >= 46 && (legislature === "parliamentary" || rng() < 0.5)) judiciary = "independent";
+    else if (avgDev >= 20 || legislature === "advisory_estates" || executive === "supreme_cleric") {
+      judiciary = rng() < 0.65 ? "estate_clerical" : "ruler_prerogative";
+    }
+
+    let franchise: FranchiseType = "none";
+    if (legislature === "none") {
+      franchise = "none";
+    } else if (legislature === "tribal_assembly") {
+      franchise = avgDev >= 28 ? "landed" : "universal";
+    } else if (legislature === "parliamentary") {
+      franchise = avgDev >= 58 || (avgDev >= 42 && rng() < 0.55) ? "universal" : "wealth";
+    } else if (legislature === "oligarchic_senate") {
+      franchise = urbanShare >= 0.14 || form === "Republic" ? "wealth" : "landed";
+    } else {
+      franchise = avgDev >= 36 && urbanShare >= 0.15 ? "wealth" : "landed";
+    }
+
+    let structure: StateStructureType = "unitary";
+    if (form === "Union" || executive === "tribal_chief") {
+      structure = provinces >= 3 || rng() < 0.55 ? "confederation" : "feudal";
+    } else if (provinces >= 5 && avgDev < 42) {
+      structure = rng() < 0.65 ? "feudal" : "federal";
+    } else if (provinces >= 3 && (legislature === "parliamentary" || form === "Republic")) {
+      structure = rng() < 0.55 ? "federal" : "unitary";
+    } else if (avgDev < 28 && provinces >= 2) {
+      structure = rng() < 0.6 ? "feudal" : "unitary";
+    }
+
+    const privileges: PrivilegeId[] = [];
+    if (structure === "feudal" || executive === "hereditary_monarch" || executive === "elective_monarch") {
+      if (rng() < 0.65) privileges.push("noble_tax_exemption");
+    } else if (executive === "supreme_cleric") {
+      if (rng() < 0.7) privileges.push("clerical_tithe");
+    } else if (executive === "collective_council" || urbanShare >= 0.2) {
+      if (rng() < 0.6) privileges.push("merchant_monopoly");
+    } else if (executive === "military_dictator") {
+      privileges.push("officer_land_grants");
+    } else if (executive === "tribal_chief" && rng() < 0.5) {
+      privileges.push("free_commons");
+    }
+
+    return {
+      constitution: { executive, legislature, judiciary, franchise, structure },
+      privileges,
+      reformPenalty: 0
+    };
+  }
+
+  backfillDefaults(): void {
+    const states = pack.states;
+    if (!states?.length) return;
+    if (states[0]) {
+      states[0].politics ??= {
+        constitution: {
+          executive: "hereditary_monarch",
+          legislature: "none",
+          judiciary: "ruler_prerogative",
+          franchise: "none",
+          structure: "unitary"
+        },
+        privileges: [],
+        defaultEditMode: "reform"
+      };
+      states[0].politics.defaultEditMode ??= "reform";
+    }
+
+    for (const state of states) {
+      if (!state?.i || state.removed) continue;
+      if (!state.politics?.constitution) {
+        state.politics = this.generateForState(state);
+      } else {
+        state.politics.privileges = sanitizePrivileges(state.politics.privileges);
+        state.politics.reformPenalty = minmax(state.politics.reformPenalty || 0, 0, 30);
+      }
+    }
+    this.clearCache();
+  }
+
+  /** Non-recursive corruption modifier read by CorruptionModule without calling back into Corruption.getTendency */
+  getCorruptionAdjustment(state: State): number {
+    if (!state?.i || state.removed || !state.politics?.constitution) return 0;
+    const constitution = state.politics.constitution;
+    const privileges = sanitizePrivileges(state.politics.privileges);
+    const admin = this.computeAdminMetrics(state, constitution);
+    let mod = admin.corruptionPenalty;
+    for (const { key, options: opts } of CONSTITUTION_PILLARS) {
+      const opt = opts.find(o => o.id === constitution[key]);
+      if (opt) mod += opt.corruptionMod;
+    }
+    for (const pid of privileges) mod += PRIVILEGE_CATALOG[pid]?.corruptionMod || 0;
+    return rn(mod, 1);
+  }
+
+  computeAdminMetrics(state: State, constitution: Constitution): AdminCapacityMetrics {
+    const avgDev = getStateAvgDevelopment(state.i);
+    const courtSpent = state.economy?.spent?.court || 0;
+    const courtBudget = state.economy?.budget?.court || 0;
+    const courtProvision =
+      courtSpent > 0 ? StateOrders.getProvision(state, "court") : minmax(courtBudget / 25, 0, 0.85);
+    const infraLevel = Infrastructure.getStateLevel(state.i);
+
+    const provList = typeof Corruption.getProvinces === "function" ? Corruption.getProvinces(state.i) : [];
+    const provCount = Math.max(1, state.provinces?.length || provList.length || 1);
+    const popPoints = (state.rural || 0) + (state.urban || 0);
+    const avgRemoteness = provList.length ? provList.reduce((sum, p) => sum + p.share * p.remoteness, 0) : 0;
+
+    const structureOpt = getPillarOption("structure", constitution.structure);
+    let modRemoteness = 1 + structureOpt.remotenessMod;
+    let courtCostMod = 1 + structureOpt.courtCostMod;
+    for (const pillar of CONSTITUTION_PILLARS) {
+      if (pillar.key === "structure") continue;
+      const opt = getPillarOption(pillar.key, constitution[pillar.key]);
+      modRemoteness += opt.remotenessMod;
+      courtCostMod += opt.courtCostMod;
+    }
+
+    const effectiveCourt = courtProvision / Math.max(0.65, courtCostMod);
+    const capacity = rn(18 + effectiveCourt * 36 + avgDev * 0.65 + infraLevel * 24, 1);
+    const sprawl = rn(
+      Math.max(
+        8,
+        (provCount * 2.2 + Math.sqrt(Math.max(0, popPoints)) * 0.45 + avgRemoteness * 26) * structureOpt.sprawlCostMod
+      ),
+      1
+    );
+    const ratio = rn(capacity / Math.max(1, sprawl), 2);
+    const overextension = rn(Math.max(0, 1 - ratio), 3);
+    const corruptionPenalty = rn(Math.min(22, overextension * 18), 1);
+    const remotenessMultiplier = rn(minmax(modRemoteness + overextension * 0.35, 0.55, 1.55), 3);
+
+    return { capacity, sprawl, ratio, overextension, corruptionPenalty, remotenessMultiplier };
+  }
+
+  analyze(
+    stateId: number,
+    override?: { constitution?: Constitution; privileges?: PrivilegeId[]; reformPenalty?: number }
+  ): PoliticsSnapshot | null {
+    const state = pack.states?.[stateId];
+    if (!stateId || !state || state.removed) return null;
+
+    if (!override) {
+      const currentSources = [Pack.revision, pack.deals, pack.states];
+      if (!currentSources.every((s, idx) => s === this.sources[idx])) {
+        this.cache.clear();
+        this.sources = currentSources;
+      }
+      const cached = this.cache.get(stateId);
+      if (cached) return cached;
+    }
+
+    const basePolitics = state.politics?.constitution ? state.politics : this.generateForState(state);
+    const constitution = cloneConstitution(override?.constitution ?? basePolitics.constitution);
+    const privileges = sanitizePrivileges(override?.privileges ?? basePolitics.privileges);
+    const reformPenalty = minmax(override?.reformPenalty ?? basePolitics.reformPenalty ?? 0, 0, 30);
+
+    const admin = this.computeAdminMetrics(state, constitution);
+    const regime = synthesizeRegime(constitution);
+    const religiousUnity = getReligiousUnity(stateId);
+    const acc = Accounts.ofState(stateId);
+    const strata = acc?.strata;
+    const totalIncome = Math.max(
+      1,
+      strata
+        ? strata.strata.elites.income +
+            strata.strata.merchants.income +
+            strata.strata.artisans.income +
+            strata.strata.peasants.income
+        : 100
+    );
+
+    const eliteShare = strata ? (strata.strata.elites.income / totalIncome) * 100 : 25;
+    const merchantShare = strata ? (strata.strata.merchants.income / totalIncome) * 100 : 20;
+    const artisanShare = strata ? (strata.strata.artisans.income / totalIncome) * 100 : 20;
+    const peasantShare = strata ? (strata.strata.peasants.income / totalIncome) * 100 : 35;
+
+    const pop = Math.max(1, (state.rural || 0) + (state.urban || 0));
+    const troops = (state.military ?? []).reduce((sum, r) => sum + (r.a || 0), 0);
+    const milDensity = minmax((troops / pop) * 3200, 0, 26);
+    const milBudget = state.economy?.budget?.military ?? 15;
+    const courtBudget = state.economy?.budget?.court ?? 15;
+
+    const rawClout: Record<EstateId, number> = {
+      nobility: 10 + eliteShare * 0.65,
+      merchants: 8 + merchantShare * 0.72,
+      clergy: 6 + religiousUnity * 12 + courtBudget * 0.25,
+      military: 6 + milDensity * 0.55 + milBudget * 0.25,
+      artisans: 8 + artisanShare * 0.68,
+      peasantry: 10 + peasantShare * 0.62
+    };
+
+    let taxEfficiency = 1;
+    let courtCostMultiplier = 1;
+    let corruptionModifier = admin.corruptionPenalty;
+
+    for (const pillar of CONSTITUTION_PILLARS) {
+      const opt = getPillarOption(pillar.key, constitution[pillar.key]);
+      taxEfficiency += opt.taxEfficiencyMod;
+      courtCostMultiplier += opt.courtCostMod;
+      corruptionModifier += opt.corruptionMod;
+      for (const eid of ESTATE_IDS) {
+        const w = opt.estateWeights[eid];
+        if (w) rawClout[eid] += w;
+      }
+    }
+
+    let privilegeLegitimacyBonus = 0;
+    const privSet = new Set(privileges);
+    for (const pid of privSet) {
+      const priv = PRIVILEGE_CATALOG[pid];
+      if (!priv) continue;
+      rawClout[priv.estate] += priv.cloutBonus;
+      taxEfficiency += priv.taxMod;
+      corruptionModifier += priv.corruptionMod;
+      privilegeLegitimacyBonus += priv.legitimacyMod;
+    }
+
+    const totalRawClout = Math.max(
+      1,
+      ESTATE_IDS.reduce((s, id) => s + Math.max(1, rawClout[id]), 0)
+    );
+    const cloutValues = ESTATE_IDS.map(id => rn((Math.max(1, rawClout[id]) / totalRawClout) * 100, 1));
+    const cloutSum = rn(
+      cloutValues.reduce((s, v) => s + v, 0),
+      1
+    );
+    if (cloutSum !== 100) {
+      const maxIdx = cloutValues.indexOf(Math.max(...cloutValues));
+      cloutValues[maxIdx] = rn(cloutValues[maxIdx] + (100 - cloutSum), 1);
+    }
+
+    const econ = state.economy;
+    const salesTax = econ?.salesTax ?? 0.08;
+    const pollTax = econ?.pollTax ?? 0.07;
+    const landTax = econ?.landTax ?? 0.04;
+    const exportDuty = econ?.exportDuty ?? 0.03;
+    const doctrine = econ?.doctrine ?? "agrarian";
+    const inflation = econ?.inflation ?? 0;
+    const affordability = strata?.stapleAffordability ?? 0.85;
+    const hasSubsidy = (s: "rural" | "craft" | "trade") => (econ?.subsidies?.[s] ?? 0) >= 4;
+
+    const estates: EstateMetrics[] = ESTATE_IDS.map((id, idx) => {
+      const cat = ESTATE_CATALOG[id];
+      let approval = 56;
+      const tagged: { text: string; score: number }[] = [];
+      const addDriver = (score: number, label: string) => {
+        approval += score;
+        if (Math.abs(score) >= 3) tagged.push({ text: `${score > 0 ? "+" : ""}${Math.round(score)} ${label}`, score });
+      };
+
+      if (cat.preferredDoctrines.includes(doctrine)) addDriver(7, t("Doctrine alignment"));
+
+      if (id === "nobility") {
+        if (landTax >= 0.16) addDriver(-(landTax - 0.14) * 90, t("High land tax"));
+        else if (landTax <= 0.05) addDriver(6, t("Light land tax"));
+        if (constitution.executive === "hereditary_monarch" || constitution.executive === "elective_monarch") {
+          addDriver(6, t("Monarchist executive"));
+        } else if (constitution.executive === "elected_president") {
+          addDriver(-5, t("Republican executive"));
+        }
+        if (constitution.structure === "feudal") addDriver(8, t("Feudal autonomy"));
+        if (constitution.franchise === "universal") addDriver(-9, t("Universal suffrage"));
+        if (hasSubsidy("rural")) addDriver(5, t("Rural subsidies"));
+      } else if (id === "merchants") {
+        if (salesTax >= 0.18) addDriver(-(salesTax - 0.16) * 85, t("Heavy sales tax"));
+        if (exportDuty >= 0.12) addDriver(-(exportDuty - 0.1) * 75, t("High export duty"));
+        if (inflation >= 0.08) addDriver(-Math.min(18, inflation * 90), t("Currency inflation"));
+        if (constitution.judiciary === "independent") addDriver(7, t("Independent courts"));
+        if (constitution.franchise === "wealth" || constitution.executive === "collective_council") {
+          addDriver(7, t("Burgher charter voice"));
+        }
+        if (hasSubsidy("trade")) addDriver(6, t("Trade subsidies"));
+      } else if (id === "clergy") {
+        if (courtBudget >= 18) addDriver(6, t("Generous court patronage"));
+        else if (courtBudget < 8) addDriver(-7, t("Low court patronage"));
+        if (constitution.executive === "supreme_cleric") addDriver(12, t("Sacred rule"));
+        if (constitution.judiciary === "estate_clerical") addDriver(6, t("Ecclesiastical courts"));
+        if (constitution.judiciary === "independent") addDriver(-6, t("Secular courts"));
+        if (religiousUnity >= 0.85) addDriver(5, t("Religious unity"));
+      } else if (id === "military") {
+        if (milBudget >= 24) addDriver(8, t("High military budget"));
+        else if (milBudget < 12) addDriver(-11, t("Underfunded forces"));
+        if (econ?.fiscalCrisis) addDriver(-10, t("Fiscal austerity cuts"));
+        if (constitution.executive === "military_dictator") addDriver(12, t("Junta authority"));
+        if (constitution.franchise === "universal" && constitution.legislature === "parliamentary") {
+          addDriver(-4, t("Civilian parliament oversight"));
+        }
+      } else if (id === "artisans") {
+        if (affordability < 0.7) addDriver(-(0.7 - affordability) * 45, t("Expensive staples"));
+        else if (affordability >= 0.9) addDriver(6, t("Affordable staples"));
+        if (salesTax >= 0.16) addDriver(-(salesTax - 0.14) * 75, t("High sales tax"));
+        if (inflation >= 0.08) addDriver(-Math.min(16, inflation * 85), t("Inflation erodes wages"));
+        if (constitution.legislature === "parliamentary") addDriver(7, t("Parliamentary representation"));
+        if (hasSubsidy("craft")) addDriver(6, t("Craft subsidies"));
+      } else if (id === "peasantry") {
+        if (affordability < 0.7) addDriver(-(0.7 - affordability) * 55, t("Food affordability stress"));
+        else if (affordability >= 0.9) addDriver(6, t("Abundant staples"));
+        if (pollTax >= 0.14) addDriver(-(pollTax - 0.12) * 100, t("Heavy poll tax"));
+        if (landTax >= 0.18) addDriver(-(landTax - 0.15) * 65, t("Heavy land tax"));
+        if (constitution.franchise === "universal" || constitution.legislature === "tribal_assembly") {
+          addDriver(8, t("Commons enfranchisement"));
+        }
+        if (hasSubsidy("rural")) addDriver(5, t("Rural subsidies"));
+      }
+
+      const privActive = privSet.has(cat.privilegeId);
+      if (privActive) {
+        const pBonus = PRIVILEGE_CATALOG[cat.privilegeId].approvalBonus;
+        addDriver(pBonus, PRIVILEGE_CATALOG[cat.privilegeId].label());
+      }
+
+      if (reformPenalty > 0) addDriver(-Math.round(reformPenalty * 0.4), t("Transition turmoil"));
+
+      tagged.sort((a, b) => Math.abs(b.score) - Math.abs(a.score));
+      return {
+        id,
+        label: cat.label(),
+        shortLabel: cat.shortLabel(),
+        color: cat.color,
+        clout: cloutValues[idx],
+        approval: Math.round(minmax(approval, 0, 100)),
+        privilegeId: cat.privilegeId,
+        privilegeActive: privActive,
+        drivers: tagged.slice(0, 3).map(d => d.text)
+      };
+    });
+
+    const parliament = this.buildParliament(constitution, estates);
+
+    const courtProvision =
+      (econ?.spent?.court || 0) > 0 ? StateOrders.getProvision(state, "court") : minmax(courtBudget / 25, 0, 0.85);
+    const milProvision =
+      (econ?.spent?.military || 0) > 0 ? Military.getUpkeep(stateId) : minmax(milBudget / 25, 0, 0.85);
+
+    let regimePillar = 0;
+    if (regime.family === "monarchy") {
+      regimePillar = (courtProvision - 0.35) * 26 + (constitution.judiciary === "ruler_prerogative" ? 4 : 7);
+    } else if (regime.family === "republic") {
+      const coalBonus = parliament.isElected ? (parliament.coalitionSeats - 40) * 0.35 : 4;
+      const prosp = acc?.prosperity != null ? (acc.prosperity - 0.35) * 22 : 4;
+      regimePillar = coalBonus + prosp - Math.min(10, inflation * 40);
+    } else if (regime.family === "theocracy") {
+      regimePillar = (religiousUnity - 0.5) * 28 + (courtProvision - 0.3) * 14;
+    } else if (regime.family === "military") {
+      regimePillar = (milProvision - 0.35) * 24 + (milDensity >= 10 ? 8 : -5);
+    } else {
+      regimePillar = (1 - Math.min(0.6, admin.overextension)) * 16 + (religiousUnity - 0.5) * 10;
+    }
+    regimePillar = rn(minmax(regimePillar, -16, 28), 1);
+
+    const weightedApproval = estates.reduce((s, e) => s + (e.clout / 100) * e.approval, 0);
+    const factionSupport = rn(minmax((weightedApproval - 50) * 0.42, -20, 20), 1);
+    const baseLegitimacy = 44;
+    const totalLegitimacy = Math.round(
+      minmax(baseLegitimacy + regimePillar + factionSupport + privilegeLegitimacyBonus - reformPenalty, 0, 100)
+    );
+
+    const dominantEstate = estates.reduce((best, cur) => (cur.clout > best.clout ? cur : best), estates[0]);
+
+    const snapshot: PoliticsSnapshot = {
+      stateId,
+      constitution,
+      privileges,
+      regimeLabel: regime.label(),
+      regimeFamily: regime.family,
+      stateForm: regime.stateForm,
+      legitimacy: {
+        total: totalLegitimacy,
+        label: getLegitimacyLabel(totalLegitimacy),
+        base: baseLegitimacy,
+        regimePillar,
+        factionSupport,
+        privilegeBonus: privilegeLegitimacyBonus,
+        reformPenalty: rn(reformPenalty, 1)
+      },
+      admin,
+      estates,
+      parliament,
+      dominantEstate,
+      taxEfficiency: rn(minmax(taxEfficiency, 0.72, 1.3), 3),
+      courtCostMultiplier: rn(minmax(courtCostMultiplier, 0.65, 1.35), 3),
+      corruptionModifier: rn(corruptionModifier, 1),
+      avgApproval: Math.round(weightedApproval)
+    };
+
+    if (!override) this.cache.set(stateId, snapshot);
+    return snapshot;
+  }
+
+  previewReform(
+    stateId: number,
+    draftConstitution: Constitution,
+    draftPrivileges: PrivilegeId[],
+    mode: PoliticalEditMode = this.getEditMode()
+  ): ReformPreview | null {
+    const current = this.analyze(stateId);
+    const state = pack.states?.[stateId];
+    if (!current || !state) return null;
+
+    const cleanDraft = cloneConstitution(draftConstitution);
+    const cleanPrivs = sanitizePrivileges(draftPrivileges);
+    const distance = computeConstitutionalDistance(current.constitution, cleanDraft);
+
+    const curPrivSet = new Set(current.privileges);
+    const draftPrivSet = new Set(cleanPrivs);
+    let privChanges = 0;
+    for (const id of PRIVILEGE_IDS) if (curPrivSet.has(id) !== draftPrivSet.has(id)) privChanges++;
+
+    const transitionPenalty = mode === "reform" ? Math.min(24, Math.round(distance * 5 + privChanges * 2.5)) : 0;
+    const projectedPenalty =
+      mode === "reform" ? Math.min(30, (state.politics?.reformPenalty || 0) + transitionPenalty) : 0;
+
+    const projected = this.analyze(stateId, {
+      constitution: cleanDraft,
+      privileges: cleanPrivs,
+      reformPenalty: projectedPenalty
+    });
+    if (!projected) return null;
+
+    const baseStability = Stability.get(stateId);
+    const legDelta = projected.legitimacy.total - current.legitimacy.total;
+    const corrDelta = rn(projected.corruptionModifier - current.corruptionModifier, 1);
+    const remDelta = projected.admin.remotenessMultiplier - current.admin.remotenessMultiplier;
+
+    let stabilityDeltaPts = rn((legDelta / 50) * 14, 1);
+    if (baseStability?.parts) {
+      const curRemoteness = baseStability.parts.remoteness;
+      const curRatio = Math.max(0.5, current.admin.remotenessMultiplier);
+      const nextRemoteness = curRemoteness * (projected.admin.remotenessMultiplier / curRatio);
+      stabilityDeltaPts += rn((nextRemoteness - curRemoteness) * 100 - corrDelta * 0.25, 1);
+    } else {
+      stabilityDeltaPts += rn(-remDelta * 10 - corrDelta * 0.25, 1);
+    }
+
+    const estateDeltas = Object.fromEntries(
+      ESTATE_IDS.map(id => {
+        const cEst = current.estates.find(e => e.id === id)!;
+        const pEst = projected.estates.find(e => e.id === id)!;
+        return [id, { clout: rn(pEst.clout - cEst.clout, 1), approval: pEst.approval - cEst.approval }];
+      })
+    ) as ReformPreview["deltas"]["estates"];
+
+    return {
+      mode,
+      distance: rn(distance, 1),
+      transitionPenalty,
+      current,
+      projected,
+      deltas: {
+        legitimacy: legDelta,
+        stability: rn(stabilityDeltaPts, 1),
+        corruption: corrDelta,
+        taxYieldPct: rn((projected.taxEfficiency - current.taxEfficiency) * 100, 1),
+        avgApproval: projected.avgApproval - current.avgApproval,
+        adminRatio: rn(projected.admin.ratio - current.admin.ratio, 2),
+        estates: estateDeltas
+      }
+    };
+  }
+
+  applyReform(
+    stateId: number,
+    draftConstitution: Constitution,
+    draftPrivileges: PrivilegeId[],
+    mode: PoliticalEditMode = this.getEditMode()
+  ): PoliticsSnapshot | null {
+    const state = pack.states?.[stateId];
+    if (!stateId || !state || state.removed) return null;
+
+    const preview = this.previewReform(stateId, draftConstitution, draftPrivileges, mode);
+    const cleanDraft = cloneConstitution(draftConstitution);
+    const cleanPrivs = sanitizePrivileges(draftPrivileges);
+
+    const prevPenalty = state.politics?.reformPenalty || 0;
+    const nextPenalty = mode === "reform" ? Math.min(30, prevPenalty + (preview?.transitionPenalty || 0)) : 0;
+
+    state.politics = {
+      constitution: cleanDraft,
+      privileges: cleanPrivs,
+      reformPenalty: nextPenalty
+    };
+    state.form = synthesizeRegime(cleanDraft).stateForm;
+
+    this.clearCache();
+    Pack.markChanged();
+    return this.analyze(stateId);
+  }
+
+  decayTransitionPenalties(months: number): void {
+    if (months <= 0) return;
+    const drop = months * 3;
+    for (const state of pack.states ?? []) {
+      if (!state?.i || state.removed || !state.politics?.reformPenalty) continue;
+      state.politics.reformPenalty = Math.max(0, rn(state.politics.reformPenalty - drop, 1));
+    }
+    this.clearCache();
+  }
+
+  private buildParliament(constitution: Constitution, estates: EstateMetrics[]): ParliamentMetrics {
+    const isElected = constitution.legislature === "parliamentary" || constitution.legislature === "oligarchic_senate";
+    const chamberLabel = getPillarOption("legislature", constitution.legislature).label();
+    if (!isElected) {
+      return { isElected: false, chamberLabel, totalSeats: 0, coalitionSeats: 0, parties: [] };
+    }
+
+    const cloutById = new Map(estates.map(e => [e.id, e.clout]));
+    const franchise = constitution.franchise;
+
+    const estateMultiplier: Record<EstateId, number> = {
+      nobility: franchise === "landed" ? 1.55 : franchise === "wealth" ? 0.95 : franchise === "universal" ? 0.65 : 1.1,
+      merchants: franchise === "wealth" ? 1.5 : franchise === "landed" ? 0.85 : franchise === "universal" ? 0.9 : 1,
+      clergy: franchise === "landed" ? 1.15 : franchise === "universal" ? 0.75 : 1,
+      military: constitution.executive === "military_dictator" ? 1.6 : franchise === "universal" ? 0.7 : 0.95,
+      artisans: franchise === "universal" ? 1.45 : franchise === "wealth" ? 1.2 : 0.75,
+      peasantry: franchise === "universal" ? 1.65 : franchise === "landed" ? 0.55 : 0.7
+    };
+
+    const rawScores = new Map<PartyId, number>();
+    let totalRaw = 0;
+    for (const pid of PARTY_IDS) {
+      const party = PARTY_CATALOG[pid];
+      const [primary, secondary] = party.estates;
+      const pScore = (cloutById.get(primary) || 0) * estateMultiplier[primary];
+      const sScore = (cloutById.get(secondary) || 0) * estateMultiplier[secondary] * 0.55;
+      const val = pScore + sScore;
+      rawScores.set(pid, val);
+      totalRaw += val;
+    }
+
+    const eligible = PARTY_IDS.filter(pid => totalRaw > 0 && ((rawScores.get(pid) || 0) / totalRaw) * 100 >= 4);
+    const activeIds = eligible.length ? eligible : [PARTY_IDS[0]];
+    const activeSum = Math.max(
+      1,
+      activeIds.reduce((s, pid) => s + (rawScores.get(pid) || 0), 0)
+    );
+
+    const exact = activeIds.map(pid => ((rawScores.get(pid) || 0) / activeSum) * 100);
+    const floors = exact.map(v => Math.floor(v));
+    const remainder = 100 - floors.reduce((s, v) => s + v, 0);
+    const order = activeIds.map((_, idx) => ({ idx, frac: exact[idx] - floors[idx] })).sort((a, b) => b.frac - a.frac);
+    for (let i = 0; i < remainder; i++) floors[order[i % order.length].idx]++;
+
+    const seats: PartySeat[] = activeIds
+      .map((pid, idx) => {
+        const cat = PARTY_CATALOG[pid];
+        return {
+          id: pid,
+          label: cat.label(),
+          color: cat.color,
+          seats: floors[idx],
+          share: floors[idx],
+          inCoalition: false,
+          leadEstate: cat.estates[0]
+        };
+      })
+      .filter(p => p.seats > 0)
+      .sort((a, b) => b.seats - a.seats);
+
+    if (seats.length) {
+      const chosen = new Set<PartyId>([seats[0].id]);
+      let coalSeats = seats[0].seats;
+      seats[0].inCoalition = true;
+      const leadAllies = PARTY_CATALOG[seats[0].id].allies;
+      for (const allyId of leadAllies) {
+        if (coalSeats >= 51) break;
+        const allySeat = seats.find(s => s.id === allyId && !chosen.has(s.id));
+        if (allySeat) {
+          chosen.add(allySeat.id);
+          allySeat.inCoalition = true;
+          coalSeats += allySeat.seats;
+        }
+      }
+      return { isElected: true, chamberLabel, totalSeats: 100, coalitionSeats: coalSeats, parties: seats };
+    }
+
+    return { isElected: true, chamberLabel, totalSeats: 100, coalitionSeats: 0, parties: [] };
+  }
+}
+
+export const Politics = new PoliticsModule();

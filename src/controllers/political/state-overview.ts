@@ -26,6 +26,7 @@ import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diploma
 import { Icons } from "@/model/icons";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Military, type Regiment } from "@/model/political/military-generator";
+import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
 import { Stability } from "@/model/political/stability";
 import type { State } from "@/model/political/states-generator";
@@ -44,6 +45,7 @@ import {
 import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
+import type { Constitution, ConstitutionPillar, PoliticalEditMode, PrivilegeId } from "@/types/politics";
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { dialogState } from "@/ui/dialog/state";
@@ -64,6 +66,7 @@ import {
   kinshipLabel,
   REGIONS_SUBTABS
 } from "./state-overview-export";
+import { renderPoliticsTab } from "./state-politics-tab";
 
 const dialogId = "stateOverview" as const;
 
@@ -71,6 +74,7 @@ export type StateOverviewTab =
   | "main"
   | "demographics"
   | "economic"
+  | "politics"
   | "regions"
   | "geographical"
   | "diplomacy"
@@ -83,6 +87,7 @@ const TABS: TabDef[] = [
   { id: "main", label: () => t("Main") },
   { id: "demographics", label: () => t("Demographics") },
   { id: "economic", label: () => t("Economic") },
+  { id: "politics", label: () => t("Politics") },
   { id: "regions", label: () => t("Regions") },
   { id: "geographical", label: () => t("Geographical") },
   { id: "diplomacy", label: () => t("Diplomacy") },
@@ -325,6 +330,7 @@ let isDocked = readDockedPref();
 const searchQueries: Record<string, string> = {};
 const tableSort: Record<string, { col: number; dir: 1 | -1; type: "text" | "num" }> = {};
 let lastDossier: StateDossier | null = null;
+let politicsDraft: { constitution: Constitution; privileges: PrivilegeId[] } | null = null;
 
 function readDockedPref(): boolean {
   try {
@@ -399,6 +405,7 @@ function open(stateId: number, initialTab?: StateOverviewTab): void {
   const stateChanged = stateId !== activeStateId;
   if (stateChanged) {
     activeRelationFilter = "all";
+    politicsDraft = null;
     for (const key of Object.keys(searchQueries)) delete searchQueries[key];
   }
   activeStateId = stateId;
@@ -525,11 +532,43 @@ function restoreSavedTableSorts(): void {
   });
 }
 
+function ensurePoliticsDraft(stateId: number): { constitution: Constitution; privileges: PrivilegeId[] } | null {
+  if (politicsDraft) return politicsDraft;
+  const current = Politics.analyze(stateId);
+  if (!current) return null;
+  politicsDraft = {
+    constitution: { ...current.constitution },
+    privileges: [...current.privileges]
+  };
+  return politicsDraft;
+}
+
 function onChange(event: Event): void {
   const target = event.target as HTMLElement;
   if (target.id === "stateOverviewSelect") {
     const nextId = Number((target as HTMLSelectElement).value);
     if (nextId && nextId !== activeStateId) open(nextId, activeTab);
+    return;
+  }
+  if (!lastDossier) return;
+  const pillar = target.dataset.politicsPillar as ConstitutionPillar | undefined;
+  if (pillar) {
+    const draft = ensurePoliticsDraft(lastDossier.stateId);
+    if (!draft) return;
+    draft.constitution = { ...draft.constitution, [pillar]: (target as HTMLSelectElement).value };
+    refresh();
+    return;
+  }
+  const privId = target.dataset.politicsPrivilege as PrivilegeId | undefined;
+  if (privId) {
+    const draft = ensurePoliticsDraft(lastDossier.stateId);
+    if (!draft) return;
+    const checked = (target as HTMLInputElement).checked;
+    const next = new Set(draft.privileges);
+    if (checked) next.add(privId);
+    else next.delete(privId);
+    draft.privileges = Array.from(next);
+    refresh();
   }
 }
 
@@ -618,6 +657,44 @@ function onClick(event: MouseEvent): void {
       (actionEl.dataset.tab as "unions" | "pacts" | "chokepoints" | "dependency") || "unions"
     );
   if (action === "openMilitaryOverview") return void Controllers.MilitaryOverview.open();
+  if (action === "openStabilityOverview") return void Controllers.StabilityOverview.open(stateId);
+  if (action === "switchPoliticsTab") {
+    activeTab = "politics";
+    refresh();
+    const bodyEl = findEl("stateOverviewBody");
+    if (bodyEl) bodyEl.scrollTop = 0;
+    return;
+  }
+  if (action === "setPoliticalEditMode") {
+    const mode = (actionEl.dataset.mode as PoliticalEditMode) || "reform";
+    Politics.setEditMode(mode);
+    refresh();
+    return;
+  }
+  if (action === "resetPoliticalDraft") {
+    politicsDraft = null;
+    refresh();
+    return;
+  }
+  if (action === "commitPoliticalReform") {
+    if (politicsDraft) {
+      const mode = Politics.getEditMode();
+      const res = Politics.applyReform(stateId, politicsDraft.constitution, politicsDraft.privileges, mode);
+      politicsDraft = null;
+      refreshEditors();
+      if (res) {
+        tip(
+          mode === "reform"
+            ? t("Enacted constitutional reform: {{regime}}", { regime: res.regimeLabel })
+            : t("Applied government configuration: {{regime}}", { regime: res.regimeLabel }),
+          false,
+          "success",
+          2500
+        );
+      }
+    }
+    return;
+  }
   if (action === "openBudgetEditor") return void Controllers.StateBudgetEditor.open(stateId, () => refresh());
   if (action === "openEconomySimulation") return void Controllers.EconomySimulation.open(stateId);
   if (action === "simulateMonth") {
@@ -1520,6 +1597,14 @@ function renderActiveTab(d: StateDossier): string {
       return renderDemographicsTab(d);
     case "economic":
       return renderEconomicTab(d);
+    case "politics":
+      return renderPoliticsTab(
+        d,
+        politicsDraft,
+        Politics.getEditMode(),
+        searchQueries.politics ?? "",
+        renderExportButtons()
+      );
     case "regions":
       return renderRegionsTab(d);
     case "geographical":
@@ -1614,6 +1699,13 @@ function renderMainTab(d: StateDossier): string {
   const stabText = d.stability !== null ? `${rn(d.stability * 100)}%` : "—";
   const corrText =
     d.corruption !== null ? t("Corruption: {{rate}}%", { rate: rn(d.corruption) }) : t("No economy data");
+  const politicsSnap = Politics.analyze(stateId);
+  const regimeValue = politicsSnap
+    ? escapeHtml(politicsSnap.regimeLabel)
+    : escapeHtml(state.formName || state.form || "—");
+  const regimeNote = politicsSnap
+    ? `${escapeHtml(state.formName || state.form || "—")} · ${t("Legitimacy")} ${politicsSnap.legitimacy.total}/100`
+    : `${t("Expansionism")}: ${rn(state.expansionism ?? 1, 2)}`;
 
   const tags = (state.tags ?? []).map(tag => `<span class="so-pill">#${escapeHtml(tag)}</span>`).join("");
 
@@ -1633,6 +1725,7 @@ function renderMainTab(d: StateDossier): string {
         <div class="so-meta-grid">
           <div><b>${t("Short name")}:</b> ${escapeHtml(state.name)}</div>
           <div><b>${t("Government form")}:</b> ${escapeHtml(state.formName || state.form || "—")}</div>
+          <div><b>${t("Regime & Legitimacy")}:</b> ${regimeValue}${politicsSnap ? ` (${politicsSnap.legitimacy.total}/100)` : ""}</div>
           <div><b>${t("Capital")}:</b> ${capitalHtml}</div>
           <div><b>${t("Type")}:</b> ${escapeHtml(state.type || "Generic")}</div>
           <div><b>${t("Provinces")}:</b> ${d.provinces.length}</div>
@@ -1647,7 +1740,7 @@ function renderMainTab(d: StateDossier): string {
       ${renderKpiCard(t("Total Area"), `${si(d.totalArea)} ${getAreaUnit()}`, `${d.cells} ${t("cells")}`)}
       ${renderKpiCard(t("Majority Culture"), majCulture, cultureNote)}
       ${renderKpiCard(t("Majority Religion"), majReligion, `${d.religions.length} ${t("religions present")}`)}
-      ${renderKpiCard(t("Government Form"), escapeHtml(state.formName || state.form || "—"), `${t("Expansionism")}: ${rn(state.expansionism ?? 1, 2)}`)}
+      ${renderKpiCard(t("Regime & Government"), regimeValue, regimeNote)}
       ${renderKpiCard(t("Development"), devText, d.eraName || t("No development data"))}
       ${renderKpiCard(t("Prosperity"), prosperityText, d.accounts ? `${t("GDP")}: ${formatPrice(d.accounts.product)}` : t("Run economy for details"))}
       ${renderKpiCard(t("Stability"), stabText, corrText)}
@@ -1655,6 +1748,7 @@ function renderMainTab(d: StateDossier): string {
     </div>
 
     <div class="so-actions-bar">
+      <button type="button" data-action="switchPoliticsTab">${t("Politics & Estates")}</button>
       <button type="button" data-action="openProvincesEditor">${t("Provinces Editor")}</button>
       <button type="button" data-action="openBudgetEditor">${t("Economic Policy & Budget")}</button>
       <button type="button" data-action="openDiplomacyEditor">${t("Diplomacy Editor")}</button>
@@ -3012,6 +3106,28 @@ function renderStyle(): string {
     #${dialogId} .so-good-icon { margin-right: 0.25em; }
     #${dialogId} .so-notice, #${dialogId} .so-empty-filter { padding: 0.45em 0.6em; font-style: italic; color: var(--ui-text-muted, #666); }
     #${dialogId} .so-muted { color: var(--ui-text-muted, #777); font-style: italic; }
+    #${dialogId} .so-pol-leg-pos { color: #1e7a3a; }
+    #${dialogId} .so-pol-leg-neg { color: #b82e28; }
+    #${dialogId} .so-pol-pillars-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: 0.45em 0.65em; margin-top: 0.35em; }
+    #${dialogId} .so-pol-pillar { display: flex; flex-direction: column; gap: 0.2em; font-size: 0.86em; }
+    #${dialogId} .so-pol-pillar > span { font-weight: 600; color: var(--ui-text-muted, #555); }
+    #${dialogId} .so-pol-pillar > select { width: 100%; height: auto; min-height: 2.1em; line-height: 1.35; padding: 0.28em 1.8em 0.28em 0.45em; }
+    #${dialogId} .so-pol-preview { margin-top: 0.6em; padding: 0.5em 0.65em; border-radius: 5px; border: 1px dashed var(--header); background: var(--ui-surface-subtle, rgba(128,128,128,0.06)); display: flex; flex-direction: column; gap: 0.45em; }
+    #${dialogId} .so-pol-preview-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4em; }
+    #${dialogId} .so-pol-delta-row { display: flex; flex-wrap: wrap; gap: 0.35em; }
+    #${dialogId} .so-pol-delta { padding: 0.14em 0.48em; border-radius: 999px; font-size: 0.82em; font-weight: 600; border: 1px solid var(--ui-border, #ccc); }
+    #${dialogId} .so-pol-delta.pos { background: #dff3be; color: #224b10; border-color: #95c25c; }
+    #${dialogId} .so-pol-delta.neg { background: #fae0dc; color: #78261f; border-color: #db978f; }
+    #${dialogId} .so-pol-delta.neutral { background: var(--ui-surface-subtle, #eee); color: var(--ui-text-muted, #555); }
+    #${dialogId} .so-pol-preview-actions { display: flex; flex-wrap: wrap; gap: 0.4em; }
+    #${dialogId} .so-pol-hemicycle-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 1em; margin-top: 0.35em; }
+    #${dialogId} .so-pol-hemicycle { width: min(260px, 100%); height: auto; flex-shrink: 0; }
+    #${dialogId} .so-pol-party-list { flex: 1; min-width: 14em; display: flex; flex-direction: column; gap: 0.22em; font-size: 0.88em; }
+    #${dialogId} .so-pol-party-row { display: flex; justify-content: space-between; align-items: center; gap: 0.5em; padding: 0.16em 0; border-bottom: 1px solid var(--ui-notch-dark, rgba(0,0,0,0.08)); }
+    #${dialogId} .so-pol-party-right { display: inline-flex; align-items: center; gap: 0.4em; white-space: nowrap; }
+    #${dialogId} .so-pol-priv-toggle { display: inline-flex; align-items: center; gap: 0.4em; cursor: pointer; font-size: 0.9em; }
+    #${dialogId} .so-pol-priv-toggle input[type="checkbox"] { appearance: auto; -webkit-appearance: checkbox; position: static; opacity: 1; display: inline-block; width: 14px; height: 14px; margin: 0; accent-color: var(--header); cursor: pointer; flex-shrink: 0; }
+    #${dialogId} .so-pol-mini-delta { font-size: 0.82em; color: var(--header); font-weight: 600; }
   </style>`;
 }
 

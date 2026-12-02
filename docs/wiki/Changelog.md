@@ -1,3 +1,12 @@
+**[0.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.3) - 2026-12-02**:
+
+![State Information Politics Tab — Modular Constitution, Estates & Legitimacy](../images/v0.3-politics-constitution-and-estates.jpg)
+
+- Modular Constitution Builder & Emergent Regimes: added 5 independent constitutional pillars (`Executive`, `Legislature`, `Judiciary`, `Franchise`, and `State Structure`) that synthesize ~15+ emergent regimes (*Constitutional Monarchy*, *Royal Autocracy*, *Merchant Republic*, *Federal Parliamentary Republic*, *Theocratic Autocracy*, *Military Stratocracy*, *Tribal Confederacy*, etc.), sync automatically with `state.form`, and support both **Reform Mode** (transition turmoil that decays over simulated months) and **Instant Edit** worldbuilder mode
+- Two-Layer Internal Politics (6 Economic Estates & Ideological Parties): linked 6 Estates (**Nobility & Landowners**, **Merchants & Industrialists**, **Clergy & Temple Hierarchy**, **Officer Corps & Military**, **Artisans & Urban Labor**, and **Peasantry & Rural Commons**) directly to `v0.2` social strata, taxes, economic doctrines, inflation, and staple affordability with toggleable **Privilege Charters**; states with elected legislatures (`Parliamentary Chamber` or `Oligarchic Senate`) assemble 6 ideological Political Parties into a 100-seat semicircular **SVG Parliament Hemicycle** with Ruling Coalition vs. Opposition breakdowns
+- Legitimacy & Administrative Capacity / Overextension: added regime-specific **Legitimacy** (`0–100`) wired directly into `Stability` (`StabilityOverview` & `StateOverview`), and **Administrative Capacity vs. Empire Sprawl** driving overextension corruption and remoteness scaling
+- New `Politics` Tab in `StateOverview`, What-If Reform Preview & Exports: upgraded **State Information** to an 8-tab dossier featuring live What-If delta badges (`Legitimacy`, `Stability`, `Corruption`, `Tax Yield`, `Avg Approval`, `Admin Ratio`), direct **CSV** and structured **Political & Constitutional Report PDF** exports, and non-destructive `Politics.backfillDefaults()` migration for pre-`0.3` `.map` saves
+
 **[0.2.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2.3) - 2026-12-02**:
 
 ![Economic Map Lens — GDP / Wealth per Capita Choropleth](../images/v0.2.3-gdp-per-capita-lens.jpg)

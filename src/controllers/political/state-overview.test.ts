@@ -18,6 +18,7 @@ vi.mock("@/controllers", () => ({
     ProvincesEditor: { open: vi.fn() },
     DiplomacyEditor: { open: vi.fn() },
     MilitaryOverview: { open: vi.fn() },
+    StabilityOverview: { open: vi.fn() },
     StateBudgetEditor: { open: vi.fn() },
     EconomyOverview: { open: vi.fn() },
     EconomySimulation: { open: vi.fn() },
@@ -435,7 +436,7 @@ describe("StateOverview", () => {
     expect(document.getElementById("stateOverviewCoa")).not.toBeNull();
 
     const tabs = dialog!.querySelectorAll(".so-tab");
-    expect(tabs).toHaveLength(7);
+    expect(tabs).toHaveLength(8);
 
     const text = dialog!.textContent || "";
     expect(text).toContain("Kingdom of Valoria");
@@ -922,6 +923,12 @@ describe("StateOverview", () => {
         expectedText: "Grain"
       },
       {
+        tab: "politics",
+        csvName: "State Valoria Politics",
+        pdfName: "State - Valoria - Politics",
+        expectedText: "Nobility"
+      },
+      {
         tab: "geographical",
         csvName: "State Valoria Geography",
         pdfName: "State - Valoria - Geography",
@@ -1043,5 +1050,28 @@ describe("StateOverview", () => {
     expect(bodyText).toContain("Domestic Guilds");
     expect(bodyText).toContain("Grand Fair: Valora");
     expect(document.querySelectorAll("#stateOverviewBody svg.so-sparkline")).toHaveLength(5);
+  });
+
+  it("renders Politics tab, What-If Reform Preview, SVG Parliament, and commits reforms", () => {
+    StateOverview.open(1, "politics");
+    const body = document.getElementById("stateOverviewBody")!;
+    expect(body.textContent).toContain("Modular Constitution Builder");
+    expect(body.textContent).toContain("Economic Estates & Privileges");
+
+    const legSelect = document.querySelector<HTMLSelectElement>('select[data-politics-pillar="legislature"]')!;
+    legSelect.value = "parliamentary";
+    legSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const execSelect = document.querySelector<HTMLSelectElement>('select[data-politics-pillar="executive"]')!;
+    execSelect.value = "elected_president";
+    execSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("What-If Reform Preview");
+    expect(document.querySelector("svg.so-pol-hemicycle")).not.toBeNull();
+
+    document.querySelector<HTMLElement>('[data-action="commitPoliticalReform"]')!.click();
+    expect(pack.states[1].form).toBe("Republic");
+    expect(pack.states[1].politics?.constitution.legislature).toBe("parliamentary");
+    expect(document.querySelector("svg.so-pol-hemicycle")).not.toBeNull();
   });
 });

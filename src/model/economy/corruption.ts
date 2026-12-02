@@ -1,7 +1,9 @@
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { Politics } from "@/model/political/politics";
 import type { State } from "@/model/political/states-generator";
 import { getDecima } from "@/model/units";
+import { minmax } from "@/utils/number-utils";
 
 /** What sets a province's corruption apart from its state's: its distance from the capital and its minorities */
 export type ProvinceCorruption = {
@@ -36,9 +38,9 @@ class CorruptionModule {
     return this.byExpenses(state, d => this.ofProvince(state, d, collected)) ?? this.curb(state, collected);
   }
 
-  /** Before administration: the state's, higher where more remote or diverse than its average */
+  /** Before administration: the state's, higher where more remote, diverse, or politically overextended than its average */
   getTendency(state: State, province: ProvinceCorruption): number {
-    return Math.min(100, state.economy.budget.corruption * province.factor);
+    return minmax(state.economy.budget.corruption * province.factor + Politics.getCorruptionAdjustment(state), 0, 100);
   }
 
   /** The state's before administration, weighed as ofState */

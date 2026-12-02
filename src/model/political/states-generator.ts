@@ -33,6 +33,7 @@ import { Population } from "@/model/society/population-generator";
 import { Tags } from "@/model/tags";
 import type { EconomicShock, EconomicShockLogEntry, StateEconomySnapshot } from "@/types/economy";
 import type { Emblem } from "@/types/emblems";
+import type { StatePolitics } from "@/types/politics";
 import { getMixedColor, getRandomColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
 import { getAdjective, replaceWholeWord, trimVowels } from "@/utils/language-utils";
@@ -43,6 +44,7 @@ import { each, gauss, generateSeed, P, ra, rand, rw } from "@/utils/probability-
 import { escapeHtml } from "@/utils/string-utils";
 import { requireAdjustments, requireName, requireOneOf } from "@/utils/validation-utils";
 import type { Regiment } from "./military-generator";
+import { Politics } from "./politics";
 import type { Province } from "./provinces-generator";
 import { Provinces } from "./provinces-generator";
 
@@ -81,6 +83,7 @@ export interface State {
   provinces?: number[];
   alert?: number;
   economy: StateFinance;
+  politics?: StatePolitics;
   label?: Label;
   note?: string;
 }
@@ -368,8 +371,16 @@ class StatesModule {
       ...(remappedShocks.length ? { shocks: remappedShocks } : {}),
       ...(oldRoot?.shockLog?.length ? { shockLog: oldRoot.shockLog } : {})
     };
+    const oldPoliticsRoot = pack.states[0]?.politics;
     const newStates: State[] = [
-      { ...pack.states[0], i: 0, name: pack.states[0].name, economy: rootEconomy, tags: pack.states[0]?.tags || [] }
+      {
+        ...pack.states[0],
+        i: 0,
+        name: pack.states[0].name,
+        economy: rootEconomy,
+        ...(oldPoliticsRoot ? { politics: oldPoliticsRoot } : {}),
+        tags: pack.states[0]?.tags || []
+      }
     ];
 
     for (const state of lockedStates) {
@@ -1273,6 +1284,7 @@ class StatesModule {
       s.economy.landTax = fiscal.landTax;
       s.economy.exportDuty = fiscal.exportDuty;
       s.economy.subsidies = fiscal.subsidies;
+      if (!s.politics || !s.lock) s.politics = Politics.generateForState(s);
     }
   }
 

@@ -113,6 +113,25 @@ describe("Stability.get", () => {
     } as any);
     expect(Stability.get(1)!.parts.affordability).toBeCloseTo(-0.2);
   });
+
+  it("includes legitimacy contribution when state.politics is present and 0 otherwise", () => {
+    vi.spyOn(Accounts, "ofState").mockReturnValue({ prosperity: 0.25, taxes: 0, product: 100 } as any);
+    vi.spyOn(Prosperity, "getRuralCell").mockReturnValue({ living: { prosperity: 0.25 } } as any);
+    expect(Stability.get(1)!.parts.legitimacy).toBe(0);
+
+    pack.states[1].politics = {
+      constitution: {
+        executive: "hereditary_monarch",
+        legislature: "parliamentary",
+        judiciary: "independent",
+        franchise: "wealth",
+        structure: "federal"
+      },
+      privileges: ["noble_tax_exemption"],
+      reformPenalty: 25
+    };
+    expect(Stability.get(1)!.parts.legitimacy).not.toBe(0);
+  });
 });
 
 describe("Military.getEquipped", () => {

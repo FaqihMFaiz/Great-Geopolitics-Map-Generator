@@ -4,6 +4,19 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.3] — 2026-12-02 (The States, Politics & Government Update)
+
+![State Information Politics Tab — Modular Constitution, Estates & Legitimacy](docs/images/v0.3-politics-constitution-and-estates.jpg)
+
+### Added
+- **Modular Constitution Builder & Emergent Regimes:** Added 5 independent constitutional modules (`Executive`, `Legislature`, `Judiciary`, `Franchise`, and `State Structure`) synthesizing ~15+ emergent regimes (*Constitutional Monarchy*, *Royal Autocracy*, *Merchant Republic*, *Federal Parliamentary Republic*, *Theocratic Autocracy*, *Military Stratocracy*, *Tribal Confederacy*, etc.), syncing with upstream `state.form`, and offering both **Reform Mode** (legitimacy transition penalty decaying across simulated cycles) and **Instant Edit** worldbuilder sandbox mode.
+- **Two-Layer Internal Politics (6 Economic Estates & Ideological Parties):** Connected 6 Economic Estates (`Nobility & Landowners`, `Merchants & Industrialists`, `Clergy & Temple Hierarchy`, `Officer Corps & Military`, `Artisans & Urban Labor`, and `Peasantry & Rural Commons`) directly to `v0.2` social strata income shares, taxes, tariffs, doctrines, inflation, and staple affordability with toggleable **Privilege Charters**; states with elected legislatures (`Parliamentary Chamber` / `Oligarchic Senate`) dynamically allocate 6 ideological Political Parties into a **100-seat semicircular SVG Parliament Hemicycle** with Ruling Coalition vs. Opposition breakdowns.
+- **Legitimacy & Administrative Capacity / Overextension:** Added regime-specific `Legitimacy` (`0–100`) feeding into `Stability` (`StabilityOverview` & `StateOverview`), plus `Administrative Capacity vs. Empire Sprawl` driving overextension corruption and provincial remoteness multipliers.
+- **New `Politics` Tab, What-If Reform Preview & Structured PDF/CSV Exports:** Expanded `StateOverview` into an 8-tab dossier featuring live What-If Reform Preview delta badges (`Legitimacy`, `Stability`, `Corruption`, `Tax Yield`, `Avg Approval`, `Admin Ratio`), direct **CSV** & Portrait **PDF** Political & Constitutional Reports, non-destructive `Politics.backfillDefaults()` migration for legacy `.map` loads, and the [Politics Blueprint](docs/domain/politics.md).
+
+### Improved
+- **Administrative Scaling & Politics UI Controls:** Calibrated sublinear population scaling in Empire Sprawl for multi-million-population empires, fixed `<select>` height padding so constitutional labels stay unclipped, and ensured Privilege Charter checkboxes remain cleanly visible across all UI themes.
+
 ## [v0.2.3] — 2026-12-02 (Economic Map Lenses, Global Economic Ledger, Policy Simulator & Realism Fixes)
 
 ![Economic Map Lens — GDP / Wealth per Capita Choropleth](docs/images/v0.2.3-gdp-per-capita-lens.jpg)

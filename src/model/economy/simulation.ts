@@ -9,6 +9,7 @@ import { Production } from "@/model/economy/production-generator";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
+import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
 import type { BankingHubRank, EconomicShock, MarketCarryOver, StateEconomySnapshot } from "@/types/economy";
@@ -347,6 +348,7 @@ class EconomySimulationModule {
         const spawned = EconomicShocks.rollRandom(nextCycle, rng);
         if (spawned) spawnedShocks.push(spawned);
       }
+      Politics.decayTransitionPenalties(monthsPerStep);
       Pack.markChanged();
     }
 
