@@ -1,3 +1,4 @@
+import { EconomicShocks } from "@/model/economy/economic-shocks";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import type { Point } from "@/model/graph/voronoi";
@@ -164,8 +165,11 @@ export class TradeRoutesModule {
         const routeId = links[+next];
         const isWater = isWaterRoute[routeId] ?? false;
         const [x2, y2] = this.getCellPoint(+next);
+        const seaShock = isWater
+          ? Math.max(EconomicShocks.getSeaCostMultiplier(cell), EconomicShocks.getSeaCostMultiplier(+next))
+          : 1;
         targets.push(+next);
-        costs.push(Math.hypot(x2 - x1, y2 - y1) * (isWater ? WATER_COST : 1));
+        costs.push(Math.hypot(x2 - x1, y2 - y1) * (isWater ? WATER_COST * seaShock : 1));
         water.push(isWater ? 1 : 0);
         paved.push(!isWater && (isPavedRoute[routeId] ?? false) ? 1 : 0);
       }

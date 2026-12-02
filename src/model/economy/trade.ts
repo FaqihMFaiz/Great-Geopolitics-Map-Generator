@@ -2,7 +2,7 @@ import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import { getDecima } from "@/model/units";
-import type { Deal, DealKind, DemandCategory, Good, Market, Transaction } from "@/types/economy";
+import type { Deal, DealKind, DemandCategory, Good, Market, MarketCarryOver, Transaction } from "@/types/economy";
 import { minmax, rn } from "@/utils/number-utils";
 import { DEAL_KINDS, Deals } from "./deals";
 import {
@@ -13,6 +13,7 @@ import {
   SAVINGS_RATE,
   WANT_LIMITS
 } from "./demand";
+import { EconomicShocks } from "./economic-shocks";
 import { Goods } from "./goods-generator";
 import { Markets } from "./markets-generator";
 import { Routes } from "./routes-generator";
@@ -23,6 +24,8 @@ import { TradeRoutes } from "./trade-routes";
 const PRICE_FLOOR_FACTOR = 0.02;
 const PRICE_CEILING_FACTOR = 5.0;
 export const PRICE_CURVE = 2; // exponent of the demand to supply ratio in a price
+export const STOCK_CARRYOVER_DAMPING = 0.25;
+export const PRICE_EMA_ALPHA = 0.55;
 const WANTS_ESTIMATE = 0.93; // expected sales: what people buy beyond their needs, as a multiple of them
 const OPENING_ELASTICITY = 0.21; // how far below its value an ingredient opens where its trades need less than a unit a day
 const MAX_DECIMAS = 10; // the map's diagonal: the most carriage, paid with no route to the burg's own market
@@ -44,6 +47,7 @@ type MarketDay = {
   demand: number[];
   supply: number[];
   rural: number[];
+  carried: number[];
   ruralPeople: number;
   cash: number;
   income: number;
@@ -120,7 +124,7 @@ export class TradeModule {
   private run: RunIndex | null = null; // for the economy run
   private licenseDue: number[] = []; // by market: what of its license its center has still to pay in the economy run
 
-  collectRuralProduction(output: Record<number, number>[]): void {
+  collectRuralProduction(output: Record<number, number>[], carryOver?: MarketCarryOver): void {
     this.days = [];
     this.taxes = [];
     for (const market of pack.markets)
@@ -130,6 +134,7 @@ export class TradeModule {
         demand: [],
         supply: [],
         rural: [],
+        carried: [],
         ruralPeople: 0,
         cash: 0,
         income: 0,
@@ -143,6 +148,21 @@ export class TradeModule {
         landTaxRate: 0,
         landTaxPaid: 0
       };
+
+    if (carryOver) {
+      for (const market of pack.markets) {
+        const prev = carryOver.get(market.i);
+        if (!prev) continue;
+        const day = this.days[market.i];
+        for (const [goodId, row] of Object.entries(prev)) {
+          const carried = rn((row.stock || 0) * STOCK_CARRYOVER_DAMPING, 2);
+          if (carried > 0) {
+            market.goods[+goodId] = { stock: carried, price: row.price };
+            if (day) day.carried[+goodId] = carried;
+          }
+        }
+      }
+    }
 
     for (const cellId of pack.cells.i) {
       const market = Markets.get(pack.cells.market[cellId]);
@@ -185,21 +205,37 @@ export class TradeModule {
     return initial;
   }
 
-  initializeMarketPrices(): void {
+  initializeMarketPrices(carryOver?: MarketCarryOver): void {
     const demandFactors = this.collectDemand(options.map.goods);
     const populationByMarket = this.calculatePopulationByMarket();
 
     for (const market of pack.markets) {
       const day = this.days[market.i];
       if (!day) continue;
+      const stateId = Markets.getState(market);
+      const infl = stateId ? pack.states?.[stateId]?.economy?.inflation || 0 : 0;
+      const depthMult = EconomicShocks.getMarketDepthMultiplier(market.i);
+      const heat = EconomicShocks.getMarketPriceHeat(market.i);
+      const prevGoods = carryOver?.get(market.i);
       const people = (populationByMarket[market.i] || 0) + day.ruralPeople;
       for (const good of options.map.goods) {
-        const expected = people * (demandFactors[good.i] || 0);
+        const expected = people * (demandFactors[good.i] || 0) * depthMult;
         day.depth[good.i] = Math.max(1, expected);
-        day.supply[good.i] = day.rural[good.i] || 0;
+        const freshRural = day.rural[good.i] || 0;
+        const carried = day.carried?.[good.i] || 0;
+        day.supply[good.i] = freshRural + Math.min(carried * 0.2, day.depth[good.i] * 0.5);
+        if (freshRural > 0 && carried > 0) day.rural[good.i] = rn(freshRural + carried, 2);
         const coversNeeds = Object.keys(good.demandCoverage ?? {}).length > 0;
         day.listPrice[good.i] = coversNeeds ? good.value : good.value * Math.min(1, expected) ** OPENING_ELASTICITY;
-        this.getMarketGood(market, good).price = this.getBalancePrice(day, good);
+        const freshPrice = this.getBalancePrice(day, good);
+        const prevPrice = prevGoods?.[good.i]?.price;
+        const emaPrice =
+          prevPrice && prevPrice > 0 ? freshPrice * PRICE_EMA_ALPHA + prevPrice * (1 - PRICE_EMA_ALPHA) : freshPrice;
+        this.getMarketGood(market, good).price = minmax(
+          emaPrice * (1 + infl * 0.5) * heat,
+          good.value * PRICE_FLOOR_FACTOR,
+          good.value * PRICE_CEILING_FACTOR
+        );
       }
     }
 
@@ -479,11 +515,14 @@ export class TradeModule {
       const tariff = this.getSaleTariff(own, market, good, rows[at].price, terms);
       if (tariff === null) continue;
       const marketState = Markets.getState(market);
+      const isForeign = Boolean(own && own !== market && Taxes.isForeign(ownState, marketState));
       const exportRate =
-        baseExportRate && own && own !== market && Taxes.isForeign(ownState, marketState)
-          ? TradeDiplomacy.getEffectiveExportDuty(ownState, marketState, baseExportRate)
-          : 0;
-      const price = beforeTariff - tariff - exportRate * rows[at].price;
+        baseExportRate && isForeign ? TradeDiplomacy.getEffectiveExportDuty(ownState, marketState, baseExportRate) : 0;
+      const inflPenalty =
+        isForeign && ownState && (pack.states?.[ownState]?.economy?.inflation || 0) > 0
+          ? 1 / (1 + (pack.states![ownState]!.economy.inflation || 0) * 0.5)
+          : 1;
+      const price = (beforeTariff - tariff - exportRate * rows[at].price) * inflPenalty;
       if (!best || price > bestPrice || (price === bestPrice && at < bestAt))
         [best, bestPrice, bestCarriage, bestAt] = [market, price, carriage, at];
     }
@@ -840,12 +879,16 @@ export class TradeModule {
     const sold = rn(Math.min(units, this.getSellable(market, good, transport, tariffRate)), 2);
     if (sold < 0.01) return null;
 
+    const ownState = Markets.getState(own);
+    const marketState = Markets.getState(market);
+    const isForeign = Boolean(own && own !== market && Taxes.isForeign(ownState, marketState));
+    const inflPenalty =
+      isForeign && ownState && (pack.states?.[ownState]?.economy?.inflation || 0) > 0
+        ? 1 / (1 + (pack.states![ownState]!.economy.inflation || 0) * 0.5)
+        : 1;
     const lot = this.getLotPrice(market, good, -sold); // the lot pays its own impact
-    const price = rn(this.customerSellPrice(market, lot) - transport, 2);
-    const exportDutyRate =
-      own && own !== market && Taxes.isForeign(Markets.getState(own), Markets.getState(market))
-        ? Taxes.getEffectiveExportDuty(Markets.getState(own), Markets.getState(market))
-        : 0;
+    const price = rn(this.customerSellPrice(market, lot) * inflPenalty - transport, 2);
+    const exportDutyRate = isForeign ? Taxes.getEffectiveExportDuty(ownState, marketState) : 0;
     const tax = rn(sold * price * (taxRate + exportDutyRate), 2);
     const trade = { units: sold, price, tax, tariff: rn(sold * tariffRate * lot, 2), carriage: rn(transport, 2) };
     this.recordDeal(burg.i!, market.i, good.i, DEAL_KINDS.sale, trade);

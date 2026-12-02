@@ -48,6 +48,72 @@ export interface Culture {
   tags?: string[];
 }
 
+type ContinentsAndArcsLayout = {
+  neckX: number;
+  bridgePosition: "north" | "south" | "both";
+  westContinentCells: number[];
+  eastContinentCells: number[];
+  easternIslandCells: number[];
+  easternIslandSet: Set<number>;
+  bridgeCells: number[];
+  northBridgeCells: number[];
+  southBridgeCells: number[];
+  offshoreIslandCells: number[];
+};
+
+const EXCLUDED_CA_NAMES = new Set(["Nawatli", "Inuk", "Yoruba", "Inqan", "Kiswaili"]);
+const EXCLUDED_CA_BASES = new Set([14, 19, 21, 27, 28]);
+const EAST_ASIAN_MAINLAND_NAMES = new Set(["Hantzu", "Guantzu", "Koryo", "Vietic", "Ulus", "Carnatic"]);
+const EAST_ASIAN_MAINLAND_BASES = new Set([10, 11, 26, 29, 30, 31]);
+const YAMATO_NAMES = new Set(["Yamoto"]);
+const WESTERN_EURO_NAMES = new Set([
+  "Romian",
+  "Roman",
+  "Angshire",
+  "Shwazen",
+  "Germanic",
+  "Portuzian",
+  "Astellian",
+  "Tallian",
+  "Luari",
+  "Norse",
+  "Elladan",
+  "Hellenic",
+  "Soumi",
+  "Estian",
+  "Vengrian",
+  "Euskati",
+  "Keltan",
+  "Celtic"
+]);
+const WESTERN_EURO_BASES = new Set([0, 1, 2, 3, 4, 6, 7, 8, 9, 13, 15, 20, 22]);
+const SLAVIC_NAMES = new Set(["Slovan"]);
+const MIDDLE_EASTERN_NAMES = new Set([
+  "Eurabic",
+  "Tehrani",
+  "Levent",
+  "Efratic",
+  "Turchian",
+  "Amazi",
+  "Mesopotamian",
+  "Carthaginian",
+  "Hebrew"
+]);
+const MIDDLE_EASTERN_BASES = new Set([16, 17, 18, 23, 24, 42]);
+const ESSENTIAL_CA_NAMES = [
+  "Hantzu",
+  "Koryo",
+  "Vietic",
+  "Yamoto",
+  "Romian",
+  "Roman",
+  "Angshire",
+  "Shwazen",
+  "Germanic"
+];
+const EXTRA_EURO_CA_NAMES = ["Portuzian", "Astellian", "Tallian"];
+const MIDDLE_EASTERN_PRIORITY_NAMES = ["Eurabic", "Tehrani", "Levent", "Efratic", "Turchian"];
+
 export type SubcultureOptions = {
   mode?: "branch" | "split";
   deepBranchChance?: number;
@@ -1262,6 +1328,7 @@ class CulturesGenerator {
     }
 
     const prioritizeCore = options.generation.template === "continentsAndArcs";
+    const caLayout = prioritizeCore ? this.analyzeContinentsAndArcsLayout(populated) : null;
     const selectCultures = (culturesNumber: number): Culture[] => {
       const defaultCultures = this.getDefault(culturesNumber);
       const cultures: Culture[] = [];
@@ -1270,17 +1337,37 @@ class CulturesGenerator {
         if (culture.lock && !culture.removed) cultures.push(culture);
       });
 
-      if (prioritizeCore) {
-        const pickedNames = new Set(cultures.map(c => c.name));
+      if (caLayout) {
         for (let idx = defaultCultures.length - 1; idx >= 0; idx--) {
-          if (cultures.length >= culturesNumber) break;
-          const candidate = defaultCultures[idx];
-          if (this.isCoreContinentsAndArcsCulture(candidate.name) && !pickedNames.has(candidate.name)) {
-            cultures.push(candidate as Culture);
-            pickedNames.add(candidate.name);
-            defaultCultures.splice(idx, 1);
-          }
+          const d = defaultCultures[idx];
+          const excluded = EXCLUDED_CA_NAMES.has(d.name) || EXCLUDED_CA_BASES.has(d.base);
+          const wrongNorth = caLayout.bridgePosition === "south" && (SLAVIC_NAMES.has(d.name) || d.base === 5);
+          const wrongSouth =
+            caLayout.bridgePosition === "north" &&
+            (MIDDLE_EASTERN_NAMES.has(d.name) || MIDDLE_EASTERN_BASES.has(d.base));
+          if (excluded || wrongNorth || wrongSouth) defaultCultures.splice(idx, 1);
         }
+
+        const pickedNames = new Set(cultures.map(c => c.name));
+        const takeByName = (names: readonly string[], limitCount = Infinity) => {
+          let taken = 0;
+          for (const targetName of names) {
+            if (cultures.length >= culturesNumber || taken >= limitCount) break;
+            if (pickedNames.has(targetName)) continue;
+            const idx = defaultCultures.findIndex(d => d.name === targetName);
+            if (idx === -1) continue;
+            cultures.push(defaultCultures[idx] as Culture);
+            pickedNames.add(targetName);
+            defaultCultures.splice(idx, 1);
+            taken++;
+          }
+        };
+
+        takeByName(ESSENTIAL_CA_NAMES);
+        if (caLayout.bridgePosition === "north" || caLayout.bridgePosition === "both") takeByName(["Slovan"], 1);
+        if (caLayout.bridgePosition === "south" || caLayout.bridgePosition === "both")
+          takeByName(MIDDLE_EASTERN_PRIORITY_NAMES, 1);
+        takeByName(EXTRA_EURO_CA_NAMES);
       }
 
       if (!cultures.length) {
@@ -1324,11 +1411,12 @@ class CulturesGenerator {
 
     const codes: string[] = [];
 
-    const placeCenter = (sortingFn: (i: number) => number) => {
+    const placeCenter = (sortingFn: (i: number) => number, pool = populated) => {
+      const candidates = pool.length ? pool : populated;
       let spacing = (options.map.graph.width + options.map.graph.height) / 2 / count;
       const MAX_ATTEMPTS = 100;
 
-      const sorted = [...populated].sort((a, b) => sortingFn(b) - sortingFn(a));
+      const sorted = [...candidates].sort((a, b) => sortingFn(b) - sortingFn(a));
       const max = Math.floor(sorted.length / 2);
 
       let cellId = 0;
@@ -1338,6 +1426,7 @@ class CulturesGenerator {
         if (!cultureIds[cellId] && !centers.find(this.cells.p[cellId][0], this.cells.p[cellId][1], spacing)) break;
       }
 
+      if (cultureIds[cellId]) cellId = sorted.find(id => !cultureIds[id]) ?? cellId;
       return cellId;
     };
 
@@ -1362,7 +1451,8 @@ class CulturesGenerator {
       }
 
       const sortingFn = c.sort ? c.sort : (i: number) => this.cells.s[i];
-      const center = placeCenter(sortingFn);
+      const pool = caLayout ? this.getContinentsAndArcsPool(c, caLayout, populated) : populated;
+      const center = placeCenter(sortingFn, pool);
 
       centers.add(this.cells.p[center]);
       c.center = center;
@@ -1370,7 +1460,10 @@ class CulturesGenerator {
       delete c.odd;
       delete c.sort;
       c.color = colors[i];
-      c.type = this.defineCultureType(center);
+      c.type =
+        caLayout && (YAMATO_NAMES.has(c.name) || c.base === 12) && caLayout.easternIslandSet.has(center)
+          ? "Naval"
+          : this.defineCultureType(center);
       c.expansionism = this.defineCultureExpansionism(c.type);
       c.development ??= DEFAULT_DEVELOPMENT;
       c.origins = [0];
@@ -1607,16 +1700,232 @@ class CulturesGenerator {
     return dist;
   }
 
+  private analyzeContinentsAndArcsLayout(populated: number[]): ContinentsAndArcsLayout {
+    const cells = this.cells ?? pack.cells;
+    const graphWidth = options.map.graph.width || 1;
+    const features = new Map<number, { id: number; cells: number[]; sumX: number; sumY: number }>();
+
+    for (const cell of populated) {
+      if (cells.h[cell] < 20) continue;
+      const fId = cells.f[cell];
+      let bucket = features.get(fId);
+      if (!bucket) {
+        bucket = { id: fId, cells: [], sumX: 0, sumY: 0 };
+        features.set(fId, bucket);
+      }
+      bucket.cells.push(cell);
+      bucket.sumX += cells.p[cell][0];
+      bucket.sumY += cells.p[cell][1];
+    }
+
+    const ordered = [...features.values()]
+      .map(b => ({ ...b, cx: b.sumX / b.cells.length, cy: b.sumY / b.cells.length }))
+      .sort((a, b) => b.cells.length - a.cells.length);
+
+    if (!ordered.length) {
+      return {
+        neckX: graphWidth / 2,
+        bridgePosition: "both",
+        westContinentCells: [],
+        eastContinentCells: [],
+        easternIslandCells: [],
+        easternIslandSet: new Set(),
+        bridgeCells: [],
+        northBridgeCells: [],
+        southBridgeCells: [],
+        offshoreIslandCells: []
+      };
+    }
+
+    const f0 = ordered[0];
+    const f1 = ordered[1];
+    let continentFeatureIds: Set<number>;
+    let neckX: number;
+    let corridorHalf: number;
+    let eastIslandThresholdX: number;
+    let westContinentCells: number[];
+    let eastContinentCells: number[];
+    let disconnectedPair: { westCx: number; eastCx: number } | null = null;
+
+    if (f1 && f1.cells.length >= f0.cells.length * 0.25 && Math.abs(f0.cx - f1.cx) > graphWidth * 0.22) {
+      const [west, east] = f0.cx <= f1.cx ? [f0, f1] : [f1, f0];
+      continentFeatureIds = new Set([west.id, east.id]);
+      neckX = (west.cx + east.cx) / 2;
+      corridorHalf = Math.max(graphWidth * 0.08, (east.cx - west.cx) * 0.35);
+      eastIslandThresholdX = east.cx;
+      disconnectedPair = { westCx: west.cx, eastCx: east.cx };
+      westContinentCells = west.cells;
+      eastContinentCells = east.cells;
+    } else {
+      continentFeatureIds = new Set([f0.id]);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      const landCells: number[] = [];
+      for (const cell of cells.i) {
+        if (cells.f[cell] !== f0.id || cells.h[cell] < 20) continue;
+        landCells.push(cell);
+        const x = cells.p[cell][0];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+      if (!landCells.length) {
+        for (const cell of f0.cells) {
+          const x = cells.p[cell][0];
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      const spanX = Math.max(1, maxX - minX);
+      const midX = (minX + maxX) / 2;
+      const startX = minX + 0.28 * spanX;
+      const bandWidth = 0.44 * spanX;
+      const sliceCount = 12;
+      const counts = new Int32Array(sliceCount);
+      for (const cell of landCells.length ? landCells : f0.cells) {
+        const x = cells.p[cell][0];
+        if (x < startX || x > startX + bandWidth) continue;
+        const idx = Math.min(sliceCount - 1, Math.floor(((x - startX) / bandWidth) * sliceCount));
+        counts[idx]++;
+      }
+      let bestIdx = Math.floor(sliceCount / 2);
+      let bestCount = Infinity;
+      let bestDist = Infinity;
+      for (let i = 0; i < sliceCount; i++) {
+        const sliceX = startX + ((i + 0.5) / sliceCount) * bandWidth;
+        const dist = Math.abs(sliceX - midX);
+        if (counts[i] < bestCount || (counts[i] === bestCount && dist < bestDist)) {
+          bestCount = counts[i];
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+      neckX = startX + ((bestIdx + 0.5) / sliceCount) * bandWidth;
+      corridorHalf = Math.max(spanX * 0.14, graphWidth * 0.06);
+      eastIslandThresholdX = neckX + corridorHalf;
+      westContinentCells = f0.cells.filter(c => cells.p[c][0] < neckX);
+      eastContinentCells = f0.cells.filter(c => cells.p[c][0] >= neckX);
+    }
+
+    let contMinY = Infinity;
+    let contMaxY = -Infinity;
+    const allLandCells: number[] = [];
+    const disconnectedMiddleLand: number[] = [];
+    for (const cell of cells.i) {
+      if (cells.h[cell] < 20) continue;
+      const x = cells.p[cell][0];
+      const fId = cells.f[cell];
+      const inCont = continentFeatureIds.has(fId);
+      const inCorridor = Math.abs(x - neckX) <= corridorHalf;
+      if (!inCont && !inCorridor) continue;
+      allLandCells.push(cell);
+      if (disconnectedPair && !inCont && x > disconnectedPair.westCx && x < disconnectedPair.eastCx) {
+        disconnectedMiddleLand.push(cell);
+      }
+      const y = cells.p[cell][1];
+      if (y < contMinY) contMinY = y;
+      if (y > contMaxY) contMaxY = y;
+    }
+    const contMidY = Number.isFinite(contMinY) ? (contMinY + contMaxY) / 2 : (options.map.graph.height || 1) / 2;
+
+    let corridorLand = disconnectedMiddleLand.length
+      ? disconnectedMiddleLand
+      : allLandCells.filter(c => Math.abs(cells.p[c][0] - neckX) <= corridorHalf);
+    if (!corridorLand.length) {
+      corridorLand = cells.i.filter(
+        (c: number) => cells.h[c] >= 20 && Math.abs(cells.p[c][0] - neckX) <= corridorHalf * 1.6
+      );
+    }
+
+    let northCount = 0;
+    let southCount = 0;
+    for (const cell of corridorLand) {
+      if (cells.p[cell][1] < contMidY) northCount++;
+      else southCount++;
+    }
+    const totalCorridor = Math.max(1, northCount + southCount);
+    const northShare = northCount / totalCorridor;
+    const southShare = southCount / totalCorridor;
+    const bridgePosition: ContinentsAndArcsLayout["bridgePosition"] =
+      northCount > 0 && southCount > 0 && northShare >= 0.28 && southShare >= 0.28
+        ? "both"
+        : southShare > northShare
+          ? "south"
+          : "north";
+
+    const populatedLand = populated.filter(c => cells.h[c] >= 20);
+    const disconnectedMiddlePop = disconnectedPair
+      ? populatedLand.filter(
+          c =>
+            !continentFeatureIds.has(cells.f[c]) &&
+            cells.p[c][0] > disconnectedPair.westCx &&
+            cells.p[c][0] < disconnectedPair.eastCx
+        )
+      : [];
+    let bridgeCells = disconnectedMiddlePop.length
+      ? disconnectedMiddlePop
+      : populatedLand.filter(c => Math.abs(cells.p[c][0] - neckX) <= corridorHalf);
+    if (!bridgeCells.length) {
+      bridgeCells = populatedLand.filter(c => Math.abs(cells.p[c][0] - neckX) <= corridorHalf * 1.6);
+    }
+    const northRaw = bridgeCells.filter(c => cells.p[c][1] < contMidY);
+    const southRaw = bridgeCells.filter(c => cells.p[c][1] >= contMidY);
+    const northBridgeCells = northRaw.length ? northRaw : bridgeCells;
+    const southBridgeCells = southRaw.length ? southRaw : bridgeCells;
+
+    const offshoreIslandCells = populatedLand.filter(c => !continentFeatureIds.has(cells.f[c]));
+    const easternIslandCells: number[] = [];
+    for (const bucket of ordered) {
+      if (!continentFeatureIds.has(bucket.id) && bucket.cx > eastIslandThresholdX) {
+        easternIslandCells.push(...bucket.cells);
+      }
+    }
+
+    return {
+      neckX,
+      bridgePosition,
+      westContinentCells,
+      eastContinentCells,
+      easternIslandCells,
+      easternIslandSet: new Set(easternIslandCells),
+      bridgeCells,
+      northBridgeCells,
+      southBridgeCells,
+      offshoreIslandCells
+    };
+  }
+
+  private getContinentsAndArcsPool(
+    culture: { name: string; base: number },
+    layout: ContinentsAndArcsLayout,
+    populated: number[]
+  ): number[] {
+    if (YAMATO_NAMES.has(culture.name) || culture.base === 12) {
+      return layout.easternIslandCells.length ? layout.easternIslandCells : layout.eastContinentCells;
+    }
+    if (EAST_ASIAN_MAINLAND_NAMES.has(culture.name) || EAST_ASIAN_MAINLAND_BASES.has(culture.base)) {
+      return layout.eastContinentCells;
+    }
+    if (WESTERN_EURO_NAMES.has(culture.name) || WESTERN_EURO_BASES.has(culture.base)) {
+      return layout.westContinentCells;
+    }
+    if (SLAVIC_NAMES.has(culture.name) || culture.base === 5) {
+      return layout.northBridgeCells.length ? layout.northBridgeCells : layout.bridgeCells;
+    }
+    if (MIDDLE_EASTERN_NAMES.has(culture.name) || MIDDLE_EASTERN_BASES.has(culture.base)) {
+      return layout.southBridgeCells.length ? layout.southBridgeCells : layout.bridgeCells;
+    }
+    if (culture.base === 25) {
+      return layout.offshoreIslandCells.length ? layout.offshoreIslandCells : layout.eastContinentCells;
+    }
+    return populated;
+  }
+
   private isCoreContinentsAndArcsCulture(name: string): boolean {
     return (
-      name === "Hantzu" ||
-      name === "Koryo" ||
-      name === "Yamoto" ||
-      name === "Romian" ||
-      name === "Roman" ||
-      name === "Angshire" ||
-      name === "Shwazen" ||
-      name === "Germanic"
+      ESSENTIAL_CA_NAMES.includes(name) ||
+      EXTRA_EURO_CA_NAMES.includes(name) ||
+      SLAVIC_NAMES.has(name) ||
+      MIDDLE_EASTERN_NAMES.has(name)
     );
   }
 
@@ -1674,6 +1983,11 @@ class CulturesGenerator {
       }
     };
     rebuildTerritories();
+
+    const caLayout =
+      options.generation.template === "continentsAndArcs"
+        ? this.analyzeContinentsAndArcsLayout(cells.i.filter((i: number) => cells.s[i] > 0))
+        : null;
 
     const minCellsRequired = parentId !== undefined ? 4 : 12;
     const prioritizeCore = parentId === undefined && options.generation.template === "continentsAndArcs";
@@ -1792,7 +2106,15 @@ class CulturesGenerator {
         mode === "branch" &&
         parentCells.some(cell => Math.hypot(cells.p[cell][0] - px, cells.p[cell][1] - py) >= coreRadius);
 
-      const ranked = parentCells
+      const rootCulture = cultures[this.getRootCulture(parent.i)];
+      const isYamatoLine = rootCulture && (YAMATO_NAMES.has(rootCulture.name) || rootCulture.base === 12);
+      const islandParentCells =
+        caLayout && isYamatoLine && caLayout.easternIslandCells.length
+          ? parentCells.filter(c => caLayout.easternIslandSet.has(c))
+          : [];
+      const candidateCells = islandParentCells.length ? islandParentCells : parentCells;
+
+      const ranked = candidateCells
         .map(cell => {
           const [cx, cy] = cells.p[cell];
           const fd = foreignDist[cell] < 0 ? 99 : foreignDist[cell];

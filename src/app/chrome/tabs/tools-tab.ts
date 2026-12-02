@@ -90,6 +90,9 @@ const TEMPLATE = /* html */ `
     <button id="editTradeAnimationButton" data-tip="${t("Trade Animation Editor")}">
       ${t("Trade")}
     </button>
+    <button id="openEconomySimulation" data-tip="${t("Multi-Cycle Economy Simulation & World Shocks")}">
+      ${t("Simulation")}
+    </button>
     <button id="editUnitsButton" data-tip="${t("Units Editor")}" data-shortcut="Shift + Q">${t("Units")}</button>
     <button id="editZonesButton" data-tip="${t("Zones Editor")}" data-shortcut="Shift + Z">${t("Zones")}</button>
   </div>

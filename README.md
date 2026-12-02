@@ -2,11 +2,11 @@
   <img src="public/images/icons/icon_x512.png" alt="Great Geopolitics Map Generator" width="180" />
 </p>
 
-# Great Geopolitics Map Generator (`v0.2.1`)
+# Great Geopolitics Map Generator (`v0.2.2`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.2 Economy Update (`v0.2` / `v0.2.1`)** builds atop our Imperial Parchment geopolitical foundation with **Economic Doctrines & Fiscal Policy**, **Customs Unions & Trade Diplomacy**, **Strategic Chokepoints & Transit Tolls**, **Infrastructure Economic Transformation**, the **Trade Dependency & Economic Leverage Index**, **Development-Tiered Production Methods**, **4-Class Social Strata & Calibrated Staple Affordability**, **Resource Discovery Thresholds**, and **Full-Tab State Overview CSV/PDF Exports**.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.2 Economy Update (`v0.2` – `v0.2.2`)** builds atop our Imperial Parchment geopolitical foundation with **Multi-Cycle Simulation, Sovereign Debt, Banking Hubs & Inflation**, **Dynamic Economic Shocks**, **Structured Geopolitical State Report PDFs**, **`Continents & Arcs` Regional Cultural Placement**, **Economic Doctrines & Fiscal Policy**, **Customs Unions & Trade Diplomacy**, **Strategic Chokepoints & Transit Tolls**, **Infrastructure Economic Transformation**, the **Trade Dependency & Economic Leverage Index**, **Development-Tiered Production Methods**, **4-Class Social Strata & Calibrated Staple Affordability**, **Resource Discovery Thresholds**, and **Full-Tab State Overview CSV/PDF Exports**.
 
 ![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
 
@@ -19,7 +19,7 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | Version | Milestone | Focus |
 | --- | --- | --- |
 | **v0.1** | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
-| **v0.2 / v0.2.1** *(Current)* | **Economy & Industrialization Update** | Economic Doctrines, Land Tax, Export Duties & Sector Subsidies; Customs Unions, Trade Pacts & Chokepoints; Infrastructure scaling; Trade Dependency Index; Development-Tiered Production Methods, 4-Class Social Strata & Staple Affordability, Dormant Resource Discovery, and State Overview CSV/PDF Exports |
+| **v0.2 / v0.2.1 / v0.2.2** *(Current)* | **Economy & Industrialization Update** | Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt, Banking Hubs, Minting/Inflation & World Shocks; Structured State Report PDFs & `Continents & Arcs` culture rules; Economic Doctrines, Customs Unions & Chokepoints; Development-Tiered Production Methods & 4-Class Social Strata |
 | **v0.3** | **States and Politics Update** | Internal politics, factions, governments, stability, succession, and statecraft mechanics |
 | **v0.4** | **Religions Update** | Expanded religious hierarchies, schisms, doctrines, syncretism, and confessional geopolitics |
 | **v0.5** | **Geography Update** | Terrain generation refinements, climate/biome depth, strategic chokepoints, and worldbuilding tools |
@@ -27,6 +27,18 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | **v0.7** | **Diplomacy and International Relations** | Treaties, alliances, spheres of influence, vassalage tiers, wars, and congresses |
 | **v0.8** | **Laws, Regions and Autonomy Update** | Constitutional laws, regional governance, decentralized autonomy, and administrative charters |
 | **v0.9** | **Modern Era Update** | Industrialization, modern borders, ideologies, demographic shifts, and contemporary geopolitics |
+
+## What's New in v0.2.2 — Multi-Cycle Simulation, World Shocks & State PDF Reports
+
+![Treasury Reserves, Debt & Monetary Health Sparklines](docs/images/v0.2.2-treasury-reserves-and-sparklines.png)
+
+![Multi-Cycle Economy Simulation & Global Banking Hubs](docs/images/v0.2.2-multi-cycle-simulation-and-banking-hubs.png)
+
+- **Multi-Cycle Simulation, Treasury Reserves, Debt & Banking Hubs:** Optional time-stepped simulation (`Simulate Month`, `Simulate Year`, `Simulate 5 Years`) alongside instant 1-day recalculation, tracking `treasuryReserve`, sovereign `debt`, risk-scaled interest rates, emergent **Global Banking Hubs** earning lending interest, **Fiscal Crisis / Default** austerity, and 24-cycle SVG sparklines (`GDP`, `Treasury Reserve`, `Trade Balance`, `Inflation`, `Prosperity`) inside **State Information**.
+- **Persistent Stockpiles, Minting & Inflation:** Damped market inventory carryover (`25%`) and EMA price smoothing (`α = 0.55`) without deflation artifacts, paired with a **Minting / Debasement** lever (`0%–50%`) in `StateBudgetEditor`, organic AI deficit minting, and dynamic domestic **Inflation** affecting real wages, prosperity, and exports.
+- **Economic Shocks & Dynamic World Events:** Six procedural/manual shock events (`Harvest Blight`, `Bumper Harvest`, `Mineral Rush`, `Maritime Piracy` countered by naval patrols, `Trade Fair`, `Plague / Guild Strike`) with `Auto-roll Shocks` enabled by default and global trend charts in **Multi-Cycle Economy Simulation & World Shocks**.
+- **Structured Geopolitical State Report PDFs:** Every **State Information** tab (`Main`, `Demographics`, `Economic`, `Geographical`, `Diplomacy`, `Military`, `Regions` / `Burgs`) exports as a multi-page publication-style State Report with state-accent mastheads, executive narratives, KPI cards, proportional bars, vector sparklines, callouts, and paginated tables.
+- **`Continents & Arcs` Cultural Rules & Expanded Namebases:** Excludes Native American and Sub-Saharan cultures by default on `Continents & Arcs`, places East Asian cultures on the Eastern Continent (prioritizing Eastern Islands for `Yamoto` and subcultures), places European cultures on the Western Continent, spawns `Slovan` (North) and Middle Eastern (South) cultures across middle lands and bridges, and expands the **Romian** and **Shwazen** namebases.
 
 ## What's New in v0.2.1 — Production Methods, Social Strata & Tab Exports
 

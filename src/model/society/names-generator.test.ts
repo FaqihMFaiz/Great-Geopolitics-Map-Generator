@@ -75,4 +75,19 @@ describe("East Asian name bases", () => {
     expect(Names.getState("Heungshan", 0, 49)).toBe("Heungshan Gwok");
     expect(Names.getState("Shaukeiwan", 0, 50)).toBe("Shaukeiwan Gwok");
   });
+
+  it("expands German (Shwazen) and Roman (Romian) namebases cleanly", () => {
+    const bases = getDefaultNameBases();
+    for (const id of [0, 8]) {
+      const entries = bases[id].b
+        .split(",")
+        .map(s => s.trim())
+        .filter(Boolean);
+      expect(entries.length).toBeGreaterThanOrEqual(350);
+      expect(new Set(entries).size).toBe(entries.length);
+      const generated = Names.getBase(id);
+      expect(generated).not.toBe("ERROR");
+      expect(generated.length).toBeGreaterThanOrEqual(2);
+    }
+  });
 });

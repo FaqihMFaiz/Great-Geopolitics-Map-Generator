@@ -11,7 +11,7 @@ vi.mock("@/ui/tooltips", () => ({ tip: vi.fn(), clearMainTip: vi.fn(), loadingTi
 vi.mock("@/ui/map/zoom", () => ({ zoomTo: vi.fn() }));
 vi.mock("@/renderers/emblems/renderer", () => ({ EmblemRenderer: { trigger: vi.fn() } }));
 vi.mock("@/services/io/csv", () => ({ Csv: { download: csvDownloadMock } }));
-vi.mock("@/services/io/pdf", () => ({ downloadTablePdf: pdfDownloadMock }));
+vi.mock("@/services/io/pdf", () => ({ downloadTablePdf: pdfDownloadMock, downloadReportPdf: pdfDownloadMock }));
 vi.mock("@/controllers", () => ({
   Controllers: {
     StatesEditor: { open: vi.fn() },
@@ -20,6 +20,7 @@ vi.mock("@/controllers", () => ({
     MilitaryOverview: { open: vi.fn() },
     StateBudgetEditor: { open: vi.fn() },
     EconomyOverview: { open: vi.fn() },
+    EconomySimulation: { open: vi.fn() },
     MarketOverview: { open: vi.fn() },
     RiverEditor: { open: vi.fn() },
     BurgEditor: { open: vi.fn() },
@@ -966,13 +967,18 @@ describe("StateOverview", () => {
       expect(pdfDownloadMock).toHaveBeenCalledTimes(1);
       const [pdfFile, pdfReport] = pdfDownloadMock.mock.calls[0];
       expect(pdfFile).toBe(c.pdfName);
-      expect(pdfReport.columns.length).toBeGreaterThan(2);
-      expect(pdfReport.rows.length).toBeGreaterThan(0);
-      expect(JSON.stringify(pdfReport.rows)).toContain(c.expectedText);
-      assertNoHtml(pdfReport.rows);
+      expect(pdfReport.title).toContain("Kingdom of Valoria");
+      expect(pdfReport.kicker).toBeTruthy();
+      expect(pdfReport.accentColor).toBeTruthy();
+      expect(Array.isArray(pdfReport.blocks)).toBe(true);
+      expect(pdfReport.blocks.some((b: { type: string }) => b.type === "kpis")).toBe(true);
+      expect(pdfReport.blocks.some((b: { type: string }) => b.type === "narrative")).toBe(true);
+      expect(pdfReport.blocks.some((b: { type: string }) => b.type === "table")).toBe(true);
+      expect(JSON.stringify(pdfReport.blocks)).toContain(c.expectedText);
+      expect(JSON.stringify(pdfReport)).not.toMatch(/<[^>]+>/);
     }
 
-    // Regions -> Burgs subtab supports both CSV and PDF
+    // Regions -> Burgs & Provinces subtabs support both CSV and structured landscape PDF reports
     csvDownloadMock.mockClear();
     pdfDownloadMock.mockClear();
     StateOverview.open(1, "regions");
@@ -982,7 +988,14 @@ describe("StateOverview", () => {
     document.querySelector<HTMLElement>('[data-action="exportRegionsPdf"]')!.click();
     expect(pdfDownloadMock).toHaveBeenCalledWith(
       "Burgs - Valoria",
-      expect.objectContaining({ title: expect.stringContaining("Kingdom of Valoria") })
+      expect.objectContaining({
+        title: expect.stringContaining("Kingdom of Valoria"),
+        orientation: "landscape",
+        blocks: expect.arrayContaining([
+          expect.objectContaining({ type: "kpis" }),
+          expect.objectContaining({ type: "table" })
+        ])
+      })
     );
   });
 
@@ -997,5 +1010,38 @@ describe("StateOverview", () => {
     expect(csvDownloadMock).not.toHaveBeenCalled();
     expect(pdfDownloadMock).not.toHaveBeenCalled();
     expect(tip).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders Treasury Reserves, Sovereign Debt, Monetary Health sparklines, and Active Economic Shocks in Economic tab", () => {
+    pack.states[0].economy.shocks = [
+      {
+        id: "s1",
+        type: "tradeFair",
+        label: "Grand Fair: Valora",
+        severity: 0.7,
+        remainingCycles: 4,
+        startedCycle: 1,
+        stateId: 1,
+        marketId: 1
+      }
+    ];
+    pack.states[1].economy.treasuryReserve = 420;
+    pack.states[1].economy.debt = 150;
+    pack.states[1].economy.interestRate = 0.08;
+    pack.states[1].economy.inflation = 0.06;
+    pack.states[1].economy.mintingRate = 0.1;
+    pack.states[1].economy.fiscalCrisis = true;
+    pack.states[1].economy.history = [
+      { cycle: 1, gdp: 500, treasuryReserve: 200, debt: 50, tradeBalance: 40, inflation: 0.02, prosperity: 54 },
+      { cycle: 2, gdp: 600, treasuryReserve: 420, debt: 150, tradeBalance: 60, inflation: 0.06, prosperity: 58 }
+    ];
+
+    StateOverview.open(1, "economic");
+    const bodyText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(bodyText).toContain("Treasury Reserves, Debt & Monetary Health");
+    expect(bodyText).toContain("Fiscal Crisis / Default");
+    expect(bodyText).toContain("Domestic Guilds");
+    expect(bodyText).toContain("Grand Fair: Valora");
+    expect(document.querySelectorAll("#stateOverviewBody svg.so-sparkline")).toHaveLength(5);
   });
 });

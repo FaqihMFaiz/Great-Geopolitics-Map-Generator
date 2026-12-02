@@ -139,8 +139,11 @@ class SocialStrataModule {
       avgWage > 0 ? minmax(baseProsperity * (0.45 + 0.55 * Math.min(2.2, wage / avgWage)), 0, 1) : baseProsperity;
 
     const { marketCost, baseCost } = this.getStateStapleCosts(stateId);
+    const inflation = state?.economy?.inflation || 0;
+    const realDiv = 1 + inflation * 0.6;
     const ruralRetention = accounts.rural > 0 ? minmax(peasantIncome / accounts.rural, 0.15, 1) : 0.75;
-    const peasantEffectiveWage = peasantWage + baseCost * 1.5 * ruralRetention;
+    const peasantEffectiveWage = (peasantWage + baseCost * 1.5 * ruralRetention) / realDiv;
+    const realArtisanWage = artisanWage / realDiv;
     const foodBurdenOf = (wage: number) => (wage > 0 ? rn(marketCost / wage, 2) : marketCost > 0 ? 1 : 0);
     const peasantFoodBurden = foodBurdenOf(peasantEffectiveWage);
     const popUnits = options?.map?.units?.population;
@@ -175,7 +178,14 @@ class SocialStrataModule {
         peasantWage,
         peasantFoodBurden
       ),
-      artisans: mk("artisans", artisanPeople, headcountOf(0, artisanPeople), artisanIncome, artisanWage),
+      artisans: mk(
+        "artisans",
+        artisanPeople,
+        headcountOf(0, artisanPeople),
+        artisanIncome,
+        artisanWage,
+        foodBurdenOf(realArtisanWage)
+      ),
       merchants: mk("merchants", merchantPeople, headcountOf(0, merchantPeople), merchantIncome, merchantWage),
       elites: mk(
         "elites",
@@ -202,7 +212,7 @@ class SocialStrataModule {
     // 1.0 when food takes <= 25% of real wage (cash + retained rural subsistence), 0.0 at >= 100%
     const affordOf = (burden: number) => minmax(1 - (burden - 0.25) / 0.75, 0, 1);
     const ruralAfford = affordOf(peasantFoodBurden);
-    const urbanAfford = artisanPeople > 0 ? affordOf(foodBurdenOf(artisanWage)) : ruralAfford;
+    const urbanAfford = artisanPeople > 0 ? affordOf(foodBurdenOf(realArtisanWage)) : ruralAfford;
     let stapleAffordability = 1;
     if (peasantPeople > 0 && artisanPeople > 0) {
       const urbanWeight = minmax(artisanPeople / (peasantPeople + artisanPeople), 0.25, 0.75);

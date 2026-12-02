@@ -9,6 +9,7 @@ import { FlatQueue } from "@/utils/flat-queue";
 import { t } from "@/utils/i18n";
 import { notify } from "@/utils/notices";
 import { minmax } from "@/utils/number-utils";
+import { EconomicShocks } from "./economic-shocks";
 import { TradeDiplomacy } from "./trade-diplomacy";
 
 const OTHER_LANDMASS_SPACING = 0.5; // share of the market spacing a market on another landmass keeps clear
@@ -392,7 +393,8 @@ export class MarketsModule {
       );
       this.marginRates.set(fee, rate);
     }
-    return rate;
+    const bonus = market ? EconomicShocks.getMarketMarginBonus(market.i) : 0;
+    return bonus > 0 ? Math.min(MAX_MARKET_MARGIN, Math.round((rate + bonus) * 100) / 100) : rate;
   }
 
   /** The license fee a day a market centered in the state pays it; neutrals charge none */

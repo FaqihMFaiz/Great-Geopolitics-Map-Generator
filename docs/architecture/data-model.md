@@ -233,6 +233,18 @@ States (countries) data is stored as an array of objects with strict element ord
   - `tradePacts`: `Record<number, "freeTrade" | "preferential" | "sanctions">` - optional. Bilateral trade pacts keyed by partner state id
   - `transitToll`: `number` - optional. Rate (`0..0.25`) levied on third-party transit trade passing through the state's territory
   - `unions`: `Record<string, { id: string; name: string; externalTariff: number; color?: string }>` - optional. Map-wide customs unions stored on neutral state `0` (`pack.states[0].economy.unions`)
+  - `treasuryReserve`: `number` - optional. Accumulated treasury reserves across multi-cycle simulation runs
+  - `debt`: `number` - optional. Accumulated sovereign debt principal
+  - `interestRate`: `number` - optional. Annualized borrowing rate scaled by stability, corruption, and debt-to-GDP
+  - `interestPaid`: `number` - optional. Interest expense paid in the latest simulation cycle
+  - `interestEarned`: `number` - optional. Banking-hub lending interest earned in the latest simulation cycle
+  - `lenderStateId`: `number` - optional. Creditor state id (`0` for domestic Merchant Guilds, `> 0` for a foreign Banking Hub)
+  - `fiscalCrisis`: `boolean` - optional. `true` when debt exceeds the sovereign ceiling (triggers austerity, military readiness cut, and stability penalty)
+  - `mintingRate`: `number` - optional. Currency debasement / minting rate (`0..0.5`)
+  - `manualMinting`: `boolean` - optional. `true` when the user manually pinned `mintingRate`, preventing automatic AI adjustment
+  - `inflation`: `number` - optional. Cumulative domestic inflation (`0..1`) eroding real wages, prosperity, and exports
+  - `history`: `StateHistoryPoint[]` - optional. Rolling window (last 24 cycles) of `{ cycle, months, gdp, treasury, reserve, debt, tradeBalance, inflation, prosperity }` snapshots
+  - `simCycle`, `simMonths`, `shocks`, `shockLog`, `autoShocks`: optional world simulation state stored on neutral state `0` (`pack.states[0].economy`)
 - `lock`: `boolean` - `true` if state is locked (not affected by regeneration)
 - `removed`: `boolean` - `true` if state is removed
 - `note`: `string` - optional. The user's note (legend) about the state, as html. Removed with it

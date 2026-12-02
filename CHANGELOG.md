@@ -4,6 +4,25 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.2.2] — 2026-12-02 (Multi-Cycle Simulation, World Shocks, State PDF Reports & Continents & Arcs Cultures)
+
+![Treasury Reserves, Debt & Monetary Health Sparklines](docs/images/v0.2.2-treasury-reserves-and-sparklines.png)
+
+![Multi-Cycle Economy Simulation & Global Banking Hubs](docs/images/v0.2.2-multi-cycle-simulation-and-banking-hubs.png)
+
+### Added
+- **Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt & Banking Hubs:** Added optional time-stepped simulation (`Simulate Month`, `Simulate Year`, `Simulate 5 Years`) alongside instant 1-day recalculation, tracking cumulative `treasuryReserve`, sovereign `debt`, risk-scaled interest rates, domestic Merchant Guild / foreign **Global Banking Hub** credit (banking hubs earn lending interest income), **Fiscal Crisis / Default** austerity (military readiness cut & stability penalty), and rolling 24-cycle historical snapshots rendered as inline SVG sparklines (`GDP`, `Treasury Reserve`, `Trade Balance`, `Inflation`, `Prosperity`) in `StateOverview`.
+- **Minting / Debasement & Monetary Inflation:** Added a **Minting / Debasement** control (`0%–50%`) in `StateBudgetEditor`, organic AI emergency minting for unpinned deficit states, and dynamic domestic **Inflation** (from minting, debt pressure, and price shocks) that erodes real wages, prosperity, and export competitiveness.
+- **Economic Shocks & Dynamic World Events:** Added 6 world and regional shock types (`Harvest Blight`, `Bumper Harvest`, `Mineral Rush`, `Maritime Piracy` suppressed by patrolling naval regiments, `Trade Fair`, and `Plague / Guild Strike`) with `Auto-roll Shocks` enabled by default, manual trigger controls, world trend charts, and an event log inside the **Multi-Cycle Economy Simulation & World Shocks** dialog.
+- **Structured Geopolitical State Report PDF Exports:** Rebuilt all 7 `StateOverview` PDF exports (`Main`, `Demographics`, `Economic`, `Geographical`, `Diplomacy`, `Military`, and `Regions` / `Burgs`) in `src/services/io/pdf.ts` (`buildReportPdf`) with state-accent mastheads, executive narrative summaries, KPI cards, proportional bars, vector sparklines, advisory callouts, and paginated multi-page tables.
+
+### Improved
+- **Persistent Stockpiles & Price Momentum:** Carried over damped market inventories (`STOCK_CARRYOVER_DAMPING = 0.25`) with EMA price smoothing (`PRICE_EMA_ALPHA = 0.55`) across cycles so wars, embargoes, and harvest shocks ripple across markets realistically.
+- **`Continents & Arcs` Regional Culture Placement & Namebases:** Excluded Native American and Sub-Saharan cultures by default on `Continents & Arcs`, placed East Asian cultures on the Eastern Continent with Eastern Island priority for `Yamoto` and its subcultures, placed European cultures on the Western Continent, spawned `Slovan` (North) and Middle Eastern (South) cultures on both connected bridges and disconnected middle lands, and expanded the **Romian** (`Roman`) and **Shwazen** (`German`) namebases.
+
+### Fixed
+- **Simulation Carryover & Responsive Dialog UI:** Fixed carryover double-counting and rural income re-crediting in `trade.ts` so multi-year world GDP and prices remain stable without artificial deflation; fixed oversized max-content width, scrollbar placement, wrapped banking hub chips, and native visibility of the `Auto-roll Shocks` toggle in `SimulationOverview`.
+
 ## [v0.2.1] — 2026-12-02 (Production Methods, Social Strata & Tab Exports)
 
 ![Great Geopolitics Map Generator v0.2.1 — Social Strata, Staple Affordability & Tiered Production Methods](docs/images/v0.2.1-social-strata-and-production-methods.png)

@@ -581,7 +581,8 @@ class MilitaryModule {
     const state = pack.states[stateId];
     if (!state || !levies(state) || !pack.deals?.length) return 1;
     const need = this.getUpkeepNeed(stateId);
-    return need ? Math.min(1, state.economy.spent.military / need) : 1;
+    const base = need ? Math.min(1, state.economy.spent.military / need) : 1;
+    return state.economy.fiscalCrisis ? base * 0.5 : base;
   }
 
   /** The military spending a day that keeps a state's forces in full */

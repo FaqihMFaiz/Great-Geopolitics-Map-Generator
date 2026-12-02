@@ -1,5 +1,5 @@
 import Alea from "alea";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCanonicalNameBase, NAME_BASE_FAMILIES } from "@/data/name-bases";
 import { getSubculturePresets } from "@/data/subculture-presets";
 import { Grid } from "@/model/graph/grid-generator";
@@ -618,4 +618,296 @@ it("always includes core Eurasian/Mediterranean/East Asian cultures and their su
     expect(nonCoreRoots.length).toBeGreaterThan(0);
     expect(createdSubs.length).toBeGreaterThanOrEqual(coreNames.length);
   }
+});
+
+function buildContinentsAndArcsMock({
+  seed,
+  bridgeMode,
+  withEasternIslands,
+  limit = 16,
+  subcultures = 6
+}: {
+  seed: string;
+  bridgeMode: "north" | "south" | "both";
+  withEasternIslands: boolean;
+  limit?: number;
+  subcultures?: number;
+}) {
+  Math.random = Alea(seed);
+  options = Options.getDefaultOptions();
+  options.generation.template = "continentsAndArcs";
+  options.generation.cultures.set = "world";
+  options.generation.cultures.limit = limit;
+  options.generation.cultures.subcultures = subcultures;
+  options.map.cultures.set = "world";
+  options.map.graph = { width: 40, height: 30, points: 1200, sampling: "square", jitter: 0 };
+
+  const grid = Grid.generate(seed, options.map.graph);
+  const n = grid.cells.i.length;
+  const h = new Uint8Array(n);
+  const f = new Uint16Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const [x, y] = grid.points[i];
+    const inWest = x >= 2 && x <= 14 && y >= 3 && y <= 27;
+    const inEast = x >= 22 && x <= 33 && y >= 3 && y <= 27;
+    const inNorthBridge = x > 14 && x < 22 && y >= 4 && y <= 9;
+    const inSouthBridge = x > 14 && x < 22 && y >= 21 && y <= 26;
+    const onBridge =
+      (bridgeMode === "north" && inNorthBridge) ||
+      (bridgeMode === "south" && inSouthBridge) ||
+      (bridgeMode === "both" && (inNorthBridge || inSouthBridge));
+    const inEastIsland = withEasternIslands && x >= 35 && x <= 38 && y >= 6 && y <= 24;
+
+    if (inWest || inEast || onBridge) {
+      h[i] = 35;
+      f[i] = 1;
+    } else if (inEastIsland) {
+      h[i] = 32;
+      f[i] = 2;
+    } else {
+      h[i] = 10;
+      f[i] = 0;
+    }
+  }
+
+  grid.cells.h = h;
+  grid.cells.f = f;
+  grid.cells.t = Int8Array.from(h, v => (v >= 20 ? 1 : -1));
+  grid.cells.temp = Int8Array.from({ length: n }, () => 15);
+  grid.cells.prec = Uint8Array.from({ length: n }, () => 30);
+  grid.features = [
+    { i: 0, land: false, border: true, type: "ocean" },
+    { i: 1, land: true, border: false, type: "continent" },
+    ...(withEasternIslands ? [{ i: 2, land: true, border: false, type: "island", subtype: "island" }] : [])
+  ] as any;
+
+  vi.stubGlobal("grid", grid);
+  vi.stubGlobal("pack", {
+    cells: {
+      i: Array.from(grid.cells.i),
+      p: grid.points,
+      c: grid.cells.c,
+      g: Array.from(grid.cells.i),
+      h,
+      t: grid.cells.t,
+      f,
+      biome: Uint8Array.from({ length: n }, () => 6),
+      area: Float32Array.from({ length: n }, () => 1),
+      s: Uint16Array.from({ length: n }, (_, i) => (h[i] >= 20 ? 25 : 0)),
+      pop: Float32Array.from({ length: n }, (_, i) => (h[i] >= 20 ? 10 : 0)),
+      burg: Uint16Array.from({ length: n }, () => 0),
+      haven: Uint16Array.from({ length: n }, () => 0),
+      harbor: Uint8Array.from({ length: n }, () => 0),
+      r: Uint16Array.from({ length: n }, () => 0),
+      culture: Uint16Array.from({ length: n }, () => 0)
+    },
+    burgs: [0],
+    features: grid.features,
+    cultures: []
+  } as any);
+}
+
+describe("continentsAndArcs regional culture rules", () => {
+  it("excludes Native American and Sub-Saharan cultures by default and assigns West/East continents cleanly", () => {
+    const excluded = ["Nawatli", "Inuk", "Inqan", "Yoruba", "Kiswaili"];
+    const eastAsianMainland = ["Hantzu", "Koryo", "Vietic"];
+    const westernEuropean = ["Romian", "Angshire", "Shwazen", "Portuzian", "Astellian", "Tallian", "Luari", "Norse"];
+
+    for (const seed of ["ca-reg-1", "ca-reg-2", "ca-reg-3"]) {
+      buildContinentsAndArcsMock({ seed, bridgeMode: "both", withEasternIslands: true, limit: 22 });
+      Cultures.generate();
+
+      const active = pack.cultures.filter(c => c.i && !c.removed);
+      const names = new Set(active.map(c => c.name));
+      for (const bad of excluded) expect(names.has(bad)).toBe(false);
+
+      for (const name of eastAsianMainland) {
+        const c = active.find(entry => entry.name === name);
+        expect(c).toBeDefined();
+        const x = pack.cells.p[c!.center!][0];
+        expect(x).toBeGreaterThanOrEqual(16);
+      }
+
+      for (const c of active.filter(entry => westernEuropean.includes(entry.name))) {
+        const x = pack.cells.p[c.center!][0];
+        expect(x).toBeLessThan(19);
+      }
+    }
+  });
+
+  it("prioritizes Eastern Islands for Yamato and its subcultures, defaulting to Eastern Continent when absent", () => {
+    buildContinentsAndArcsMock({ seed: "ca-yamato-isl", bridgeMode: "both", withEasternIslands: true, limit: 12 });
+    Cultures.generate();
+    Cultures.expand();
+    Cultures.generateSubcultures(10);
+
+    const yamato = pack.cultures.find(c => c.i && !c.removed && c.name === "Yamoto")!;
+    expect(yamato).toBeDefined();
+    expect(pack.cells.f[yamato.center!]).toBe(2);
+
+    const yamatoSubs = Cultures.getSubcultures(yamato.i!);
+    expect(yamatoSubs.length).toBeGreaterThan(0);
+    for (const sub of yamatoSubs) {
+      expect(pack.cells.f[sub.center!]).toBe(2);
+    }
+
+    buildContinentsAndArcsMock({ seed: "ca-yamato-main", bridgeMode: "both", withEasternIslands: false, limit: 12 });
+    Cultures.generate();
+    Cultures.expand();
+    Cultures.generateSubcultures(8);
+
+    const mainlandYamato = pack.cultures.find(c => c.i && !c.removed && c.name === "Yamoto")!;
+    expect(mainlandYamato).toBeDefined();
+    expect(pack.cells.f[mainlandYamato.center!]).toBe(1);
+    expect(pack.cells.p[mainlandYamato.center!][0]).toBeGreaterThanOrEqual(18);
+  });
+
+  it("spawns Slovan on northern bridges, Middle Eastern on southern bridges, and both on dual bridges", () => {
+    const midEast = new Set(["Eurabic", "Tehrani", "Levent", "Efratic", "Turchian", "Amazi"]);
+
+    buildContinentsAndArcsMock({ seed: "ca-bridge-n", bridgeMode: "north", withEasternIslands: true, limit: 18 });
+    Cultures.generate();
+    const northActive = pack.cultures.filter(c => c.i && !c.removed);
+    const northNames = new Set(northActive.map(c => c.name));
+    expect(northNames.has("Slovan")).toBe(true);
+    expect(northActive.some(c => midEast.has(c.name))).toBe(false);
+    const slovanNorth = northActive.find(c => c.name === "Slovan")!;
+    expect(pack.cells.p[slovanNorth.center!][1]).toBeLessThan(15);
+
+    buildContinentsAndArcsMock({ seed: "ca-bridge-s", bridgeMode: "south", withEasternIslands: true, limit: 18 });
+    Cultures.generate();
+    const southActive = pack.cultures.filter(c => c.i && !c.removed);
+    const southNames = new Set(southActive.map(c => c.name));
+    expect(southNames.has("Slovan")).toBe(false);
+    const meSouth = southActive.find(c => midEast.has(c.name));
+    expect(meSouth).toBeDefined();
+    expect(pack.cells.p[meSouth!.center!][1]).toBeGreaterThanOrEqual(15);
+
+    buildContinentsAndArcsMock({ seed: "ca-bridge-both", bridgeMode: "both", withEasternIslands: true, limit: 18 });
+    Cultures.generate();
+    const dualActive = pack.cultures.filter(c => c.i && !c.removed);
+    const dualSlovan = dualActive.find(c => c.name === "Slovan");
+    const dualMe = dualActive.find(c => midEast.has(c.name));
+    expect(dualSlovan).toBeDefined();
+    expect(dualMe).toBeDefined();
+    expect(pack.cells.p[dualSlovan!.center!][1]).toBeLessThan(15);
+    expect(pack.cells.p[dualMe!.center!][1]).toBeGreaterThanOrEqual(15);
+  });
+
+  it("spawns Slovan and/or Middle Eastern cultures on disconnected middle lands even without a land bridge", () => {
+    const midEast = new Set(["Eurabic", "Tehrani", "Levent", "Efratic", "Turchian", "Amazi"]);
+
+    const setupDisconnectedMiddle = (seed: string, mode: "north" | "south" | "both", withEastIsland: boolean) => {
+      Math.random = Alea(seed);
+      options = Options.getDefaultOptions();
+      options.generation.template = "continentsAndArcs";
+      options.generation.cultures.set = "world";
+      options.generation.cultures.limit = 18;
+      options.map.cultures.set = "world";
+      options.map.graph = { width: 40, height: 30, points: 1200, sampling: "square", jitter: 0 };
+
+      const grid = Grid.generate(seed, options.map.graph);
+      const n = grid.cells.i.length;
+      const h = new Uint8Array(n);
+      const f = new Uint16Array(n);
+
+      for (let i = 0; i < n; i++) {
+        const [x, y] = grid.points[i];
+        const inWest = x >= 2 && x <= 12 && y >= 3 && y <= 27;
+        const inEast = x >= 23 && x <= 33 && y >= 3 && y <= 27;
+        const inNorthMid = (mode === "north" || mode === "both") && x >= 15 && x <= 20 && y >= 4 && y <= 10;
+        const inSouthMid = (mode === "south" || mode === "both") && x >= 15 && x <= 20 && y >= 20 && y <= 26;
+        const inEastIsland = withEastIsland && x >= 35 && x <= 38 && y >= 8 && y <= 22;
+
+        if (inWest) {
+          h[i] = 35;
+          f[i] = 1;
+        } else if (inEast) {
+          h[i] = 35;
+          f[i] = 2;
+        } else if (inNorthMid) {
+          h[i] = 32;
+          f[i] = 3;
+        } else if (inSouthMid) {
+          h[i] = 32;
+          f[i] = 4;
+        } else if (inEastIsland) {
+          h[i] = 32;
+          f[i] = 5;
+        } else {
+          h[i] = 10;
+          f[i] = 0;
+        }
+      }
+
+      grid.cells.h = h;
+      grid.cells.f = f;
+      grid.cells.t = Int8Array.from(h, v => (v >= 20 ? 1 : -1));
+      grid.cells.temp = Int8Array.from({ length: n }, () => 15);
+      grid.cells.prec = Uint8Array.from({ length: n }, () => 30);
+      grid.features = [
+        { i: 0, land: false, border: true, type: "ocean" },
+        { i: 1, land: true, border: false, type: "continent" },
+        { i: 2, land: true, border: false, type: "continent" },
+        { i: 3, land: true, border: false, type: "island" },
+        { i: 4, land: true, border: false, type: "island" },
+        { i: 5, land: true, border: false, type: "island" }
+      ] as any;
+
+      vi.stubGlobal("grid", grid);
+      vi.stubGlobal("pack", {
+        cells: {
+          i: Array.from(grid.cells.i),
+          p: grid.points,
+          c: grid.cells.c,
+          g: Array.from(grid.cells.i),
+          h,
+          t: grid.cells.t,
+          f,
+          biome: Uint8Array.from({ length: n }, () => 6),
+          area: Float32Array.from({ length: n }, () => 1),
+          s: Uint16Array.from({ length: n }, (_, i) => (h[i] >= 20 ? 25 : 0)),
+          pop: Float32Array.from({ length: n }, (_, i) => (h[i] >= 20 ? 10 : 0)),
+          burg: Uint16Array.from({ length: n }, () => 0),
+          haven: Uint16Array.from({ length: n }, () => 0),
+          harbor: Uint8Array.from({ length: n }, () => 0),
+          r: Uint16Array.from({ length: n }, () => 0),
+          culture: Uint16Array.from({ length: n }, () => 0)
+        },
+        burgs: [0],
+        features: grid.features,
+        cultures: []
+      } as any);
+    };
+
+    setupDisconnectedMiddle("ca-mid-south", "south", true);
+    Cultures.generate();
+    const sActive = pack.cultures.filter(c => c.i && !c.removed);
+    expect(sActive.some(c => c.name === "Slovan")).toBe(false);
+    const sMid = sActive.find(c => midEast.has(c.name))!;
+    expect(sMid).toBeDefined();
+    expect(pack.cells.f[sMid.center!]).toBe(4);
+
+    setupDisconnectedMiddle("ca-mid-north", "north", true);
+    Cultures.generate();
+    const nActive = pack.cultures.filter(c => c.i && !c.removed);
+    expect(nActive.some(c => midEast.has(c.name))).toBe(false);
+    const nMid = nActive.find(c => c.name === "Slovan")!;
+    expect(nMid).toBeDefined();
+    expect(pack.cells.f[nMid.center!]).toBe(3);
+
+    setupDisconnectedMiddle("ca-mid-both", "both", true);
+    Cultures.generate();
+    const bActive = pack.cultures.filter(c => c.i && !c.removed);
+    const bSlovan = bActive.find(c => c.name === "Slovan")!;
+    const bMe = bActive.find(c => midEast.has(c.name))!;
+    const bYamato = bActive.find(c => c.name === "Yamoto")!;
+    expect(bSlovan).toBeDefined();
+    expect(bMe).toBeDefined();
+    expect(bYamato).toBeDefined();
+    expect(pack.cells.f[bSlovan.center!]).toBe(3);
+    expect(pack.cells.f[bMe.center!]).toBe(4);
+    expect(pack.cells.f[bYamato.center!]).toBe(5);
+  });
 });

@@ -6,6 +6,7 @@ import type { Zone } from "@/model/political/zones-generator";
 import { Development } from "@/model/society/development-generator";
 import type { Good } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
+import { EconomicShocks } from "./economic-shocks";
 import { Goods } from "./goods-generator";
 import { Infrastructure } from "./infrastructure";
 import { Markets } from "./markets-generator";
@@ -60,8 +61,14 @@ class OutputModule {
 
     for (const { goodId, production } of biomes[pack.cells.biome[cellId]] || []) {
       const good = Goods.get(goodId);
-      if (good)
-        add(goodId, pop * production * modifier(good) * ruralMult * this.getRuralMethodMultiplier(good, cellId));
+      if (good) {
+        const isFood = Boolean(good.tags?.includes("food") || (good.demandCoverage?.food ?? 0));
+        const foodShock = isFood ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
+        add(
+          goodId,
+          pop * production * modifier(good) * ruralMult * this.getRuralMethodMultiplier(good, cellId) * foodShock
+        );
+      }
     }
 
     const deposit = Goods.get(pack.cells.good[cellId]);
@@ -97,7 +104,14 @@ class OutputModule {
     if (this.isDepositDormant(good, cellId)) return 0;
     const pop = Math.min(this.getCellPopulation(cellId), DEPOSIT_MAX_POPULATION);
     const mapScale = pack.cells.i.length / DEPOSIT_MAP_CELLS;
-    return pop * DEPOSIT_RICHNESS * mapScale * this.getModifiers(good, cellId) * this.getRuralPolicyMultiplier(cellId);
+    return (
+      pop *
+      DEPOSIT_RICHNESS *
+      mapScale *
+      this.getModifiers(good, cellId) *
+      this.getRuralPolicyMultiplier(cellId) *
+      EconomicShocks.getDepositMultiplier(good.i, cellId)
+    );
   }
 
   /** Active agrarian farming tier and yield multiplier for a rural cell, boosted when its market stocks Tools or Coal */

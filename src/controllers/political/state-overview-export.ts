@@ -11,6 +11,7 @@ import { EXPENSE_LABELS, PROSPERITY_LEVEL_LABELS } from "@/data/id-labels";
 import { Accounts } from "@/model/economy/accounts";
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { SOCIAL_STRATA_IDS } from "@/model/economy/demand";
+import { EconomicShocks } from "@/model/economy/economic-shocks";
 import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
@@ -30,7 +31,14 @@ import {
   getPeople
 } from "@/model/units";
 import { Csv } from "@/services/io/csv";
-import { downloadTablePdf, type PdfColumn, type PdfTableReport } from "@/services/io/pdf";
+import {
+  downloadReportPdf,
+  type PdfColumn,
+  type PdfReportBar,
+  type PdfReportBlock,
+  type PdfReportDocument,
+  type PdfReportSparkline
+} from "@/services/io/pdf";
 import type { SocialStratumId } from "@/types/economy";
 import { tip } from "@/ui/tooltips";
 import { t } from "@/utils/i18n";
@@ -112,10 +120,37 @@ export function collectProvinceGoodSummary(
   };
 }
 
+const UNIT_CHART_COLORS = ["#4a7ac0", "#c97b36", "#5c9452", "#9e5398", "#c24b4b", "#3c9a9b"];
 const fmtSigned = (v: number) => `${v > 0 ? "+" : v < 0 ? "-" : ""}${rn(Math.abs(v), 2)}`;
 const fmtPct = (v: number | null | undefined, digits = 0) => (v == null ? "-" : `${rn(v * 100, digits)}%`);
 const pdfSubtitle = () =>
   `${t("Map")}: ${options.map.lore.name || t("Fantasy Map")} | ${t("Currency")}: ${getMoneyUnit()}`;
+
+function reportMetaRight(d: StateDossier): string {
+  const cal = options.map.lore?.calendar;
+  const yearPart = cal?.year ? `${cal.year}${cal.eraShort ? ` ${cal.eraShort}` : ""}` : "";
+  const form = d.state.formName || d.state.form || t("State");
+  return yearPart ? `${form} | ${yearPart}` : form;
+}
+
+function makeReportBase(
+  d: StateDossier,
+  kicker: string,
+  title: string,
+  blocks: PdfReportBlock[],
+  orientation: "portrait" | "landscape" = "portrait"
+): PdfReportDocument {
+  return {
+    title,
+    kicker,
+    subtitle: pdfSubtitle(),
+    metaRight: reportMetaRight(d),
+    accentColor: d.state.color || "#3d3b4d",
+    orientation,
+    footerLeft: `${d.state.fullName || d.state.name} - ${options.map.lore.name || t("Fantasy Map")}`,
+    blocks
+  };
+}
 
 const STRATA_LABELS: Record<SocialStratumId, () => string> = {
   peasants: () => t("Rural Peasantry"),
@@ -212,20 +247,187 @@ function exportMainCsv(d: StateDossier): void {
 
 function exportMainPdf(d: StateDossier): void {
   const fullName = d.state.fullName || d.state.name;
-  const columns: PdfColumn[] = [
-    { label: t("Section"), weight: 1.2 },
-    { label: t("Metric"), weight: 1.8 },
-    { label: t("Value"), weight: 1.8 },
-    { label: t("Notes"), weight: 3.2 }
+  const capital = d.state.capital ? pack.burgs?.[d.state.capital] : undefined;
+  const capitalName = capital && !capital.removed ? capital.name || t("None") : t("None");
+  const areaUnit = getAreaUnit();
+  const money = getMoneyUnit();
+  const ruralPct = d.totalPop > 0 ? rn((d.ruralPop / d.totalPop) * 100, 1) : 0;
+  const urbanPct = d.totalPop > 0 ? rn((d.urbanPop / d.totalPop) * 100, 1) : 0;
+  const prosperityPct = d.accounts?.prosperity ?? null;
+  const prosperityText =
+    prosperityPct != null
+      ? `${rn(prosperityPct * 100)}% (${PROSPERITY_LEVEL_LABELS[Prosperity.getLevel(prosperityPct)]})`
+      : "-";
+  const gdp = d.accounts?.product ?? 0;
+
+  const majCulture = d.majorityCulture ? `${d.majorityCulture.name} (${rn(d.majorityCulture.share, 1)}%)` : t("None");
+  const majReligion = d.majorityReligion
+    ? `${d.majorityReligion.name} (${rn(d.majorityReligion.share, 1)}%)`
+    : t("None");
+
+  const execSummary = t(
+    "{{- state}} is a {{form}} spanning {{area}} across {{provinces}} provinces and {{burgs}} burgs, governed from {{capital}}. Its population of {{pop}} is {{urban}}% urbanized, with {{- culture}} as the largest cultural group and {{- religion}} as the leading faith. Daily economic output stands at {{gdp}} with {{stability}} political stability and {{troops}} troops under arms.",
+    {
+      state: fullName,
+      form: d.state.formName || d.state.form || t("State"),
+      area: `${si(d.totalArea)} ${areaUnit}`,
+      provinces: d.provinces.length,
+      burgs: d.burgs.length,
+      capital: capitalName,
+      pop: si(d.totalPop),
+      urban: urbanPct,
+      culture: majCulture,
+      religion: majReligion,
+      gdp: d.accounts ? `${si(gdp)} ${money}` : t("N/A"),
+      stability: fmtPct(d.stability),
+      troops: si(d.military.totalTroops)
+    }
+  );
+
+  const blocks: PdfReportBlock[] = [
+    { type: "narrative", title: t("Executive Summary"), text: execSummary },
+    {
+      type: "kpis",
+      items: [
+        {
+          label: t("Total Population"),
+          value: si(d.totalPop),
+          note: `${t("Rural")} ${ruralPct}% | ${t("Urban")} ${urbanPct}%`,
+          tone: "accent"
+        },
+        {
+          label: t("Territory Area"),
+          value: `${si(d.totalArea)} ${areaUnit}`,
+          note: `${d.provinces.length} ${t("provinces")} | ${d.burgs.length} ${t("burgs")}`,
+          tone: "neutral"
+        },
+        {
+          label: t("Daily GDP"),
+          value: d.accounts ? `${si(gdp)} ${money}` : "-",
+          note: `${t("Prosperity")}: ${prosperityText}`,
+          tone: prosperityPct != null && prosperityPct >= 0.4 ? "positive" : "neutral"
+        },
+        {
+          label: t("Stability & Forces"),
+          value: fmtPct(d.stability),
+          note: `${si(d.military.totalTroops)} ${t("troops")} (${d.military.regiments.length} ${t("regiments")})`,
+          tone: d.stability != null && d.stability < 0.4 ? "negative" : "positive"
+        }
+      ]
+    },
+    { type: "section", title: t("State Profile & Governance"), subtitle: d.eraName || undefined },
+    {
+      type: "keyValue",
+      columns: 2,
+      items: [
+        { label: t("Full Name"), value: fullName, note: `${t("Short Name")}: ${d.state.name}` },
+        {
+          label: t("Government Form"),
+          value: d.state.formName || d.state.form || "-",
+          note: `${t("Type")}: ${d.state.type || "Generic"} | ${t("Expansionism")}: ${rn(d.state.expansionism ?? 1, 2)}`
+        },
+        { label: t("Capital City"), value: capitalName, note: `${d.cells} ${t("land cells")}` },
+        {
+          label: t("Official Culture"),
+          value: d.officialCultureName,
+          note: `${t("Majority")}: ${majCulture}`
+        },
+        { label: t("Majority Religion"), value: majReligion, note: `${d.religions.length} ${t("religions present")}` },
+        {
+          label: t("Development & Era"),
+          value: d.avgDevelopment !== null ? String(rn(d.avgDevelopment, 1)) : "-",
+          note: d.corruption !== null ? `${t("Corruption")}: ${rn(d.corruption)}%` : t("No economy data")
+        }
+      ]
+    }
   ];
-  const report: PdfTableReport = {
-    title: `${t("State Overview")}: ${fullName}`,
-    subtitle: pdfSubtitle(),
-    summary: `${t("Population")}: ${si(d.totalPop)} | ${t("Area")}: ${si(d.totalArea)} ${getAreaUnit()} | ${t("Provinces")}: ${d.provinces.length}`,
-    columns,
-    rows: buildMainRows(d, true)
-  };
-  downloadTablePdf(`State - ${d.state.name} - Overview`, report);
+
+  if (d.state.tags?.length) {
+    blocks.push({ type: "callout", title: t("State Tags"), items: [d.state.tags.join(", ")], tone: "info" });
+  }
+
+  if (d.cultures.length) {
+    blocks.push({
+      type: "bars",
+      title: t("Cultural Share (Top 5)"),
+      items: d.cultures.slice(0, 5).map(c => ({
+        label: c.isOfficial ? `${c.name} (${t("Official")})` : c.name,
+        valueText: `${si(c.population)} (${rn(c.share, 1)}%)`,
+        share: c.share,
+        color: c.color
+      }))
+    });
+  }
+
+  if (d.accounts && gdp > 0) {
+    blocks.push({
+      type: "bars",
+      title: t("GDP Composition by Sector"),
+      items: [
+        {
+          label: t("Rural Production"),
+          valueText: `${si(d.accounts.rural)} ${money} (${rn((d.accounts.rural / gdp) * 100, 1)}%)`,
+          share: (d.accounts.rural / gdp) * 100,
+          color: "#4d8a4b"
+        },
+        {
+          label: t("Urban Craft & Goods"),
+          valueText: `${si(d.accounts.manufacturing)} ${money} (${rn((d.accounts.manufacturing / gdp) * 100, 1)}%)`,
+          share: (d.accounts.manufacturing / gdp) * 100,
+          color: "#c97b36"
+        },
+        {
+          label: t("Market Trade Margin"),
+          valueText: `${si(d.accounts.trade)} ${money} (${rn((d.accounts.trade / gdp) * 100, 1)}%)`,
+          share: (d.accounts.trade / gdp) * 100,
+          color: "#4a7ac0"
+        }
+      ]
+    });
+  }
+
+  if (d.provinces.length) {
+    const provRows = [...d.provinces]
+      .sort((a, b) => getProvinceMetrics(d, b).population - getProvinceMetrics(d, a).population)
+      .slice(0, 14)
+      .map(p => {
+        const m = getProvinceMetrics(d, p);
+        const cap = p.burg ? pack.burgs?.[p.burg]?.name || "-" : "-";
+        const acc = Accounts.ofProvince(p.i);
+        return [
+          p.name,
+          cap,
+          si(m.population),
+          `${si(m.area)} ${areaUnit}`,
+          String(m.burgsCount),
+          acc ? `${si(acc.product)} ${money}` : "-",
+          fmtPct(acc?.prosperity)
+        ];
+      });
+    blocks.push({
+      type: "section",
+      title: t("Provincial Directory"),
+      subtitle: d.provinces.length > 14 ? `${t("Top 14 of")} ${d.provinces.length}` : `${d.provinces.length}`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Province"), weight: 1.8 },
+        { label: t("Capital"), weight: 1.4 },
+        { label: t("Population"), weight: 1.0, align: "right" },
+        { label: t("Area"), weight: 1.1, align: "right" },
+        { label: t("Burgs"), weight: 0.7, align: "right" },
+        { label: t("GDP"), weight: 1.1, align: "right" },
+        { label: t("Prosperity"), weight: 0.9, align: "right" }
+      ],
+      rows: provRows
+    });
+  }
+
+  downloadReportPdf(
+    `State - ${d.state.name} - Overview`,
+    makeReportBase(d, t("Official State Dossier"), fullName, blocks)
+  );
 }
 
 function exportDemographicsCsv(d: StateDossier): void {
@@ -289,83 +491,206 @@ function exportDemographicsCsv(d: StateDossier): void {
 function exportDemographicsPdf(d: StateDossier): void {
   const fullName = d.state.fullName || d.state.name;
   const totalRegions = d.provinces.length;
-  const columns: PdfColumn[] = [
-    { label: t("Category"), weight: 1.1 },
-    { label: t("Name"), weight: 1.6 },
-    { label: t("Details"), weight: 1.5 },
-    { label: t("Population"), weight: 1.0, align: "right" },
-    { label: t("Share"), weight: 0.9, align: "right" },
-    { label: t("Regions"), weight: 0.8, align: "right" },
-    { label: t("Notes"), weight: 2.2 }
+  const ruralPct = d.totalPop > 0 ? rn((d.ruralPop / d.totalPop) * 100, 1) : 0;
+  const urbanPct = d.totalPop > 0 ? rn((d.urbanPop / d.totalPop) * 100, 1) : 0;
+  const majCulture = d.majorityCulture ? `${d.majorityCulture.name} (${rn(d.majorityCulture.share, 1)}%)` : t("None");
+  const majReligion = d.majorityReligion
+    ? `${d.majorityReligion.name} (${rn(d.majorityReligion.share, 1)}%)`
+    : t("None");
+  const strata = d.accounts?.strata;
+
+  const summaryParts = [
+    t(
+      "The population of {{- state}} totals {{pop}} residents ({{rural}}% rural, {{urban}}% urban) across {{regions}} regions.",
+      {
+        state: fullName,
+        pop: si(d.totalPop),
+        rural: ruralPct,
+        urban: urbanPct,
+        regions: totalRegions
+      }
+    ),
+    t("{{- culture}} forms the cultural majority while {{- religion}} is the predominant faith.", {
+      culture: majCulture,
+      religion: majReligion
+    })
   ];
-  const rows: string[][] = [];
-  for (const c of d.cultures) {
-    const prevailed = totalRegions ? `${c.prevailedRegions} / ${totalRegions}` : String(c.prevailedRegions);
-    const notes = [c.isOfficial ? t("Official") : "", c.parentName ? t("From {{- p}}", { p: c.parentName }) : ""]
-      .filter(Boolean)
-      .join(", ");
-    rows.push([
-      t("Culture"),
-      c.name,
-      c.type,
-      si(c.population),
-      `${rn(c.share, 1)}%`,
-      prevailed,
-      notes || `${c.cells} ${t("cells")}`
-    ]);
+  if (strata) {
+    summaryParts.push(
+      t("Income inequality registers Gini {{gini}} (Elite:Peasant {{ratio}}x) with {{aff}}% staple affordability.", {
+        gini: rn(strata.gini, 2),
+        ratio: rn(strata.eliteToPeasantRatio, 1),
+        aff: rn(strata.stapleAffordability * 100)
+      })
+    );
   }
-  for (const r of d.religions) {
-    const prevailed = totalRegions ? `${r.prevailedRegions} / ${totalRegions}` : String(r.prevailedRegions);
-    const typeForm = [r.type, r.form].filter(Boolean).join(" / ") || "-";
-    rows.push([
-      t("Religion"),
+
+  const blocks: PdfReportBlock[] = [
+    { type: "narrative", title: t("Demographic Overview"), text: summaryParts.join(" ") },
+    {
+      type: "kpis",
+      items: [
+        {
+          label: t("Total Population"),
+          value: si(d.totalPop),
+          note: `${t("Rural")} ${ruralPct}% | ${t("Urban")} ${urbanPct}%`,
+          tone: "accent"
+        },
+        {
+          label: t("Cultures Present"),
+          value: String(d.cultures.length),
+          note: `${t("Majority")}: ${majCulture}`,
+          tone: "neutral"
+        },
+        {
+          label: t("Religions Present"),
+          value: String(d.religions.length),
+          note: `${t("Majority")}: ${majReligion}`,
+          tone: "neutral"
+        },
+        {
+          label: t("Regions & Burgs"),
+          value: `${totalRegions} / ${d.burgs.length}`,
+          note: `${d.cells} ${t("cells")}`,
+          tone: "neutral"
+        }
+      ]
+    },
+    { type: "section", title: t("Cultural Composition"), subtitle: `${d.cultures.length} ${t("cultures")}` }
+  ];
+
+  if (d.cultures.length) {
+    blocks.push({
+      type: "bars",
+      items: d.cultures.slice(0, 6).map(c => ({
+        label: c.isOfficial ? `${c.name} (${t("Official")})` : c.name,
+        valueText: `${si(c.population)} (${rn(c.share, 1)}%)`,
+        share: c.share,
+        color: c.color
+      }))
+    });
+  }
+
+  blocks.push({
+    type: "table",
+    columns: [
+      { label: t("Culture"), weight: 1.7 },
+      { label: t("Type"), weight: 1.1 },
+      { label: t("Population"), weight: 1.0, align: "right" },
+      { label: t("Share"), weight: 0.9, align: "right" },
+      { label: t("Regions"), weight: 0.9, align: "right" },
+      { label: t("Notes"), weight: 2.0 }
+    ],
+    rows: d.cultures.map(c => {
+      const prevailed = totalRegions ? `${c.prevailedRegions} / ${totalRegions}` : String(c.prevailedRegions);
+      const notes = [c.isOfficial ? t("Official") : "", c.parentName ? t("From {{- p}}", { p: c.parentName }) : ""]
+        .filter(Boolean)
+        .join(", ");
+      return [c.name, c.type, si(c.population), `${rn(c.share, 1)}%`, prevailed, notes || `${c.cells} ${t("cells")}`];
+    }),
+    emptyText: t("No cultures found")
+  });
+
+  blocks.push({
+    type: "section",
+    title: t("Religious Composition"),
+    subtitle: `${d.religions.length} ${t("religions")}`
+  });
+
+  if (d.religions.length) {
+    blocks.push({
+      type: "bars",
+      items: d.religions.slice(0, 6).map(r => ({
+        label: r.name,
+        valueText: `${si(r.population)} (${rn(r.share, 1)}%)`,
+        share: r.share,
+        color: r.color
+      }))
+    });
+  }
+
+  blocks.push({
+    type: "table",
+    columns: [
+      { label: t("Religion"), weight: 1.8 },
+      { label: t("Type / Form"), weight: 1.6 },
+      { label: t("Population"), weight: 1.0, align: "right" },
+      { label: t("Share"), weight: 0.9, align: "right" },
+      { label: t("Regions"), weight: 0.9, align: "right" },
+      { label: t("Cells"), weight: 0.8, align: "right" }
+    ],
+    rows: d.religions.map(r => [
       r.name,
-      typeForm,
+      [r.type, r.form].filter(Boolean).join(" / ") || "-",
       si(r.population),
       `${rn(r.share, 1)}%`,
-      prevailed,
-      `${r.cells} ${t("cells")}`
-    ]);
-  }
-  const strata = d.accounts?.strata;
+      totalRegions ? `${r.prevailedRegions} / ${totalRegions}` : String(r.prevailedRegions),
+      String(r.cells)
+    ]),
+    emptyText: t("No religions found")
+  });
+
   if (strata) {
+    const money = getMoneyUnit();
     const headcounts = SOCIAL_STRATA_IDS.map(id => SocialStrata.getStratumHeadcount(id, strata.strata[id]));
     const totalIncome = Math.max(
       1,
       SOCIAL_STRATA_IDS.reduce((sum, id) => sum + strata.strata[id].income, 0)
     );
-    SOCIAL_STRATA_IDS.forEach((id, idx) => {
-      const s = strata.strata[id];
-      const incShare = rn((s.income / totalIncome) * 100, 1);
-      rows.push([
-        t("Stratum"),
-        STRATA_LABELS[id](),
-        `${t("Wage")} ${rn(s.wage, 2)}`,
-        si(headcounts[idx]),
-        `${incShare}%`,
-        "-",
-        `${t("Income")}: ${si(s.income)} | ${t("Food")}: ${rn(s.foodBurden * 100)}%`
-      ]);
+    const tier = getFarmingTierLabel(d.avgDevelopment);
+    blocks.push({ type: "section", title: t("Social Strata & Inequality"), subtitle: tier || undefined });
+    blocks.push({
+      type: "keyValue",
+      columns: 2,
+      items: [
+        { label: t("Income Inequality (Gini)"), value: String(rn(strata.gini, 2)) },
+        { label: t("Elite : Peasant Wage"), value: `${rn(strata.eliteToPeasantRatio, 1)}x` },
+        { label: t("Staple Affordability"), value: fmtPct(strata.stapleAffordability) },
+        { label: t("Banking Liquidity"), value: `${si(strata.bankingLiquidity)} ${money}` }
+      ]
     });
-    rows.push([
-      t("Inequality"),
-      t("Summary"),
-      getFarmingTierLabel(d.avgDevelopment) ?? "-",
-      "-",
-      fmtPct(strata.stapleAffordability),
-      "-",
-      `Gini ${rn(strata.gini, 2)} | ${rn(strata.eliteToPeasantRatio, 1)}x | ${t("Liquidity")} ${si(strata.bankingLiquidity)}`
-    ]);
+    blocks.push({
+      type: "bars",
+      title: t("Income Distribution by Class"),
+      items: SOCIAL_STRATA_IDS.map((id, idx) => {
+        const s = strata.strata[id];
+        const share = (s.income / totalIncome) * 100;
+        return {
+          label: `${STRATA_LABELS[id]()} (${si(headcounts[idx])})`,
+          valueText: `${rn(share, 1)}% (${si(s.income)} ${money})`,
+          share,
+          color: UNIT_CHART_COLORS[idx % UNIT_CHART_COLORS.length]
+        };
+      })
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Social Stratum"), weight: 2.0 },
+        { label: t("Population"), weight: 1.0, align: "right" },
+        { label: t("Daily Wage"), weight: 1.0, align: "right" },
+        { label: t("Total Income"), weight: 1.2, align: "right" },
+        { label: t("Share"), weight: 0.9, align: "right" },
+        { label: t("Food Burden"), weight: 1.0, align: "right" }
+      ],
+      rows: SOCIAL_STRATA_IDS.map((id, idx) => {
+        const s = strata.strata[id];
+        return [
+          STRATA_LABELS[id](),
+          si(headcounts[idx]),
+          String(rn(s.wage, 3)),
+          `${si(s.income)} ${money}`,
+          `${rn((s.income / totalIncome) * 100, 1)}%`,
+          `${rn(s.foodBurden * 100)}%`
+        ];
+      })
+    });
   }
 
-  const report: PdfTableReport = {
-    title: `${t("Demographics Report")}: ${fullName}`,
-    subtitle: pdfSubtitle(),
-    summary: `${t("Population")}: ${si(d.totalPop)} | ${t("Cultures")}: ${d.cultures.length} | ${t("Religions")}: ${d.religions.length}`,
-    columns,
-    rows
-  };
-  downloadTablePdf(`State - ${d.state.name} - Demographics`, report);
+  downloadReportPdf(
+    `State - ${d.state.name} - Demographics`,
+    makeReportBase(d, t("Demographics & Social Report"), fullName, blocks)
+  );
 }
 
 function buildEconomicRows(d: StateDossier, compact: boolean): (string | number)[][] {
@@ -469,6 +794,34 @@ function buildEconomicRows(d: StateDossier, compact: boolean): (string | number)
         ? `${dep.topLeveragePartner.name} (${dep.topLeveragePartner.leverageScore})`
         : t("Self-sufficient")
     ]);
+  }
+  if (
+    economy?.treasuryReserve ||
+    economy?.debt ||
+    economy?.inflation ||
+    economy?.mintingRate ||
+    economy?.fiscalCrisis
+  ) {
+    rows.push(
+      [
+        t("Summary"),
+        t("Treasury Reserve"),
+        num(economy.treasuryReserve || 0),
+        num(economy.debt || 0),
+        `${rn((economy.interestRate || 0) * 100, 1)}%`,
+        economy.fiscalCrisis ? t("Fiscal Crisis") : t("Solvent"),
+        t("Reserve | Debt | Rate")
+      ],
+      [
+        t("Summary"),
+        t("Monetary Policy"),
+        `${Math.round((economy.mintingRate || 0) * 100)}%`,
+        `${rn((economy.inflation || 0) * 100, 1)}%`,
+        num(economy.interestEarned || 0),
+        "",
+        t("Minting | Inflation | Hub Interest")
+      ]
+    );
   }
 
   const budgetData = Accounts.getBudget(stateId);
@@ -666,26 +1019,438 @@ function exportEconomicCsv(d: StateDossier): void {
 }
 
 function exportEconomicPdf(d: StateDossier): void {
-  const fullName = d.state.fullName || d.state.name;
-  const columns: PdfColumn[] = [
-    { label: t("Section"), weight: 1.1 },
-    { label: t("Item"), weight: 1.6 },
-    { label: t("Primary"), weight: 1.1, align: "right" },
-    { label: t("Secondary"), weight: 1.1, align: "right" },
-    { label: t("Tertiary"), weight: 1.1, align: "right" },
-    { label: t("Share / Net"), weight: 1.1, align: "right" },
-    { label: t("Details"), weight: 2.3 }
+  const { accounts, worldAccounts, trade, state, stateId } = d;
+  const { economy } = state;
+  const fullName = state.fullName || state.name;
+  const money = getMoneyUnit();
+  const gdp = accounts?.product ?? 0;
+  const worldGdp = worldAccounts?.product ?? 0;
+  const worldShare = worldGdp > 0 ? rn((gdp / worldGdp) * 100, 1) : 0;
+  const balance = trade.exports - trade.imports;
+  const treasury = economy?.treasury ?? 0;
+  const collected = economy?.collected ?? 0;
+  const wealth = accounts?.wealth ?? 0;
+  const prosperityPct = accounts?.prosperity ?? null;
+  const prosperityLabel = prosperityPct != null ? PROSPERITY_LEVEL_LABELS[Prosperity.getLevel(prosperityPct)] : "-";
+  const corrRate = d.corruption ?? 0;
+  const doctrineId = economy?.doctrine;
+  const doctrineInfo = doctrineId && isEconomicDoctrine(doctrineId) ? ECONOMIC_DOCTRINES[doctrineId] : null;
+  const unionInfo = TradeDiplomacy.getStateUnion(stateId);
+  const infra = Infrastructure.getStateSummary(stateId);
+  const dep = accounts ? TradeDependency.ofState(stateId) : null;
+
+  const macroSummary = t(
+    "{{- state}} generates {{gdp}} {{money}} daily ({{share}}% of global output) with {{prosperity}} prosperity. Foreign trade yields {{exports}} {{money}} in exports against {{imports}} {{money}} in imports (balance {{balance}} {{money}}), while the state treasury records a {{treasury}} {{money}} daily net balance under {{- doctrine}} policy.",
+    {
+      state: fullName,
+      gdp: si(gdp),
+      money,
+      share: worldShare,
+      prosperity: prosperityPct != null ? `${rn(prosperityPct * 100)}% (${prosperityLabel})` : t("untracked"),
+      exports: si(trade.exports),
+      imports: si(trade.imports),
+      balance: fmtSigned(balance),
+      treasury: fmtSigned(treasury),
+      doctrine: doctrineInfo ? doctrineInfo.name() : t("Default")
+    }
+  );
+
+  const blocks: PdfReportBlock[] = [
+    { type: "narrative", title: t("Macroeconomic Assessment"), text: macroSummary },
+    {
+      type: "kpis",
+      items: [
+        {
+          label: t("Daily GDP"),
+          value: accounts ? `${si(gdp)} ${money}` : "-",
+          note: `${worldShare}% ${t("of world")} | ${t("Tax Burden")}: ${gdp > 0 && accounts ? rn((accounts.taxes / gdp) * 100, 1) : 0}%`,
+          tone: "accent"
+        },
+        {
+          label: t("Wealth & Prosperity"),
+          value: fmtPct(prosperityPct),
+          note: `${t("Per Capita")}: ${rn(wealth, 2)} ${money} (${prosperityLabel})`,
+          tone: prosperityPct != null && prosperityPct >= 0.45 ? "positive" : "neutral"
+        },
+        {
+          label: t("Day Treasury Balance"),
+          value: `${fmtSigned(treasury)} ${money}`,
+          note: `${t("Collected")}: ${si(collected)} ${money} | ${t("Corruption")}: ${rn(corrRate)}%`,
+          tone: treasury >= 0 ? "positive" : "negative"
+        },
+        {
+          label: t("Trade Balance"),
+          value: `${fmtSigned(balance)} ${money}`,
+          note: `${t("Exp")}: ${si(trade.exports)} | ${t("Imp")}: ${si(trade.imports)}`,
+          tone: balance >= 0 ? "positive" : "negative"
+        }
+      ]
+    }
   ];
-  const gdp = d.accounts?.product ?? 0;
-  const balance = d.trade.exports - d.trade.imports;
-  const report: PdfTableReport = {
-    title: `${t("Economic Report")}: ${fullName}`,
-    subtitle: pdfSubtitle(),
-    summary: `${t("GDP")}: ${si(gdp)} | ${t("Prosperity")}: ${fmtPct(d.accounts?.prosperity)} | ${t("Trade Balance")}: ${fmtSigned(balance)}`,
-    columns,
-    rows: buildEconomicRows(d, true).map(r => r.map(v => (v === "" ? "-" : String(v))))
-  };
-  downloadTablePdf(`State - ${d.state.name} - Economic`, report);
+
+  if (accounts && gdp > 0) {
+    blocks.push({
+      type: "bars",
+      title: t("GDP Composition by Sector"),
+      items: [
+        {
+          label: t("Rural Production"),
+          valueText: `${si(accounts.rural)} ${money} (${rn((accounts.rural / gdp) * 100, 1)}%)`,
+          share: (accounts.rural / gdp) * 100,
+          color: "#4d8a4b"
+        },
+        {
+          label: t("Urban Manufacturing"),
+          valueText: `${si(accounts.manufacturing)} ${money} (${rn((accounts.manufacturing / gdp) * 100, 1)}%)`,
+          share: (accounts.manufacturing / gdp) * 100,
+          color: "#c97b36"
+        },
+        {
+          label: t("Market Margin & Trade"),
+          valueText: `${si(accounts.trade)} ${money} (${rn((accounts.trade / gdp) * 100, 1)}%)`,
+          share: (accounts.trade / gdp) * 100,
+          color: "#4a7ac0"
+        }
+      ]
+    });
+  }
+
+  blocks.push({ type: "section", title: t("Economic Policy, Infrastructure & Trade Exposure") });
+  blocks.push({
+    type: "keyValue",
+    columns: 2,
+    items: [
+      {
+        label: t("Economic Doctrine"),
+        value: doctrineInfo ? doctrineInfo.name() : t("Default"),
+        note: doctrineInfo ? formatDoctrineEffects(doctrineInfo.id) : undefined
+      },
+      {
+        label: t("Customs Union"),
+        value: unionInfo ? unionInfo.name : t("None"),
+        note: unionInfo
+          ? `${t("External Tariff")}: ${rn(unionInfo.externalTariff * 100, 1)}% (${TradeDiplomacy.getUnionMembers(unionInfo.id).length} ${t("members")})`
+          : undefined
+      },
+      {
+        label: t("Infrastructure Provision"),
+        value: `${infra.rating} (${rn(infra.provision * 100)}%)`,
+        note: `${t("Rural")} +${infra.ruralBonusPct}% | ${t("Craft")} +${infra.craftBonusPct}% | ${t("Roads")} ${infra.roadCells}`
+      },
+      {
+        label: t("Trade Dependency"),
+        value: dep ? `${dep.index} / 100 (${dep.tierLabel})` : "-",
+        note: dep?.topLeveragePartner
+          ? `${t("Top Leverage")}: ${dep.topLeveragePartner.name} (${dep.topLeveragePartner.leverageScore})`
+          : t("Self-sufficient")
+      }
+    ]
+  });
+
+  const history = economy?.history ?? [];
+  if (
+    economy?.treasuryReserve ||
+    economy?.debt ||
+    economy?.inflation ||
+    economy?.mintingRate ||
+    economy?.fiscalCrisis ||
+    history.length >= 2
+  ) {
+    const reserve = economy?.treasuryReserve || 0;
+    const debt = economy?.debt || 0;
+    const annualGdp = Math.max(gdp * 12, 10);
+    const lender =
+      debt > 0
+        ? economy?.lenderStateId
+          ? pack.states?.[economy.lenderStateId]?.fullName ||
+            pack.states?.[economy.lenderStateId]?.name ||
+            t("Foreign Hub")
+          : t("Domestic Guilds")
+        : t("Debt-free");
+    blocks.push({
+      type: "section",
+      title: t("Treasury Reserves, Debt & Monetary Health"),
+      subtitle: economy?.fiscalCrisis ? t("Fiscal Crisis / Default") : debt > 0 ? t("Indebted") : t("Solvent")
+    });
+    blocks.push({
+      type: "keyValue",
+      columns: 3,
+      items: [
+        { label: t("Treasury Reserve"), value: `${si(reserve)} ${money}` },
+        {
+          label: t("Sovereign Debt"),
+          value: `${si(debt)} ${money}`,
+          note: `${rn((debt / annualGdp) * 100, 1)}% ${t("annual GDP")} | ${rn((economy?.interestRate || 0) * 100, 1)}% ${t("rate")}`
+        },
+        { label: t("Primary Creditor"), value: lender },
+        { label: t("Minting / Debasement"), value: `${Math.round((economy?.mintingRate || 0) * 100)}%` },
+        { label: t("Domestic Inflation"), value: `${rn((economy?.inflation || 0) * 100, 1)}%` },
+        { label: t("Banking Hub Interest"), value: `${si(economy?.interestEarned || 0)} ${money}` }
+      ]
+    });
+
+    if (history.length >= 2) {
+      const sparkItems: PdfReportSparkline[] = [
+        { label: t("GDP Trend"), value: `${si(gdp)} ${money}`, values: history.map(h => h.gdp), color: "#3d7a3d" },
+        {
+          label: t("Treasury Reserve"),
+          value: `${si(reserve)} ${money}`,
+          values: history.map(h => h.treasuryReserve),
+          color: "#2b6cb0"
+        },
+        {
+          label: t("Trade Balance"),
+          value: `${fmtSigned(balance)} ${money}`,
+          values: history.map(h => h.tradeBalance),
+          color: "#805ad5"
+        },
+        {
+          label: t("Inflation %"),
+          value: `${rn((economy?.inflation || 0) * 100, 1)}%`,
+          values: history.map(h => h.inflation * 100),
+          color: "#c97b36"
+        },
+        {
+          label: t("Prosperity %"),
+          value: fmtPct(prosperityPct),
+          values: history.map(h => h.prosperity),
+          color: "#319795"
+        }
+      ];
+      blocks.push({ type: "sparklines", title: t("Multi-Cycle Trends"), items: sparkItems });
+    }
+  }
+
+  const shocks = pack.cells?.state ? EconomicShocks.getForState(stateId) : [];
+  if (shocks.length) {
+    blocks.push({
+      type: "callout",
+      title: `${t("Active Economic Shocks")} (${shocks.length})`,
+      tone: "warn",
+      items: shocks.map(s => `${s.label} - ${t("Severity")} ${rn(s.severity * 100)}% (${s.remainingCycles} ${t("mo")})`)
+    });
+  }
+
+  const budgetData = Accounts.getBudget(stateId);
+  const subsidyShare = getTotalSubsidyShare(economy?.subsidies);
+  const ledgerRows: string[][] = [
+    [t("Revenue"), t("Sales Tax"), `${rn((economy?.salesTax || 0) * 100, 1)}%`, `${si(budgetData.salesTax)} ${money}`],
+    [
+      t("Revenue"),
+      t("Land Tax"),
+      `${rn((economy?.landTax || 0) * 100, 1)}%`,
+      `${si(budgetData.landTax || 0)} ${money}`
+    ],
+    [
+      t("Revenue"),
+      t("Export Duty"),
+      `${rn((economy?.exportDuty || 0) * 100, 1)}%`,
+      `${si(budgetData.exportDuties || 0)} ${money}`
+    ],
+    [
+      t("Revenue"),
+      t("Transit Toll"),
+      `${rn((economy?.transitToll || 0) * 100, 1)}%`,
+      `${si(budgetData.transitTolls || 0)} ${money}`
+    ],
+    [
+      t("Revenue"),
+      t("Poll Tax"),
+      `${rn(economy?.pollTax || 0, 2)} / ${t("head")}`,
+      `${si(budgetData.pollTax)} ${money}`
+    ],
+    [
+      t("Revenue"),
+      t("Market License Fee"),
+      String(rn(economy?.marketFee || 0, 1)),
+      `${si(budgetData.marketFees)} ${money}`
+    ],
+    [t("Revenue"), t("Import Tariffs"), "-", `${si(budgetData.tariffs)} ${money}`],
+    [t("Total"), t("Total Collected"), "-", `${si(collected)} ${money}`]
+  ];
+  for (const exp of EXPENSES) {
+    ledgerRows.push([
+      t("Expense"),
+      EXPENSE_LABELS[exp],
+      `${economy?.budget?.[exp] ?? 0}%`,
+      `${si(-(economy?.spent?.[exp] ?? 0))} ${money}`
+    ]);
+  }
+  if (subsidyShare > 0 || (budgetData.subsidies || 0) > 0) {
+    ledgerRows.push([
+      t("Expense"),
+      t("Sector Subsidies"),
+      `${subsidyShare}%`,
+      `${si(-(budgetData.subsidies || 0))} ${money}`
+    ]);
+  }
+  ledgerRows.push([t("Net"), t("Day Balance"), "-", `${fmtSigned(treasury)} ${money}`]);
+
+  blocks.push({ type: "section", title: t("Public Finance & Budget Ledger") });
+  blocks.push({
+    type: "table",
+    columns: [
+      { label: t("Type"), weight: 0.9 },
+      { label: t("Budget Line"), weight: 2.0 },
+      { label: t("Rate / Share"), weight: 1.2, align: "right" },
+      { label: t("Daily Flow"), weight: 1.3, align: "right" }
+    ],
+    rows: ledgerRows
+  });
+
+  const strata = accounts?.strata;
+  if (strata) {
+    const headcounts = SOCIAL_STRATA_IDS.map(id => SocialStrata.getStratumHeadcount(id, strata.strata[id]));
+    const totalIncome = Math.max(
+      1,
+      SOCIAL_STRATA_IDS.reduce((sum, id) => sum + strata.strata[id].income, 0)
+    );
+    blocks.push({
+      type: "section",
+      title: t("Social Strata & Inequality"),
+      subtitle: `Gini ${rn(strata.gini, 2)} | ${rn(strata.eliteToPeasantRatio, 1)}x | ${t("Staple Affordability")} ${fmtPct(strata.stapleAffordability)}`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Social Stratum"), weight: 2.0 },
+        { label: t("Population"), weight: 1.0, align: "right" },
+        { label: t("Daily Wage"), weight: 1.0, align: "right" },
+        { label: t("Income"), weight: 1.1, align: "right" },
+        { label: t("Share"), weight: 0.8, align: "right" },
+        { label: t("Food Burden"), weight: 1.0, align: "right" }
+      ],
+      rows: SOCIAL_STRATA_IDS.map((id, idx) => {
+        const s = strata.strata[id];
+        return [
+          STRATA_LABELS[id](),
+          si(headcounts[idx]),
+          String(rn(s.wage, 3)),
+          `${si(s.income)} ${money}`,
+          `${rn((s.income / totalIncome) * 100, 1)}%`,
+          `${rn(s.foodBurden * 100)}%`
+        ];
+      })
+    });
+  }
+
+  if (d.stateGoods.length) {
+    blocks.push({
+      type: "section",
+      title: t("Domestic Production & Trade by Good"),
+      subtitle: `${d.stateGoods.length} ${t("goods")}`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Good"), weight: 1.6 },
+        { label: t("Output Units"), weight: 1.1, align: "right" },
+        { label: t("Total Value"), weight: 1.0, align: "right" },
+        { label: t("Rural"), weight: 0.9, align: "right" },
+        { label: t("Craft"), weight: 0.9, align: "right" },
+        { label: t("Exports"), weight: 0.9, align: "right" },
+        { label: t("Imports"), weight: 0.9, align: "right" }
+      ],
+      rows: d.stateGoods.map(g => [
+        g.name,
+        `${rn(g.totalUnits, 1)}${g.unit ? ` ${g.unit}` : ""}`,
+        si(g.totalValue),
+        si(g.ruralValue),
+        si(g.urbanValue),
+        si(g.exportedValue),
+        si(g.importedValue)
+      ])
+    });
+  }
+
+  const partners = Array.from(trade.partners.entries())
+    .map(([partnerId, row]) => ({
+      name: pack.states[partnerId]?.name || t("Neutrals"),
+      exports: row.exports,
+      imports: row.imports,
+      balance: row.exports - row.imports,
+      volume: row.exports + row.imports
+    }))
+    .sort((a, b) => b.volume - a.volume);
+  if (partners.length) {
+    blocks.push({
+      type: "section",
+      title: t("Foreign Trade Partners"),
+      subtitle: `${partners.length} ${t("partners")}`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Partner State"), weight: 2.0 },
+        { label: t("Exports"), weight: 1.1, align: "right" },
+        { label: t("Imports"), weight: 1.1, align: "right" },
+        { label: t("Total Volume"), weight: 1.1, align: "right" },
+        { label: t("Net Balance"), weight: 1.1, align: "right" }
+      ],
+      rows: partners.map(p => [p.name, si(p.exports), si(p.imports), si(p.volume), fmtSigned(p.balance)])
+    });
+  }
+
+  if (d.markets.length) {
+    blocks.push({
+      type: "section",
+      title: t("Domestic Markets & Trade Centers"),
+      subtitle: `${d.markets.length} ${t("markets")}`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Market"), weight: 1.6 },
+        { label: t("Center"), weight: 1.3 },
+        { label: t("Margin"), weight: 0.8, align: "right" },
+        { label: t("Rural Earned"), weight: 1.1, align: "right" },
+        { label: t("Top Stocked Goods"), weight: 2.4 }
+      ],
+      rows: d.markets.map(m => {
+        const stocked = Object.entries(m.goods ?? {})
+          .filter(([, mg]) => mg.stock > 0)
+          .sort((a, b) => b[1].stock * b[1].price - a[1].stock * a[1].price);
+        const topGoods = stocked
+          .slice(0, 3)
+          .map(([gId, mg]) => `${Goods.get(+gId)?.name ?? `#${gId}`} (${rn(mg.stock, 1)})`)
+          .join(", ");
+        return [
+          Markets.getName(m),
+          pack.burgs[m.centerBurgId]?.name || "-",
+          `${rn(Markets.getMarginRate(m) * 100, 1)}%`,
+          m.rural ? si(m.rural.earned) : "-",
+          topGoods || "-"
+        ];
+      })
+    });
+  }
+
+  const chokepoints = Chokepoints.ofState(stateId, 10);
+  if (chokepoints.length) {
+    blocks.push({ type: "section", title: t("Strategic Trade Chokepoints") });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Location"), weight: 1.8 },
+        { label: t("Kind"), weight: 1.2 },
+        { label: t("Trade Value"), weight: 1.1, align: "right" },
+        { label: t("World Share"), weight: 1.0, align: "right" },
+        { label: t("Transit Toll"), weight: 1.0, align: "right" }
+      ],
+      rows: chokepoints.map(cp => [
+        cp.name,
+        CHOKEPOINT_KIND_LABELS[cp.kind](),
+        si(cp.tradeValue),
+        `${cp.worldShare}%`,
+        cp.transitTollRevenue > 0 ? si(cp.transitTollRevenue) : "-"
+      ])
+    });
+  }
+
+  downloadReportPdf(
+    `State - ${state.name} - Economic`,
+    makeReportBase(d, t("Economic & Fiscal Ministry Report"), fullName, blocks)
+  );
 }
 
 function buildGeographyRows(d: StateDossier, compact: boolean): (string | number)[][] {
@@ -767,23 +1532,152 @@ function exportGeographicalCsv(d: StateDossier): void {
 
 function exportGeographicalPdf(d: StateDossier): void {
   const fullName = d.state.fullName || d.state.name;
-  const columns: PdfColumn[] = [
-    { label: t("Section"), weight: 1.0 },
-    { label: t("Name"), weight: 1.7 },
-    { label: t("Type"), weight: 1.2 },
-    { label: t("Measure"), weight: 1.3, align: "right" },
-    { label: t("Share / Flow"), weight: 1.1, align: "right" },
-    { label: t("Cells"), weight: 0.8, align: "right" },
-    { label: t("Details"), weight: 2.2 }
+  const { geography } = d;
+  const areaUnit = getAreaUnit();
+  const coastVal = geography.coastalCells > 0 ? getDistance(geography.coastlineRaw) : t("Landlocked");
+  const tempVal = geography.avgTemp !== null ? convertTemperature(geography.avgTemp) : "-";
+  const tempRange =
+    geography.minTemp !== null && geography.maxTemp !== null
+      ? `${convertTemperature(geography.minTemp)} - ${convertTemperature(geography.maxTemp)}`
+      : "";
+  const precVal = geography.avgPrec !== null ? `${rn(geography.avgPrec * 100)} mm` : "-";
+  const elevVal = geography.avgHeight !== null ? getHeight(geography.avgHeight) : "-";
+  const elevRange =
+    geography.minHeight !== null && geography.maxHeight !== null
+      ? `${getHeight(geography.minHeight)} - ${getHeight(geography.maxHeight)}`
+      : "";
+  const lowlandShare = Math.max(0, 100 - geography.highlandShare - geography.mountainShare);
+  const topBiome = geography.biomes[0];
+  const longestRiver = geography.rivers[0];
+
+  const geoSummary = t(
+    "{{- state}} covers {{area}} ({{cells}} cells) with {{coast}} coastline and {{ports}} ports. Climate averages {{temp}} with {{prec}} precipitation, while mean elevation is {{elev}}. The leading biome is {{- biome}}, and {{- river}} is the longest waterway.",
+    {
+      state: fullName,
+      area: `${si(d.totalArea)} ${areaUnit}`,
+      cells: d.cells,
+      coast: coastVal,
+      ports: geography.portCount,
+      temp: tempVal,
+      prec: precVal,
+      elev: elevVal,
+      biome: topBiome ? `${topBiome.name} (${rn(topBiome.share, 1)}%)` : t("None"),
+      river: longestRiver ? `${longestRiver.name} (${getDistance(longestRiver.length)})` : t("none")
+    }
+  );
+
+  const blocks: PdfReportBlock[] = [
+    { type: "narrative", title: t("Geographical Overview"), text: geoSummary },
+    {
+      type: "kpis",
+      items: [
+        {
+          label: t("Territory Area"),
+          value: `${si(d.totalArea)} ${areaUnit}`,
+          note: `${d.cells} ${t("land cells")}`,
+          tone: "accent"
+        },
+        {
+          label: t("Coastline & Ports"),
+          value: coastVal,
+          note: `${geography.coastalCells} ${t("coastal cells")} | ${geography.portCount} ${t("ports")}`,
+          tone: "neutral"
+        },
+        { label: t("Mean Temperature"), value: tempVal, note: tempRange || undefined, tone: "neutral" },
+        {
+          label: t("Mean Elevation"),
+          value: elevVal,
+          note: `${elevRange}${precVal !== "-" ? ` | ${precVal}` : ""}`,
+          tone: "neutral"
+        }
+      ]
+    },
+    {
+      type: "bars",
+      title: t("Terrain Relief Profile"),
+      items: [
+        { label: t("Lowlands"), valueText: `${rn(lowlandShare, 1)}%`, share: lowlandShare, color: "#65a365" },
+        {
+          label: t("Highlands"),
+          valueText: `${rn(geography.highlandShare, 1)}%`,
+          share: geography.highlandShare,
+          color: "#b78d4a"
+        },
+        {
+          label: t("Mountains"),
+          valueText: `${rn(geography.mountainShare, 1)}%`,
+          share: geography.mountainShare,
+          color: "#7b6c64"
+        }
+      ]
+    },
+    { type: "section", title: t("Biome Distribution"), subtitle: `${geography.biomes.length} ${t("biomes")}` }
   ];
-  const report: PdfTableReport = {
-    title: `${t("Geographical Report")}: ${fullName}`,
-    subtitle: pdfSubtitle(),
-    summary: `${t("Area")}: ${si(d.totalArea)} ${getAreaUnit()} | ${t("Biomes")}: ${d.geography.biomes.length} | ${t("Rivers")}: ${d.geography.rivers.length}`,
-    columns,
-    rows: buildGeographyRows(d, true).map(r => r.map(v => (v === "" ? "-" : String(v))))
-  };
-  downloadTablePdf(`State - ${d.state.name} - Geography`, report);
+
+  if (geography.biomes.length) {
+    blocks.push({
+      type: "bars",
+      items: geography.biomes.slice(0, 6).map(b => ({
+        label: b.name,
+        valueText: `${si(b.area)} ${areaUnit} (${rn(b.share, 1)}%)`,
+        share: b.share,
+        color: b.color,
+        note: `${t("Habitability")}: ${b.habitability}%`
+      }))
+    });
+  }
+
+  blocks.push({
+    type: "table",
+    columns: [
+      { label: t("Biome"), weight: 2.0 },
+      { label: `${t("Area")} (${areaUnit})`, weight: 1.2, align: "right" },
+      { label: t("Share"), weight: 0.9, align: "right" },
+      { label: t("Cells"), weight: 0.8, align: "right" },
+      { label: t("Habitability"), weight: 1.0, align: "right" }
+    ],
+    rows: geography.biomes.map(b => [b.name, si(b.area), `${rn(b.share, 1)}%`, String(b.cells), `${b.habitability}%`]),
+    emptyText: t("No biome data")
+  });
+
+  if (geography.rivers.length) {
+    blocks.push({
+      type: "section",
+      title: t("Rivers & Waterways"),
+      subtitle: `${geography.rivers.length} ${t("rivers")}`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("River"), weight: 2.0 },
+        { label: t("Type"), weight: 1.2 },
+        { label: t("Length"), weight: 1.1, align: "right" },
+        { label: t("Discharge"), weight: 1.1, align: "right" },
+        { label: t("Width"), weight: 0.9, align: "right" },
+        { label: t("Cells in State"), weight: 1.0, align: "right" }
+      ],
+      rows: geography.rivers.map(r => [
+        r.name,
+        r.type || "-",
+        getDistance(r.length),
+        `${rn(r.discharge)} m3/s`,
+        String(rn(r.width, 2)),
+        String(r.cellsInState)
+      ])
+    });
+  } else {
+    blocks.push({
+      type: "callout",
+      title: t("Rivers & Waterways"),
+      items: [t("No named rivers traverse this territory.")],
+      tone: "info"
+    });
+  }
+
+  downloadReportPdf(
+    `State - ${d.state.name} - Geography`,
+    makeReportBase(d, t("Geographical & Environmental Survey"), fullName, blocks)
+  );
 }
 
 function exportDiplomacyCsv(d: StateDossier): void {
@@ -822,34 +1716,97 @@ function exportDiplomacyPdf(d: StateDossier): void {
     return;
   }
   const fullName = d.state.fullName || d.state.name;
-  const columns: PdfColumn[] = [
-    { label: t("State"), weight: 1.8 },
-    { label: t("Form"), weight: 1.2 },
-    { label: t("Relation"), weight: 1.0 },
-    { label: t("Trade"), weight: 1.2 },
-    { label: t("Kinship"), weight: 1.1 },
-    { label: t("Population"), weight: 1.0, align: "right" },
-    { label: t("GDP"), weight: 1.0, align: "right" },
-    { label: t("Troops"), weight: 0.9, align: "right" }
+  const counts = d.diplomacy.counts;
+  const friendlyTotal = (counts.get("Ally") || 0) + (counts.get("Friendly") || 0);
+  const hostileTotal = (counts.get("Enemy") || 0) + (counts.get("Rival") || 0) + (counts.get("Suspicion") || 0);
+  const subjectTotal = (counts.get("Vassal") || 0) + (counts.get("Suzerain") || 0);
+  const unionInfo = TradeDiplomacy.getStateUnion(d.stateId);
+  const embargoes = d.diplomacy.rows.filter(r => r.tradeStatus.toLowerCase().includes("embargo")).length;
+  const pacts = d.diplomacy.rows.filter(r => r.tradeStatus && !r.tradeStatus.toLowerCase().includes("embargo")).length;
+
+  const dipSummary = t(
+    "{{- state}} maintains formal relations with {{total}} foreign states: {{friendly}} aligned (allies/friendly), {{hostile}} adversarial (rivals/enemies/suspicion), and {{subjects}} hierarchical ties. Trade policy tracks {{pacts}} active pacts and {{embargoes}} embargoes.",
+    {
+      state: fullName,
+      total: d.diplomacy.rows.length,
+      friendly: friendlyTotal,
+      hostile: hostileTotal,
+      subjects: subjectTotal,
+      pacts,
+      embargoes
+    }
+  );
+
+  const relationEntries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  const relationBars: PdfReportBar[] = relationEntries.map(([rel, count]) => ({
+    label: RELATIONS[rel]?.label || rel,
+    valueText: `${count} (${rn((count / d.diplomacy.rows.length) * 100, 1)}%)`,
+    share: (count / d.diplomacy.rows.length) * 100,
+    color: d.diplomacy.rows.find(r => r.relation === rel)?.relationColor
+  }));
+
+  const blocks: PdfReportBlock[] = [
+    { type: "narrative", title: t("Foreign Policy Summary"), text: dipSummary },
+    {
+      type: "kpis",
+      items: [
+        {
+          label: t("Foreign Powers"),
+          value: String(d.diplomacy.rows.length),
+          note: unionInfo ? `${t("Union")}: ${unionInfo.name}` : t("No Customs Union"),
+          tone: "accent"
+        },
+        {
+          label: t("Allies & Friendly"),
+          value: String(friendlyTotal),
+          note: `${counts.get("Ally") || 0} ${t("allies")}`,
+          tone: "positive"
+        },
+        {
+          label: t("Hostile & Rivals"),
+          value: String(hostileTotal),
+          note: `${counts.get("Enemy") || 0} ${t("enemies")}`,
+          tone: hostileTotal > 0 ? "negative" : "neutral"
+        },
+        {
+          label: t("Trade Pacts / Embargoes"),
+          value: `${pacts} / ${embargoes}`,
+          note: `${subjectTotal} ${t("suzerain/vassal")}`,
+          tone: "neutral"
+        }
+      ]
+    },
+    { type: "bars", title: t("Diplomatic Alignment Distribution"), items: relationBars },
+    { type: "section", title: t("Foreign Relations Register"), subtitle: `${d.diplomacy.rows.length} ${t("states")}` },
+    {
+      type: "table",
+      columns: [
+        { label: t("State"), weight: 1.8 },
+        { label: t("Form"), weight: 1.2 },
+        { label: t("Relation"), weight: 1.0 },
+        { label: t("Trade"), weight: 1.2 },
+        { label: t("Kinship"), weight: 1.1 },
+        { label: t("Population"), weight: 1.0, align: "right" },
+        { label: t("GDP"), weight: 1.0, align: "right" },
+        { label: t("Troops"), weight: 0.9, align: "right" }
+      ],
+      rows: d.diplomacy.rows.map(r => [
+        r.fullName,
+        r.form || "-",
+        RELATIONS[r.relation]?.label || r.relation,
+        r.tradeStatus || "-",
+        kinshipLabel(r.kinship),
+        si(r.population),
+        r.gdp !== null ? si(r.gdp) : "-",
+        si(r.troops)
+      ])
+    }
   ];
-  const rows = d.diplomacy.rows.map(r => [
-    r.fullName,
-    r.form || "-",
-    RELATIONS[r.relation]?.label || r.relation,
-    r.tradeStatus || "-",
-    kinshipLabel(r.kinship),
-    si(r.population),
-    r.gdp !== null ? si(r.gdp) : "-",
-    si(r.troops)
-  ]);
-  const report: PdfTableReport = {
-    title: `${t("Diplomacy Report")}: ${fullName}`,
-    subtitle: pdfSubtitle(),
-    summary: `${t("States")}: ${d.diplomacy.rows.length}`,
-    columns,
-    rows
-  };
-  downloadTablePdf(`State - ${d.state.name} - Diplomacy`, report);
+
+  downloadReportPdf(
+    `State - ${d.state.name} - Diplomacy`,
+    makeReportBase(d, t("Foreign Affairs & Diplomatic Dossier"), fullName, blocks)
+  );
 }
 
 function buildMilitaryRows(d: StateDossier, compact: boolean): (string | number)[][] {
@@ -921,23 +1878,128 @@ function exportMilitaryCsv(d: StateDossier): void {
 
 function exportMilitaryPdf(d: StateDossier): void {
   const fullName = d.state.fullName || d.state.name;
-  const columns: PdfColumn[] = [
-    { label: t("Section"), weight: 1.0 },
-    { label: t("Name"), weight: 1.6 },
-    { label: t("Type"), weight: 0.9 },
-    { label: t("Troops"), weight: 1.0, align: "right" },
-    { label: t("Share / Reg."), weight: 1.0, align: "right" },
-    { label: t("Composition"), weight: 2.2 },
-    { label: t("Location / Details"), weight: 1.8 }
+  const { military, state, totalPop } = d;
+  const money = getMoneyUnit();
+  const mobilization = totalPop > 0 ? rn((military.totalTroops / totalPop) * 100, 2) : 0;
+  const spentMil = state.economy?.spent?.military ?? 0;
+  const budgetPct = state.economy?.budget?.military ?? 0;
+  const upkeepPct = rn(military.upkeep * 100);
+
+  const milSummary = t(
+    "{{- state}} fields {{troops}} active troops ({{mob}}% mobilization) organized into {{regs}} regiments ({{land}} land, {{naval}} naval). Military allocation is {{budget}}% of state expenditures ({{spend}} {{money}}/day) at {{upkeep}}% supply readiness.",
+    {
+      state: fullName,
+      troops: si(military.totalTroops),
+      mob: mobilization,
+      regs: military.regiments.length,
+      land: military.landRegiments,
+      naval: military.navalRegiments,
+      budget: budgetPct,
+      spend: si(spentMil),
+      money,
+      upkeep: upkeepPct
+    }
+  );
+
+  const blocks: PdfReportBlock[] = [
+    { type: "narrative", title: t("Defense & Mobilization Summary"), text: milSummary },
+    {
+      type: "kpis",
+      items: [
+        {
+          label: t("Total Forces"),
+          value: si(military.totalTroops),
+          note: `${mobilization}% ${t("of population")}`,
+          tone: "accent"
+        },
+        {
+          label: t("Regiments"),
+          value: String(military.regiments.length),
+          note: `${military.landRegiments} ${t("land")} | ${military.navalRegiments} ${t("naval")}`,
+          tone: "neutral"
+        },
+        {
+          label: t("Military Budget"),
+          value: `${budgetPct}%`,
+          note: `${t("Daily spend")}: ${si(spentMil)} ${money}`,
+          tone: "neutral"
+        },
+        {
+          label: t("Upkeep Effectiveness"),
+          value: `${upkeepPct}%`,
+          note: state.economy?.fiscalCrisis ? t("Fiscal Crisis penalty active") : t("Supply readiness"),
+          tone: upkeepPct < 70 || state.economy?.fiscalCrisis ? "negative" : "positive"
+        }
+      ]
+    }
   ];
-  const report: PdfTableReport = {
-    title: `${t("Military Report")}: ${fullName}`,
-    subtitle: pdfSubtitle(),
-    summary: `${t("Forces")}: ${si(d.military.totalTroops)} | ${t("Regiments")}: ${d.military.regiments.length} | ${t("Upkeep")}: ${rn(d.military.upkeep * 100)}%`,
-    columns,
-    rows: buildMilitaryRows(d, true).map(r => r.map(v => (v === "" ? "-" : String(v))))
-  };
-  downloadTablePdf(`State - ${d.state.name} - Military`, report);
+
+  if (state.economy?.fiscalCrisis) {
+    blocks.push({
+      type: "callout",
+      title: t("Fiscal Crisis Warning"),
+      tone: "warn",
+      items: [t("Sovereign default has reduced effective military readiness and supply upkeep by 50%.")]
+    });
+  }
+
+  blocks.push({
+    type: "section",
+    title: t("Force Composition"),
+    subtitle: `${military.units.length} ${t("unit types")}`
+  });
+  if (military.units.length) {
+    blocks.push({
+      type: "bars",
+      items: military.units.map((u, idx) => ({
+        label: u.name,
+        valueText: `${si(u.troops)} (${rn(u.share, 1)}%)`,
+        share: u.share,
+        color: UNIT_CHART_COLORS[idx % UNIT_CHART_COLORS.length],
+        note: `${u.regiments} ${t("regiments")}`
+      }))
+    });
+  }
+  blocks.push({
+    type: "table",
+    columns: [
+      { label: t("Unit Type"), weight: 1.8 },
+      { label: t("Troops"), weight: 1.0, align: "right" },
+      { label: t("Share"), weight: 0.9, align: "right" },
+      { label: t("Regiments"), weight: 0.9, align: "right" }
+    ],
+    rows: military.units.map(u => [u.name, si(u.troops), `${rn(u.share, 1)}%`, String(u.regiments)]),
+    emptyText: t("No active military units")
+  });
+
+  blocks.push({
+    type: "section",
+    title: t("Order of Battle - Stationed Regiments"),
+    subtitle: `${military.regiments.length} ${t("regiments")}`
+  });
+  blocks.push({
+    type: "table",
+    columns: [
+      { label: t("Regiment"), weight: 1.6 },
+      { label: t("Type"), weight: 0.8 },
+      { label: t("Troops"), weight: 0.9, align: "right" },
+      { label: t("Composition"), weight: 2.3 },
+      { label: t("Stationed In"), weight: 1.6 }
+    ],
+    rows: military.regiments.map(({ regiment, troops, location, unitsText }) => [
+      regiment.name,
+      regiment.n ? t("Naval") : t("Land"),
+      si(troops),
+      unitsText || "-",
+      location || "-"
+    ]),
+    emptyText: t("No stationed regiments")
+  });
+
+  downloadReportPdf(
+    `State - ${d.state.name} - Military`,
+    makeReportBase(d, t("Ministry of War & Force Assessment"), fullName, blocks)
+  );
 }
 
 export function exportRegionsCsv(d: StateDossier, subtab: RegionsSubtab): void {
@@ -1080,38 +2142,106 @@ export function exportRegionsCsv(d: StateDossier, subtab: RegionsSubtab): void {
 }
 
 export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
+  const fullName = d.state.fullName || d.state.name;
+  const money = getMoneyUnit();
+  const unit = getAreaUnit();
+
   if (mode === "burgs") {
     if (!d.burgs.length) {
       tip(t("No burgs to export"), false, "warn");
       return;
     }
-    const columns: PdfColumn[] = [
-      { label: t("Burg"), weight: 1.6 },
-      { label: t("Province"), weight: 1.4 },
-      { label: t("Tier"), weight: 0.9 },
-      { label: t("Population"), weight: 1.0, align: "right" },
-      { label: t("Market"), weight: 1.3 },
-      { label: t("Industry"), weight: 2.2 },
-      { label: t("Product"), weight: 0.9, align: "right" },
-      { label: t("Prosperity"), weight: 0.9, align: "right" }
+    const totalProduct = d.burgs.reduce((sum, b) => sum + b.product, 0);
+    const prosList = d.burgs.map(b => b.prosperity).filter((p): p is number => p !== null);
+    const avgPros = prosList.length ? prosList.reduce((a, b) => a + b, 0) / prosList.length : null;
+    const topBurgs = [...d.burgs].sort((a, b) => b.population - a.population).slice(0, 6);
+    const maxBurgPop = Math.max(1, ...topBurgs.map(b => b.population));
+
+    const blocks: PdfReportBlock[] = [
+      {
+        type: "narrative",
+        title: t("Urban Network Summary"),
+        text: t(
+          "{{- state}} encompasses {{count}} chartered burgs totaling {{urban}} urban inhabitants, led by {{- top}} ({{topPop}}). Combined urban craft & trade output reaches {{prod}} {{money}} daily.",
+          {
+            state: fullName,
+            count: d.burgs.length,
+            urban: si(d.urbanPop),
+            top: topBurgs[0]?.name || "-",
+            topPop: topBurgs[0] ? si(topBurgs[0].population) : "0",
+            prod: si(totalProduct),
+            money
+          }
+        )
+      },
+      {
+        type: "kpis",
+        items: [
+          {
+            label: t("Chartered Burgs"),
+            value: String(d.burgs.length),
+            note: `${d.provinces.length} ${t("provinces")}`,
+            tone: "accent"
+          },
+          {
+            label: t("Urban Population"),
+            value: si(d.urbanPop),
+            note: d.totalPop > 0 ? `${rn((d.urbanPop / d.totalPop) * 100, 1)}% ${t("of state")}` : undefined,
+            tone: "neutral"
+          },
+          {
+            label: t("Urban Product"),
+            value: `${si(totalProduct)} ${money}`,
+            note: t("Daily craft & market margin"),
+            tone: "positive"
+          },
+          {
+            label: t("Avg Prosperity"),
+            value: fmtPct(avgPros),
+            tone: avgPros != null && avgPros >= 0.45 ? "positive" : "neutral"
+          }
+        ]
+      },
+      {
+        type: "bars",
+        title: t("Largest Burgs by Population"),
+        items: topBurgs.map(b => ({
+          label: `${b.name} (${b.provinceName || "-"})`,
+          valueText: `${si(b.population)} | ${si(b.product)} ${money}`,
+          share: (b.population / maxBurgPop) * 100,
+          color: d.state.color
+        }))
+      },
+      { type: "section", title: t("Burgs Directory"), subtitle: `${d.burgs.length} ${t("burgs")}` },
+      {
+        type: "table",
+        columns: [
+          { label: t("Burg"), weight: 1.6 },
+          { label: t("Province"), weight: 1.4 },
+          { label: t("Tier"), weight: 0.9 },
+          { label: t("Population"), weight: 1.0, align: "right" },
+          { label: t("Market"), weight: 1.3 },
+          { label: t("Industry"), weight: 2.2 },
+          { label: t("Product"), weight: 0.9, align: "right" },
+          { label: t("Prosperity"), weight: 0.9, align: "right" }
+        ],
+        rows: d.burgs.map(b => [
+          b.name,
+          b.provinceName || "-",
+          b.group || "-",
+          si(b.population),
+          b.marketName || "-",
+          b.craftedGoods.map(g => `${g.name} (${rn(g.units, 1)})`).join(", ") || "-",
+          b.product > 0 ? si(b.product) : "-",
+          fmtPct(b.prosperity)
+        ])
+      }
     ];
-    const rows = d.burgs.map(b => [
-      b.name,
-      b.provinceName || "-",
-      b.group || "-",
-      si(b.population),
-      b.marketName || "-",
-      b.craftedGoods.map(g => `${g.name} (${rn(g.units, 1)})`).join(", ") || "-",
-      b.product > 0 ? si(b.product) : "-",
-      fmtPct(b.prosperity)
-    ]);
-    downloadTablePdf(`Burgs - ${d.state.name}`, {
-      title: `${t("Burgs Report")}: ${d.state.fullName || d.state.name}`,
-      subtitle: pdfSubtitle(),
-      summary: `${t("Burgs")}: ${d.burgs.length} | ${t("Urban Population")}: ${si(d.urbanPop)}`,
-      columns,
-      rows
-    });
+
+    downloadReportPdf(
+      `Burgs - ${d.state.name}`,
+      makeReportBase(d, t("Urban Administration Report"), `${fullName} - ${t("Burgs")}`, blocks, "landscape")
+    );
     return;
   }
 
@@ -1120,11 +2250,55 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
     return;
   }
   const modeLabel = REGIONS_SUBTABS.find(s => s.id === mode)?.label() ?? t("General");
-  const unit = getAreaUnit();
-
+  const blocks: PdfReportBlock[] = [];
   let columns: PdfColumn[];
   let rows: string[][];
+
   if (mode === "economy") {
+    const provAccounts = d.provinces.map(p => ({ p, acc: Accounts.ofProvince(p.i) }));
+    const totalProvGdp = provAccounts.reduce((s, r) => s + (r.acc?.product || 0), 0);
+    const ranked = [...provAccounts].sort((a, b) => (b.acc?.product || 0) - (a.acc?.product || 0)).slice(0, 6);
+    const maxGdp = Math.max(1, ...ranked.map(r => r.acc?.product || 0));
+
+    blocks.push({
+      type: "narrative",
+      title: t("Provincial Economic Summary"),
+      text: t(
+        "Provincial accounts track {{count}} regions generating {{gdp}} {{money}} daily, led by {{- top}} ({{topGdp}} {{money}}).",
+        {
+          count: d.provinces.length,
+          gdp: si(totalProvGdp),
+          money,
+          top: ranked[0]?.p.name || "-",
+          topGdp: si(ranked[0]?.acc?.product || 0)
+        }
+      )
+    });
+    blocks.push({
+      type: "kpis",
+      items: [
+        {
+          label: t("Provinces"),
+          value: String(d.provinces.length),
+          note: `${d.burgs.length} ${t("burgs")}`,
+          tone: "accent"
+        },
+        { label: t("Provincial GDP"), value: `${si(totalProvGdp)} ${money}`, tone: "positive" },
+        { label: t("State Prosperity"), value: fmtPct(d.accounts?.prosperity), tone: "neutral" },
+        { label: t("State Stability"), value: fmtPct(d.stability), tone: "neutral" }
+      ]
+    });
+    blocks.push({
+      type: "bars",
+      title: t("Top Provinces by Daily GDP"),
+      items: ranked.map(({ p, acc }) => ({
+        label: p.name,
+        valueText: `${si(acc?.product || 0)} ${money}`,
+        share: ((acc?.product || 0) / maxGdp) * 100,
+        color: p.color
+      }))
+    });
+
     columns = [
       { label: t("Province"), weight: 2 },
       { label: t("Population"), weight: 1.1, align: "right" },
@@ -1136,8 +2310,7 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
       { label: t("Prosperity"), weight: 1, align: "right" },
       { label: t("Stability"), weight: 1, align: "right" }
     ];
-    rows = d.provinces.map(p => {
-      const acc = Accounts.ofProvince(p.i);
+    rows = provAccounts.map(({ p, acc }) => {
       const stab = Stability.getProvince(p.i)?.stability ?? null;
       return [
         p.name,
@@ -1152,6 +2325,50 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
       ];
     });
   } else if (mode === "goods") {
+    const summaries = d.provinces.map(p => ({ p, summary: collectProvinceGoodSummary(p, d.provinceCellGoods) }));
+    const totalOut = summaries.reduce((s, r) => s + r.summary.totalValue, 0);
+    const ranked = [...summaries].sort((a, b) => b.summary.totalValue - a.summary.totalValue).slice(0, 6);
+    const maxVal = Math.max(1, ...ranked.map(r => r.summary.totalValue));
+
+    blocks.push({
+      type: "narrative",
+      title: t("Provincial Output Summary"),
+      text: t(
+        "Regional production spans {{types}} distinct state goods totaling {{val}} {{money}} across {{count}} provinces, led by {{- top}}.",
+        {
+          types: d.stateGoods.length,
+          val: si(totalOut),
+          money,
+          count: d.provinces.length,
+          top: ranked[0]?.p.name || "-"
+        }
+      )
+    });
+    blocks.push({
+      type: "kpis",
+      items: [
+        { label: t("Provinces"), value: String(d.provinces.length), tone: "accent" },
+        { label: t("Goods Produced"), value: String(d.stateGoods.length), tone: "neutral" },
+        { label: t("Gross Output Value"), value: `${si(totalOut)} ${money}`, tone: "positive" },
+        {
+          label: t("Top Producer"),
+          value: ranked[0]?.p.name || "-",
+          note: ranked[0] ? `${si(ranked[0].summary.totalValue)} ${money}` : undefined,
+          tone: "neutral"
+        }
+      ]
+    });
+    blocks.push({
+      type: "bars",
+      title: t("Top Provinces by Commodity Output Value"),
+      items: ranked.map(({ p, summary }) => ({
+        label: p.name,
+        valueText: `${si(summary.totalValue)} ${money} (${summary.items.length} ${t("goods")})`,
+        share: (summary.totalValue / maxVal) * 100,
+        color: p.color
+      }))
+    });
+
     columns = [
       { label: t("Province"), weight: 1.8 },
       { label: t("Burgs"), weight: 0.7, align: "right" },
@@ -1159,17 +2376,62 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
       { label: t("Output"), weight: 1.1, align: "right" },
       { label: t("All Goods"), weight: 4.5 }
     ];
-    rows = d.provinces.map(p => {
-      const summary = collectProvinceGoodSummary(p, d.provinceCellGoods);
-      return [
-        p.name,
-        String(getProvinceMetrics(d, p).burgsCount),
-        String(summary.items.length),
-        summary.totalValue > 0 ? si(summary.totalValue) : "-",
-        summary.items.map(i => `${i.name} ${rn(i.units, 1)} (${si(i.value)})`).join(", ") || "-"
-      ];
-    });
+    rows = summaries.map(({ p, summary }) => [
+      p.name,
+      String(getProvinceMetrics(d, p).burgsCount),
+      String(summary.items.length),
+      summary.totalValue > 0 ? si(summary.totalValue) : "-",
+      summary.items.map(i => `${i.name} ${rn(i.units, 1)} (${si(i.value)})`).join(", ") || "-"
+    ]);
   } else if (mode === "trade") {
+    const provTrades = d.provinces.map(p => ({ p, tr: Accounts.getProvinceTrade(p.i) }));
+    const totalExp = provTrades.reduce((s, r) => s + (r.tr?.exports || 0), 0);
+    const totalImp = provTrades.reduce((s, r) => s + (r.tr?.imports || 0), 0);
+    const ranked = [...provTrades]
+      .sort((a, b) => (b.tr ? b.tr.exports + b.tr.imports : 0) - (a.tr ? a.tr.exports + a.tr.imports : 0))
+      .slice(0, 6);
+    const maxVol = Math.max(1, ...ranked.map(r => (r.tr ? r.tr.exports + r.tr.imports : 0)));
+
+    blocks.push({
+      type: "narrative",
+      title: t("Provincial Trade Summary"),
+      text: t(
+        "Combined provincial trade totals {{exp}} {{money}} exports and {{imp}} {{money}} imports (aggregate balance {{bal}} {{money}}).",
+        {
+          exp: si(totalExp),
+          imp: si(totalImp),
+          bal: fmtSigned(totalExp - totalImp),
+          money
+        }
+      )
+    });
+    blocks.push({
+      type: "kpis",
+      items: [
+        { label: t("Provinces"), value: String(d.provinces.length), tone: "accent" },
+        { label: t("Provincial Exports"), value: `${si(totalExp)} ${money}`, tone: "positive" },
+        { label: t("Provincial Imports"), value: `${si(totalImp)} ${money}`, tone: "neutral" },
+        {
+          label: t("Aggregate Balance"),
+          value: `${fmtSigned(totalExp - totalImp)} ${money}`,
+          tone: totalExp >= totalImp ? "positive" : "negative"
+        }
+      ]
+    });
+    blocks.push({
+      type: "bars",
+      title: t("Top Provinces by Trade Volume"),
+      items: ranked.map(({ p, tr }) => {
+        const vol = tr ? tr.exports + tr.imports : 0;
+        return {
+          label: p.name,
+          valueText: `${si(vol)} ${money} (${fmtSigned(tr ? tr.exports - tr.imports : 0)})`,
+          share: (vol / maxVol) * 100,
+          color: p.color
+        };
+      })
+    });
+
     columns = [
       { label: t("Province"), weight: 1.8 },
       { label: t("Exports"), weight: 1.1, align: "right" },
@@ -1177,8 +2439,7 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
       { label: t("Balance"), weight: 1.2, align: "right" },
       { label: t("Partners"), weight: 3.5 }
     ];
-    rows = d.provinces.map(p => {
-      const tr = Accounts.getProvinceTrade(p.i);
+    rows = provTrades.map(({ p, tr }) => {
       const partners = tr?.partners.size
         ? Array.from(tr.partners.entries())
             .slice(0, 4)
@@ -1197,6 +2458,45 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
       ];
     });
   } else {
+    const provMetrics = d.provinces.map(p => ({ p, m: getProvinceMetrics(d, p) }));
+    const ranked = [...provMetrics].sort((a, b) => b.m.population - a.m.population).slice(0, 6);
+    const maxPop = Math.max(1, ...ranked.map(r => r.m.population));
+
+    blocks.push({
+      type: "narrative",
+      title: t("Provincial Administration Summary"),
+      text: t(
+        "{{- state}} is divided into {{count}} provinces encompassing {{area}} {{unit}} and {{pop}} residents across {{burgs}} burgs.",
+        {
+          state: fullName,
+          count: d.provinces.length,
+          area: si(d.totalArea),
+          unit,
+          pop: si(d.totalPop),
+          burgs: d.burgs.length
+        }
+      )
+    });
+    blocks.push({
+      type: "kpis",
+      items: [
+        { label: t("Provinces"), value: String(d.provinces.length), tone: "accent" },
+        { label: t("Total Population"), value: si(d.totalPop), tone: "neutral" },
+        { label: t("Total Area"), value: `${si(d.totalArea)} ${unit}`, tone: "neutral" },
+        { label: t("Chartered Burgs"), value: String(d.burgs.length), tone: "neutral" }
+      ]
+    });
+    blocks.push({
+      type: "bars",
+      title: t("Most Populous Provinces"),
+      items: ranked.map(({ p, m }) => ({
+        label: p.name,
+        valueText: `${si(m.population)} (${m.burgsCount} ${t("burgs")})`,
+        share: (m.population / maxPop) * 100,
+        color: p.color
+      }))
+    });
+
     columns = [
       { label: t("Province"), weight: 2 },
       { label: t("Form"), weight: 1.5 },
@@ -1206,27 +2506,28 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
       { label: t("Population"), weight: 1.3, align: "right" },
       { label: t("Prosperity"), weight: 1, align: "right" }
     ];
-    rows = d.provinces.map(p => {
-      const m = getProvinceMetrics(d, p);
-      return [
-        p.name,
-        p.formName || "-",
-        p.burg ? pack.burgs?.[p.burg]?.name || "-" : "-",
-        String(m.burgsCount),
-        si(m.area),
-        si(m.population),
-        fmtPct(Accounts.ofProvince(p.i)?.prosperity)
-      ];
-    });
+    rows = provMetrics.map(({ p, m }) => [
+      p.name,
+      p.formName || "-",
+      p.burg ? pack.burgs?.[p.burg]?.name || "-" : "-",
+      String(m.burgsCount),
+      si(m.area),
+      si(m.population),
+      fmtPct(Accounts.ofProvince(p.i)?.prosperity)
+    ]);
   }
 
-  downloadTablePdf(`Provinces - ${d.state.name} - ${modeLabel}`, {
-    title: `${t("Provinces Report")}: ${d.state.fullName || d.state.name} - ${modeLabel}`,
-    subtitle: pdfSubtitle(),
-    summary: `${t("Provinces")}: ${d.provinces.length} | ${t("Population")}: ${si(d.totalPop)}`,
-    columns,
-    rows
+  blocks.push({
+    type: "section",
+    title: `${t("Provincial Register")} - ${modeLabel}`,
+    subtitle: `${d.provinces.length} ${t("provinces")}`
   });
+  blocks.push({ type: "table", columns, rows });
+
+  downloadReportPdf(
+    `Provinces - ${d.state.name} - ${modeLabel}`,
+    makeReportBase(d, t("Provincial Administration Report"), `${fullName} - ${modeLabel}`, blocks, "landscape")
+  );
 }
 
 export function exportStateTabCsv(d: StateDossier, tab: StateOverviewTab, regionsSubtab: RegionsSubtab): void {

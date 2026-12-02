@@ -16,7 +16,8 @@ export const STABILITY_PARTS = [
   "corruption",
   "burden",
   "inequality",
-  "affordability"
+  "affordability",
+  "fiscal"
 ] as const;
 export type StabilityPart = (typeof STABILITY_PARTS)[number];
 type StateStability = { stability: number; parts: Record<StabilityPart, number> };
@@ -87,7 +88,11 @@ class StabilityModule {
       affordability: strata
         ? -AFFORDABILITY *
           minmax((AFFORDABILITY_THRESHOLD - strata.stapleAffordability) / AFFORDABILITY_THRESHOLD, 0, 1)
-        : 0
+        : 0,
+      fiscal: -Math.min(
+        0.22,
+        (state.economy.fiscalCrisis ? 0.14 : 0) + minmax((state.economy.inflation || 0) * 0.25, 0, 0.12)
+      )
     };
 
     return Corruption.getProvinces(stateId).map(province => {

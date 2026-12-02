@@ -4,7 +4,7 @@ import { noExpenses } from "@/data/expenses";
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Development } from "@/model/society/development-generator";
-import type { DealKind, Good, Market, Transaction } from "@/types/economy";
+import type { DealKind, Good, Market, MarketCarryOver, Transaction } from "@/types/economy";
 import { log } from "@/utils/logger";
 import { rn } from "@/utils/number-utils";
 import { DEAL_KINDS } from "./deals";
@@ -19,6 +19,7 @@ import {
   WANT_LIMITS,
   WEALTH_WANTS
 } from "./demand";
+import { EconomicShocks } from "./economic-shocks";
 import { EconomyDebug } from "./economy-debug";
 import { Goods } from "./goods-generator";
 import { Infrastructure } from "./infrastructure";
@@ -204,7 +205,7 @@ export class ProductionModule {
     Pack.markChanged();
   }
 
-  produce() {
+  produce(opts?: { carryOver?: MarketCarryOver }) {
     Output.forgetZones(); // rebuild lookup to reflect any in-place zone edits
     // licenses first: the margin rate follows them
     for (const market of pack.markets) {
@@ -214,8 +215,8 @@ export class ProductionModule {
     Trade.billLicenses();
 
     const rural = Output.getRural();
-    Trade.collectRuralProduction(rural);
-    Trade.initializeMarketPrices();
+    Trade.collectRuralProduction(rural, opts?.carryOver);
+    Trade.initializeMarketPrices(opts?.carryOver);
     Trade.measureRoutes();
     const recording = EconomyDebug.start();
 
@@ -316,7 +317,8 @@ export class ProductionModule {
 
   getWorkers(burg: Burg): number {
     if (burg.flying) return 0; // skyburgs consume through their ground port, without ground production
-    return Math.min(rn((burg.population || 0) * WORKFORCE_SHARE, 2), MAX_WORKERS);
+    const shockMult = EconomicShocks.getBurgWorkforceMultiplier(burg);
+    return Math.min(rn((burg.population || 0) * WORKFORCE_SHARE * shockMult, 2), MAX_WORKERS);
   }
 
   private createBurgDay(index: ProductionIndex, burg: Burg, market: Market, recording = false): BurgDay {

@@ -1,6 +1,6 @@
 Fantasy Map Generator gives every map a working economy. The countryside produces raw goods, burgs turn them into manufactured goods, markets set prices, traders carry goods along roads and sea lanes, and states tax it all. This page explains how it works and how to shape it for your world.
 
-The economy is a **snapshot of one typical day**, not a running simulation. Every amount is per day: what the land yields, what burgs make, what their people buy, what changes hands, and the money burgs and states end the day with. Numbers change only when you regenerate the economy, never over time.
+The economy models **one typical day** by default, while an optional **Multi-Cycle Simulation** (`Simulate Month`, `Simulate Year`, `Simulate 5 Years`) lets your world evolve over time with persistent stockpiles, price momentum, cumulative treasury reserves, sovereign debt, inflation, and regional economic shocks. Instant daily recalculation handles day-to-day edits immediately, while multi-cycle simulation reveals long-term economic winners and crises.
 
 # The economy in brief
 
@@ -148,7 +148,7 @@ What each expense achieves depends on how much it actually spent against what a 
 
 - **Four Social Strata**: State, province, and burg overviews break society down into **Rural Peasantry**, **Urban Laborers & Artisans**, **Merchants & Burghers**, and **Elites & Nobility**, computing class incomes, scaled headcounts, weighted **Gini inequality**, elite-to-peasant wage ratio, banking liquidity, and **Staple Affordability** (counting rural retained subsistence alongside market-door food prices, margin, sales tax, and actual poll tax paid).
 - **Tiered Production & Resource Discovery**: As local development advances, rural farming steps up from **Subsistence** to **Iron Tools** and **Mechanized** farming when regional markets stock `Tools` or `Coal`, urban burgs unlock higher **Production Methods** (including watermill river bonuses and steam factories), and dormant mineral deposits (`Saltpeter`, `Coal`, `Oil`) activate once a cell crosses their discovery threshold.
-- **Full-Tab CSV & PDF Exports**: Every tab of a state's **State Information** dialog (`Main`, `Demographics`, `Economic`, `Regions` including `Burgs`, `Geographical`, `Diplomacy`, and `Military`) includes **CSV** and **PDF Report** export buttons.
+- **Full-Tab CSV & Structured State Report PDF Exports**: Every tab of a state's **State Information** dialog (`Main`, `Demographics`, `Economic`, `Regions` including `Burgs`, `Geographical`, `Diplomacy`, and `Military`) includes **CSV** export and a publication-style **PDF State Report** featuring state-accent mastheads, executive narrative summaries, KPI cards, proportional bars, vector sparklines, callouts, and paginated tables.
 
 # Reading a burg's Economy Overview
 
@@ -207,6 +207,17 @@ Open **Trade Blocs** (`TradeDiplomacyOverview`) from any state's **State Informa
 - **Trade Pacts & Sanctions**: negotiate bilateral **Free Trade**, **Preferential**, or **Sanctions** agreements, alongside diplomatic embargoes and state **Transit Tolls** (`0%–25%`). Sanctions and embargoes block third-party trade routes from transiting hostile states.
 - **Strategic Chokepoints**: inspect ranked **Maritime Straits**, **Mountain Passes**, **River Crossings**, **Port Hubs**, and **Border Gates** carrying the highest daily trade volume and transit toll revenue, with **Locate** buttons to jump to them on the map.
 - **Trade Dependency**: evaluate each state's `0–100` **Trade Dependency Index** (`Autarkic`, `Balanced`, `Exposed`, `Dependent`) from Trade/GDP exposure, bilateral partner concentration (HHI), and reliance (`>= 25%` imported) on critical **food**, **military**, **construction**, and **utilities** goods, plus per-partner **Leverage Scores**. Also summarized inside the **Economic** tab of each state's **State Information** popup.
+
+# Multi-cycle simulation, debt, inflation & world shocks
+
+Open **Simulation & Shocks** from **Tools**, the economy strip, or any state's **State Information** popup (`Economic` tab) to advance the world across months and years:
+
+- **Time-Stepped Simulation**: Step forward with **Simulate Month**, **Simulate Year** (quarterly steps), or **Simulate 5 Years**, or **Reset** fiscal history back to Cycle #0 while preserving map geography and policies.
+- **Persistent Stockpiles & Price Momentum**: Between cycles, regional markets retain `25%` of unsold stock and blend prices gradually so harvests, embargoes, and blockades ripple across markets instead of resetting overnight.
+- **Treasury Reserves, Debt & Global Banking Hubs**: Daily surpluses build a state's **Treasury Reserve**, while deficits borrow from domestic **Merchant Guilds** or low-corruption, cash-rich foreign **Banking Hubs** (which earn interest income from debtors). Borrowing past the sovereign debt ceiling triggers a **Fiscal Crisis**, reducing stability and military readiness until debt is brought down.
+- **Minting & Inflation**: Adjust coin **Minting / Debasement** (`0%–50%`) in **Taxes & Budget** (`StateBudgetEditor`) to plug short-term deficits, or watch AI states resort to emergency minting under sustained fiscal pressure. Rising **Inflation** erodes real wages, prosperity, and export competitiveness.
+- **History Sparklines**: Each cycle records snapshots of `GDP`, `Treasury Reserve`, `Trade Balance`, `Inflation`, and `Prosperity` (up to 24 cycles), displayed as inline SVG sparklines in **State Information** and **World Trends**.
+- **Economic Shocks & World Events**: Enable **Auto-roll Shocks** (on by default) or trigger regional events manually: **Harvest Blight**, **Bumper Harvest**, **Mineral Rush**, **Maritime Piracy** (suppressed when patrol naval regiments guard the sea zone), **Trade Fair**, and **Plague / Guild Strike**.
 
 # Shaping the economy for your world
 

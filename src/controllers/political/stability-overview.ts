@@ -64,7 +64,8 @@ function renderParts(stateId: number): string {
     corruption: t("Corruption"),
     burden: t("Tax burden"),
     inequality: t("Inequality"),
-    affordability: t("Staple stress")
+    affordability: t("Staple stress"),
+    fiscal: t("Fiscal crisis & inflation")
   };
   const signed = (value: number) => `${value >= 0 ? "+" : "−"}${rn(Math.abs(value) * 100)}`;
   const rows = STABILITY_PARTS.map(part => {

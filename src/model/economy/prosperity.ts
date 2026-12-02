@@ -1,5 +1,6 @@
 import { Pack } from "@/model/graph/pack-generator";
 import type { Good } from "@/types/economy";
+import { rn } from "@/utils/number-utils";
 import { Corruption, type ProvinceCorruption } from "./corruption";
 import { DEAL_KINDS } from "./deals";
 import { DEMAND_PRIORITY, DEMAND_TARGET_FACTORS, getNeedsCost } from "./demand";
@@ -102,15 +103,15 @@ class ProsperityModule {
     for (const burg of pack.burgs) {
       if (!burg.i || burg.removed || !burg.population || !pack.cells.market[burg.cell]) continue;
       const goods = this.consumed.get(burg.i) ?? [];
-      this.burgs.set(
-        burg.i,
-        this.measure({
-          people: burg.population,
-          goods,
-          needsCost,
-          infrastructure: infrastructure(burg.cell)
-        })
-      );
+      const living = this.measure({
+        people: burg.population,
+        goods,
+        needsCost,
+        infrastructure: infrastructure(burg.cell)
+      });
+      const infl = pack.states?.[burg.state || 0]?.economy?.inflation || 0;
+      if (infl > 0) living.prosperity = rn(living.prosperity * Math.max(0.55, 1 - infl * 0.45), 4);
+      this.burgs.set(burg.i, living);
     }
   }
 
@@ -161,6 +162,8 @@ class ProsperityModule {
           comfortTop: RURAL_COMFORT_TOP,
           varietyTop: RURAL_VARIETY_TOP
         });
+        const infl = pack.states?.[pack.cells.state[cellId]]?.economy?.inflation || 0;
+        if (infl > 0) living.prosperity = rn(living.prosperity * Math.max(0.55, 1 - infl * 0.45), 4);
         this.rural.set(cellId, { people, earned: market.rural.earned * share, bought, goods, living });
       }
     }

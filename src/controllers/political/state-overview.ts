@@ -14,10 +14,12 @@ import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints
 import { Corruption } from "@/model/economy/corruption";
 import { DEAL_KINDS, Deals } from "@/model/economy/deals";
 import { SOCIAL_STRATA_IDS } from "@/model/economy/demand";
+import { EconomicShocks, SHOCK_CATALOG } from "@/model/economy/economic-shocks";
 import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
 import { PROSPERITY_LEVELS, Prosperity } from "@/model/economy/prosperity";
+import { EconomySimulation } from "@/model/economy/simulation";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
@@ -43,6 +45,7 @@ import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
 import { Dialog } from "@/ui/dialog/dialog";
+import { refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { dialogState } from "@/ui/dialog/state";
 import { budgetBackground, EconomyTerms, prosperityColor, tone } from "@/ui/economy-view";
 import { zoomTo } from "@/ui/map/zoom";
@@ -616,6 +619,29 @@ function onClick(event: MouseEvent): void {
     );
   if (action === "openMilitaryOverview") return void Controllers.MilitaryOverview.open();
   if (action === "openBudgetEditor") return void Controllers.StateBudgetEditor.open(stateId, () => refresh());
+  if (action === "openEconomySimulation") return void Controllers.EconomySimulation.open(stateId);
+  if (action === "simulateMonth") {
+    const res = EconomySimulation.simulateMonth();
+    refreshEditors();
+    tip(
+      t("Simulated 1 month") + (res.spawnedShocks.length ? ` · ${res.spawnedShocks[0].label}` : ""),
+      false,
+      "success",
+      2500
+    );
+    return;
+  }
+  if (action === "simulateYear") {
+    const res = EconomySimulation.simulateYear();
+    refreshEditors();
+    tip(
+      t("Simulated 1 year") + (res.spawnedShocks.length ? ` · ${res.spawnedShocks.length} ${t("shock(s)")}` : ""),
+      false,
+      "success",
+      2500
+    );
+    return;
+  }
   if (action === "openEconomyOverview") return void Controllers.EconomyOverview.open("state", stateId);
   if (action === "openProvinceEconomy" && id) return void Controllers.EconomyOverview.open("province", id);
   if (action === "openMarket" && id) return void Controllers.MarketOverview.open(id);
@@ -1540,6 +1566,25 @@ function rowFilterAttrs(scope: string, terms: string, relation?: string): string
   return `data-search="${escapeHtml(hay)}"${relAttr}${hidden ? " hidden" : ""}`;
 }
 
+function renderSparkline(label: string, values: number[], color: string, latestText: string): string {
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const points = values
+    .map((v, i) => {
+      const x = values.length > 1 ? (i / (values.length - 1)) * 136 + 2 : 70;
+      const y = 30 - ((v - min) / span) * 24;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return `<div class="so-spark-card">
+    <div class="so-spark-head"><span>${escapeHtml(label)}</span><b>${latestText}</b></div>
+    <svg class="so-sparkline" viewBox="0 0 140 34" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(label)}">
+      <polyline fill="none" stroke="${escapeHtml(color)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${points}" />
+    </svg>
+  </div>`;
+}
+
 function renderMainTab(d: StateDossier): string {
   const { state, stateId } = d;
   const capital = state.capital ? pack.burgs?.[state.capital] : undefined;
@@ -1929,6 +1974,7 @@ function renderEconomicTab(d: StateDossier): string {
         : `<div class="so-notice">${EconomyTerms.noData()}</div>`
     }
     ${accounts?.strata ? renderSocialStrataPanel(stateId, accounts.strata, d.avgDevelopment) : ""}
+    ${renderReserveDebtAndShocksPanel(d)}
 
     <div class="so-panel">
       <div class="so-section-head">
@@ -2165,6 +2211,104 @@ function renderEconomicTab(d: StateDossier): string {
           </div>`
         : ""
     }`;
+}
+
+function renderReserveDebtAndShocksPanel(d: StateDossier): string {
+  const { state, stateId, accounts } = d;
+  const econ = state.economy;
+  const reserve = econ?.treasuryReserve ?? 0;
+  const debt = econ?.debt ?? 0;
+  const gdp = accounts?.product || 0;
+  const annualGdp = Math.max(gdp * 12, 10);
+  const debtRatioPct = rn((debt / annualGdp) * 100, 1);
+  const ratePct = rn(
+    (econ?.interestRate ?? EconomySimulation.computeBorrowingRate(stateId, debt / annualGdp)) * 100,
+    1
+  );
+  const inflPct = rn((econ?.inflation || 0) * 100, 1);
+  const mintPct = Math.round((econ?.mintingRate || 0) * 100);
+  const earned = econ?.interestEarned || 0;
+  const lenderLabel =
+    debt > 0
+      ? econ?.lenderStateId
+        ? pack.states?.[econ.lenderStateId]?.name || t("Foreign Hub")
+        : t("Domestic Guilds")
+      : t("Debt-free");
+  const shocks = EconomicShocks.getForState(stateId);
+  const history = econ?.history ?? [];
+
+  const sparklinesHtml =
+    history.length >= 2
+      ? `<div class="so-spark-grid">
+          ${renderSparkline(
+            t("GDP"),
+            history.map(h => h.gdp),
+            "#4a7ac0",
+            formatPrice(history[history.length - 1].gdp)
+          )}
+          ${renderSparkline(
+            t("Treasury Reserve"),
+            history.map(h => h.treasuryReserve),
+            "#3d7a3d",
+            formatPrice(history[history.length - 1].treasuryReserve)
+          )}
+          ${renderSparkline(
+            t("Trade Balance"),
+            history.map(h => h.tradeBalance),
+            "#8a5ab5",
+            formatPrice(history[history.length - 1].tradeBalance)
+          )}
+          ${renderSparkline(
+            t("Inflation"),
+            history.map(h => h.inflation * 100),
+            "#c97b36",
+            `${rn(history[history.length - 1].inflation * 100, 1)}%`
+          )}
+          ${renderSparkline(
+            t("Prosperity"),
+            history.map(h => h.prosperity),
+            "#2d8a8a",
+            `${rn(history[history.length - 1].prosperity, 1)}%`
+          )}
+        </div>`
+      : "";
+
+  const shocksHtml = shocks.length
+    ? `<div class="so-tags" style="margin-top: 0.45em">
+        <b>${t("Active Economic Shocks")}:</b>
+        ${shocks
+          .map(
+            s =>
+              `<span class="so-badge ${s.type === "bumperHarvest" || s.type === "tradeFair" ? "accent" : "warn"}" data-tip="${escapeHtml(SHOCK_CATALOG[s.type]?.summary() || "")}">${SHOCK_CATALOG[s.type]?.icon || ""} ${escapeHtml(s.label)} · ${s.remainingCycles}m</span>`
+          )
+          .join("")}
+      </div>`
+    : "";
+
+  return /* html */ `
+    <div class="so-panel">
+      <div class="so-section-head">
+        <h4>${t("Treasury Reserves, Debt & Monetary Health")}</h4>
+        <div class="so-export-group">
+          ${econ?.fiscalCrisis ? `<span class="so-badge warn">${t("Fiscal Crisis / Default")}</span>` : ""}
+          <button type="button" data-action="simulateMonth" data-tip="${t("Advance simulation by 1 month")}">${t("Simulate Month")}</button>
+          <button type="button" data-action="simulateYear" data-tip="${t("Advance simulation by 1 year (4 cycles)")}">${t("Simulate Year")}</button>
+          <button type="button" data-action="openEconomySimulation" class="icon-chart-bar">${t("Simulation & Shocks")}</button>
+        </div>
+      </div>
+      <div class="so-policy-grid">
+        <div>
+          <div class="so-kv"><span>${t("Treasury Reserve")}</span><b class="positive">${formatPrice(reserve)}</b></div>
+          <div class="so-kv"><span>${t("Sovereign Debt")} (${escapeHtml(lenderLabel)})</span><b class="${debt > 0 ? "negative" : ""}">${formatPrice(debt)} (${debtRatioPct}% GDP · ${ratePct}%)</b></div>
+        </div>
+        <div>
+          <div class="so-kv"><span>${t("Minting / Inflation")}</span><b class="${inflPct >= 10 ? "negative" : ""}">${mintPct}% ${t("mint")} · ${inflPct}% ${t("inflation")}</b></div>
+          <div class="so-kv"><span>${earned > 0 ? t("Banking Hub Interest") : t("Interest Paid (Cycle)")}</span><b>${formatPrice(earned > 0 ? earned : econ?.interestPaid || 0)}</b></div>
+        </div>
+      </div>
+      ${sparklinesHtml}
+      ${shocksHtml}
+    </div>`;
 }
 
 function renderSocialStrataPanel(stateId: number, strata: StrataSummary, avgDevelopment?: number | null): string {
@@ -2853,6 +2997,11 @@ function renderStyle(): string {
     #${dialogId} .so-rel-badge { display: inline-block; padding: 0.14em 0.58em; border-radius: 999px; border: 1px solid transparent; font-size: 0.85em; font-weight: 600; letter-spacing: 0.01em; }
     #${dialogId} .so-badge { display: inline-block; padding: 0.05em 0.35em; font-size: 0.78em; border-radius: 3px; background: var(--ui-surface-subtle, #eaeaea); color: var(--ui-text, inherit); }
     #${dialogId} .so-badge.accent { background: #dcebfa; color: #1b4d7e; }
+    #${dialogId} .so-badge.warn { background: #f8d7da; color: #842029; }
+    #${dialogId} .so-spark-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5em, 1fr)); gap: 0.45em; margin-top: 0.5em; }
+    #${dialogId} .so-spark-card { border: 1px solid var(--ui-border, #d5d5d5); border-radius: 4px; padding: 0.35em 0.45em; background: var(--ui-surface-subtle, rgba(128,128,128,0.05)); }
+    #${dialogId} .so-spark-head { display: flex; justify-content: space-between; font-size: 0.8em; gap: 0.3em; margin-bottom: 0.15em; }
+    #${dialogId} .so-sparkline { width: 100%; height: 32px; display: block; }
     #${dialogId} .so-link-btn { background: none; border: none; padding: 0; color: inherit; cursor: pointer; text-decoration: underline dotted; font: inherit; text-align: left; }
     #${dialogId} .so-link-btn:hover { color: var(--header); }
     #${dialogId} .so-mini-btn { padding: 0.1em 0.3em; font-size: 0.82em; cursor: pointer; }

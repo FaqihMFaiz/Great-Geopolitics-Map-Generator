@@ -31,6 +31,7 @@ import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
 import { Tags } from "@/model/tags";
+import type { EconomicShock, EconomicShockLogEntry, StateEconomySnapshot } from "@/types/economy";
 import type { Emblem } from "@/types/emblems";
 import { getMixedColor, getRandomColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
@@ -87,6 +88,8 @@ export interface State {
 /** Expenses in whole percents of taxes, may sum past 100; corruption: percent officials pocket */
 export type StateBudget = Record<Expense | "corruption", number>;
 
+export const MAX_MINTING_RATE = 0.5;
+
 /** A state's taxes, fees, tariffs, budget and treasury; all zero for the neutral lands */
 export interface StateFinance {
   salesTax: number;
@@ -108,6 +111,22 @@ export interface StateFinance {
   tradePacts?: Record<number, TradePactType>; // bilateral partner state id -> trade pact
   transitToll?: number; // share (0–0.25) levied on third-party transit trade
   unions?: Record<string, CustomsUnion>; // map-wide customs unions, stored on state 0
+  treasuryReserve?: number; // accumulated fiscal reserve across simulation cycles
+  debt?: number; // accumulated sovereign debt
+  interestRate?: number; // annual borrowing rate
+  interestPaid?: number; // interest paid last cycle
+  interestEarned?: number; // interest earned as a banking hub last cycle
+  lenderStateId?: number; // 0 = domestic merchant guilds, >0 = foreign banking hub state id
+  fiscalCrisis?: boolean; // true when debt exceeds DEBT_CEILING_RATIO of annual GDP
+  mintingRate?: number; // coin debasement / minting rate (0..MAX_MINTING_RATE)
+  manualMinting?: boolean; // true once player sets minting explicitly
+  inflation?: number; // accumulated domestic inflation (0..1)
+  history?: StateEconomySnapshot[]; // recent simulation snapshots
+  simCycle?: number; // map-wide simulation clock on state 0
+  simMonths?: number; // map-wide elapsed months on state 0
+  shocks?: EconomicShock[]; // active economic shocks on state 0
+  shockLog?: EconomicShockLogEntry[]; // recent shock log entries on state 0
+  autoShocks?: boolean; // roll random shocks during multi-cycle simulation on state 0
 }
 
 /** Anarchies levy nothing, like the neutral lands */
@@ -1785,6 +1804,15 @@ class StatesModule {
       throw new Error(`The transit toll must be a number from 0 to ${MAX_TRANSIT_TOLL}`);
     state.economy.transitToll = rn(toll, 4);
     TradeDiplomacy.revision++;
+  }
+
+  /** Set currency minting/debasement rate (0 to MAX_MINTING_RATE) */
+  setMintingRate(stateId: number, rate: number): void {
+    const state = this.ruled(stateId);
+    const clamped = Number.isFinite(rate) ? minmax(rate, 0, MAX_MINTING_RATE) : 0;
+    state.economy.mintingRate = rn(clamped, 4);
+    state.economy.manualMinting = true;
+    Pack.markChanged();
   }
 
   /** Set the percent of each expense officials pocket, 0–100; takes effect when production is regenerated */

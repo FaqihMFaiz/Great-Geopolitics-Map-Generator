@@ -32,6 +32,59 @@ export type StrataSummary = {
   strata: Record<SocialStratumId, StratumAccount>;
 };
 
+export type StateEconomySnapshot = {
+  cycle: number;
+  gdp: number;
+  treasuryReserve: number;
+  debt: number;
+  tradeBalance: number;
+  inflation: number;
+  prosperity: number;
+};
+
+export type EconomicShockType =
+  | "harvestBlight"
+  | "bumperHarvest"
+  | "mineralRush"
+  | "maritimePiracy"
+  | "tradeFair"
+  | "plagueStrike";
+
+export type EconomicShock = {
+  id: string;
+  type: EconomicShockType;
+  label: string;
+  severity: number;
+  remainingCycles: number;
+  startedCycle: number;
+  stateId?: number;
+  marketId?: number;
+  biomeId?: number;
+  goodId?: number;
+  burgId?: number;
+  waterFeatureId?: number;
+};
+
+export type EconomicShockLogEntry = {
+  cycle: number;
+  type: EconomicShockType;
+  label: string;
+  detail: string;
+};
+
+export type BankingHubRank = {
+  stateId: number;
+  stateName: string;
+  color: string;
+  score: number;
+  bankingLiquidity: number;
+  interestEarned: number;
+  debtorCount: number;
+  debtorStates: number[];
+};
+
+export type MarketCarryOver = Map<number, Record<number, { stock: number; price: number }>>;
+
 export interface Good {
   i: number;
 

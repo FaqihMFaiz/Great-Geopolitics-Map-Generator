@@ -26,6 +26,7 @@ import { StateOrders } from "@/model/economy/state-orders";
 import { MAX_TRANSIT_TOLL, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Military } from "@/model/political/military-generator";
 import {
+  MAX_MINTING_RATE,
   type State,
   type StateBudget,
   type StateFinance,
@@ -96,6 +97,7 @@ let edit: {
   doctrine: EconomicDoctrineId | undefined;
   budget: StateBudget;
   subsidies: StateSubsidies;
+  mintingRate: number;
   rules: TariffRule[];
   adjustments: StateFinance["adjustments"];
   collected: number; // the taxes collected in the last run, before adjustments
@@ -150,6 +152,7 @@ function render(): void {
     doctrine: state.economy.doctrine,
     budget: { ...state.economy.budget },
     subsidies: { ...noSubsidies(), ...state.economy.subsidies },
+    mintingRate: state.economy.mintingRate || 0,
     rules: copyRules(state.economy.tariffs),
     adjustments: [...state.economy.adjustments],
     collected:
@@ -195,6 +198,7 @@ function apply(): void {
   States.setCorruption(stateId, corruption);
   States.setBudget(stateId, expenses);
   States.setSubsidies(stateId, edit.subsidies);
+  States.setMintingRate(stateId, edit.mintingRate);
   States.setTariffs(stateId, edit.rules);
   States.setAdjustments(stateId, edit.adjustments);
 
@@ -277,6 +281,22 @@ function renderForm(state: State): string {
           road: infra.roadCostReductionPct
         })
       : t("None (fund infrastructure)");
+  const reserve = state.economy.treasuryReserve || 0;
+  const debt = state.economy.debt || 0;
+  const inflPct = rn((state.economy.inflation || 0) * 100, 1);
+  const mintPct = Math.round((state.economy.mintingRate || 0) * 100);
+  const seigniorage = rn(
+    Math.max(0, state.economy.collected || totalCollected) * (state.economy.mintingRate || 0) * 0.6,
+    2
+  );
+  const accGdp = Accounts.ofState(state.i)?.product || 0;
+  const debtRatioPct = accGdp > 0 ? rn((debt / Math.max(accGdp * 12, 10)) * 100, 1) : 0;
+  const lenderLabel =
+    debt > 0
+      ? state.economy.lenderStateId
+        ? pack.states?.[state.economy.lenderStateId]?.name || t("Foreign Hub")
+        : t("Domestic Guilds")
+      : t("Debt-free");
 
   return /* html */ `<table>${columns}
       <tbody>
@@ -311,6 +331,19 @@ function renderForm(state: State): string {
         ${effect(t("Infrastructure served"), share(StateOrders.getProvision(state, "infrastructure")), EconomyTerms.expenseTip("infrastructure"))}
         <tr><td data-tip="${infraTip}">${t("Infrastructure bonuses")}</td><td colspan="3" class="amount" data-tip="${infraTip}">${infraBonuses}</td></tr>
         ${effect(t("Court and clergy served"), share(StateOrders.getProvision(state, "court")), EconomyTerms.expenseTip("court"))}
+      </tbody>
+      <tbody id="stateMonetary">
+        <tr><th colspan="4" data-tip="${t("Minting revenue, reserves, debt, and inflation across multi-cycle simulations")}">${t("Monetary Policy & Sovereign Credit")}</th></tr>
+        <tr>
+          <td data-tip="${t("Coin debasement raises short-term seigniorage while driving up domestic inflation and eroding real wages")}">${t("Minting / Debasement")}</td>
+          <td><input class="minting" type="range" min="0" max="${MAX_MINTING_RATE * 100}" step="1" value="${mintPct}"/></td>
+          <td><input class="minting" type="number" min="0" max="${MAX_MINTING_RATE * 100}" step="1" value="${mintPct}"/> %</td>
+          ${amount(seigniorage, seigniorage > 0 ? "positive" : "", t("Estimated monthly seigniorage revenue"), "stateSeigniorage")}
+        </tr>
+        ${effect(t("Treasury Reserve"), formatPrice(reserve), t("Accumulated sovereign surplus across simulated months"))}
+        <tr><td colspan="2" data-tip="${t("Cumulative sovereign debt and interest rate")}">${t("Sovereign Debt")}</td><td class="muted">${escapeHtml(lenderLabel)}${debt > 0 ? ` · ${debtRatioPct}% GDP` : ""}</td>${amount(debt > 0 ? -debt : 0, debt > 0 ? "negative" : "")}</tr>
+        ${effect(t("Domestic Inflation"), `${inflPct}%`, t("Erodes real wages, prosperity, and export competitiveness"))}
+        ${effect(t("Fiscal Status"), state.economy.fiscalCrisis ? `<span class="negative">${t("Fiscal Crisis / Default")}</span>` : `<span class="positive">${t("Solvent")}</span>`, t("Crossing 300% Debt-to-GDP triggers default, forced austerity, and halved upkeep"))}
       </tbody>
     </table>
     <table>
@@ -388,6 +421,19 @@ function onInput(event: Event): void {
     const sector = input.dataset.sector as SubsidySector;
     edit.subsidies[sector] = minmax(Math.round(input.valueAsNumber || 0), 0, MAX_SUBSIDY_SHARE);
     drawBudget();
+  } else if (input.matches("#stateMonetary input.minting")) {
+    const pct = minmax(Math.round(input.valueAsNumber || 0), 0, MAX_MINTING_RATE * 100);
+    edit.mintingRate = rn(pct / 100, 4);
+    for (const el of ensureEl("stateMonetary").querySelectorAll<HTMLInputElement>("input.minting")) {
+      el.value = String(pct);
+    }
+    const baseCollected = Math.max(0, edit.collected + sum(edit.adjustments, line => line.value));
+    const est = rn(baseCollected * edit.mintingRate * 0.6, 2);
+    const cell = findEl("stateSeigniorage");
+    if (cell) {
+      cell.className = `amount ${est > 0 ? "positive" : ""}`;
+      cell.innerHTML = formatPrice(est);
+    }
   }
 }
 

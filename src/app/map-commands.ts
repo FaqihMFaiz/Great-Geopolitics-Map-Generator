@@ -334,6 +334,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     run: () => Controllers.ProductionChains.open()
   },
   {
+    id: "openEconomySimulation",
+    name: t("Economy Simulation & Shocks"),
+    link: true,
+    aliases: "simulate month year debt inflation shocks banking hubs",
+    run: () => Controllers.EconomySimulation.open()
+  },
+  {
     id: "editTradeAnimationButton",
     name: t("Trade Animation Editor"),
     link: true,

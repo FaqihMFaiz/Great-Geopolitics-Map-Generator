@@ -1,3 +1,15 @@
+**[0.2.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2.2) - 2026-12-02**:
+
+![Treasury Reserves, Debt & Monetary Health Sparklines](../images/v0.2.2-treasury-reserves-and-sparklines.png)
+
+![Multi-Cycle Economy Simulation & Global Banking Hubs](../images/v0.2.2-multi-cycle-simulation-and-banking-hubs.png)
+
+- Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt & Banking Hubs: added optional time-stepped simulation (`Simulate Month`, `Simulate Year`, `Simulate 5 Years`) alongside instant 1-day recalculation, tracking cumulative `treasuryReserve`, sovereign `debt`, risk-scaled interest rates, domestic/foreign lending from emergent **Global Banking Hubs**, **Fiscal Crisis / Default** austerity penalties (military readiness & stability), and last-24-cycle historical snapshots with inline SVG sparklines (`GDP`, `Treasury Reserve`, `Trade Balance`, `Inflation`, `Prosperity`) inside each state's **State Information** panel
+- Persistent Stockpiles, Price Momentum & Monetary Inflation: carried over damped market inventories (`25%`) with EMA price smoothing (`α = 0.55`, fixed carryover double-counting so multi-year GDP/prices stay stable), added a **Minting / Debasement** lever in the **State Budget Editor** (`0%–50%`), organic AI emergency minting for sustained deficit states, and dynamic domestic **Inflation** that erodes real wages, prosperity, and export competitiveness
+- Economic Shocks & Dynamic World Events: added 6 regional/global shock types (`Harvest Blight`, `Bumper Harvest`, `Mineral Rush`, `Maritime Piracy` suppressed by naval regiments, `Trade Fair`, and `Plague / Guild Strike`) with `Auto-roll Shocks` enabled by default, manual shock triggers, and event history in the redesigned responsive **Multi-Cycle Economy Simulation & World Shocks** dialog
+- Structured State Report PDF Exports: upgraded all 7 **State Information** PDF exports (`Main`, `Demographics`, `Economic`, `Geographical`, `Diplomacy`, `Military`, and `Regions` / `Burgs`) from plain data tables into publication-style State Reports with state-color mastheads, executive summaries, KPI cards, proportional bars, vector sparklines, callouts, and paginated tables
+- `Continents & Arcs` Cultural Geography & Expanded Namebases: excluded Native American and Sub-Saharan cultures by default on the `Continents & Arcs` template, assigned East Asian cultures to the Eastern Continent with Eastern Island priority for `Yamoto` and its subcultures, placed European cultures on the Western Continent, spawned `Slovan` (North) and Middle Eastern (South) cultures on middle lands (both bridges and disconnected islands), and substantially expanded the **Romian** (`Roman`) and **Shwazen** (`German`) namebases
+
 **[0.2.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2.1) - 2026-12-02**:
 
 ![Great Geopolitics Map Generator v0.2.1 — Social Strata, Staple Affordability & Tiered Production Methods](../images/v0.2.1-social-strata-and-production-methods.png)
