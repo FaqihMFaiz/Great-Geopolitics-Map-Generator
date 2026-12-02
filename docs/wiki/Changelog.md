@@ -1,3 +1,17 @@
+**[0.2.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2.3) - 2026-12-02**:
+
+![Economic Map Lens — GDP / Wealth per Capita Choropleth](../images/v0.2.3-gdp-per-capita-lens.jpg)
+
+![Economic Map Lens — Trade Spheres & Dependency](../images/v0.2.3-trade-spheres-lens.jpg)
+
+![Global Economic Ledger & Simulation — Economic Spheres & Banking Hubs](../images/v0.2.3-global-economic-ledger.jpg)
+
+- Economic Map Lenses (4 Toggleable Overlays): added **GDP / Wealth per Capita** (Province/State), composable **Directional Trade-Flow Arrows & Chokepoints** (curved arcs scaled by value and colored by top exported good), **Trade Spheres & Dependency** (Great Power trade & sovereign debt dominance), and **Price Stress & Shortages** (`All` / `Food` / `Fuel` / `Military`) overlays to the Floating Map HUD, **Layers** panel, interactive floating legend, and cell/vector map tooltips
+- Global Economic Ledger & Unified Simulation Dialog: added a searchable, sortable **Global Economic Ledger & Simulation** dialog with 6 tabs (**States**, **Economic Spheres** with **Global Banking Hubs**, **Top 20 Burgs**, **Top 20 Markets**, **Shocks**, and **Trends**), integrated `+1 Mo` / `+1 Yr` / `+5 Yr` / `Reset` / `Auto-roll Shocks` controls, and direct **CSV** & Landscape **PDF Report** exports across all tabs
+- What-If Policy Preview & Exports: added live projected delta badges (`Treasury`, `Prosperity`, `Trade Balance`, `Inflation`, `Stability`) before committing tax, tariff, minting, subsidy, or doctrine edits in `StateBudgetEditor`, plus **CSV** & Portrait **PDF** policy proposal exports
+- Demographic & Development Drift, Sovereign Debt Restructuring & Debt-Leverage Spheres: added multi-year prosperity/shock-driven cell development and population growth (naturally unlocking dormant `Saltpeter`/`Coal`/`Oil` deposits), sticky foreign creditors with war debt repudiation, automatic sovereign debt restructuring (`-45%` principal haircut + decaying credit spread penalty) after prolonged default, and Banking Hub foreign-debt leverage inside `TradeDependency` and Economic Spheres
+- Economy Correctness & Save Fixes: stripped transient `#economicLensFill` and `#economicLensFlows` layers from `.map` saves, preserved State `0` unions/shocks/sim clock with locked-state ID remapping across `States.regenerate()`, included mid-run Land Tax, Transit Tolls, and Minting Seigniorage in `StateOrders` spending (with a `0.75×` `fiscalCrisis` cap), fixed geometric inflation compounding in EMA market prices, and deflated `Price Stress` ratios against inflation
+
 **[0.2.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2.2) - 2026-12-02**:
 
 ![Treasury Reserves, Debt & Monetary Health Sparklines](../images/v0.2.2-treasury-reserves-and-sparklines.png)

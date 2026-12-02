@@ -1,19 +1,23 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { openOmnibar, openStyleEditor, resetZoomMock } = vi.hoisted(() => ({
+const { openOmnibar, openStyleEditor, openEconomicLedger, resetZoomMock } = vi.hoisted(() => ({
   openOmnibar: vi.fn(),
   openStyleEditor: vi.fn(),
+  openEconomicLedger: vi.fn(),
   resetZoomMock: vi.fn()
 }));
 
 const activeLayers = new Set<string>(["states", "borders"]);
+const activeLenses = new Set<string>();
 const listeners = new Set<() => void>();
+const lensListeners = new Set<() => void>();
 
 vi.mock("@/controllers", () => ({
   Controllers: {
     Omnibar: { open: openOmnibar },
-    StyleEditor: { open: openStyleEditor }
+    StyleEditor: { open: openStyleEditor },
+    EconomicLedger: { open: openEconomicLedger }
   }
 }));
 vi.mock("@/renderers/layers", () => ({
@@ -27,6 +31,27 @@ vi.mock("@/renderers/layers", () => ({
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    }
+  }
+}));
+vi.mock("@/renderers/overlays/economic-lenses", () => ({
+  EconomicLenses: {
+    isOn: (id: string) => activeLenses.has(id),
+    toggle: (id: string) => {
+      if (activeLenses.has(id)) activeLenses.delete(id);
+      else {
+        if (id !== "tradeFlows") {
+          activeLenses.delete("gdpPerCapita");
+          activeLenses.delete("tradeSphere");
+          activeLenses.delete("priceStress");
+        }
+        activeLenses.add(id);
+      }
+      for (const listener of lensListeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      lensListeners.add(listener);
+      return () => lensListeners.delete(listener);
     }
   }
 }));
@@ -47,10 +72,13 @@ describe("Floating Map HUD", () => {
   beforeEach(() => {
     openOmnibar.mockReset();
     openStyleEditor.mockReset();
+    openEconomicLedger.mockReset();
     resetZoomMock.mockReset();
     activeLayers.clear();
     activeLayers.add("states");
+    activeLenses.clear();
     listeners.clear();
+    lensListeners.clear();
     localStorage.clear();
 
     document.body.innerHTML = `<div id="optionsContainer"></div>`;
@@ -99,5 +127,27 @@ describe("Floating Map HUD", () => {
     toggle.click();
     expect(hud.classList.contains("collapsed")).toBe(true);
     expect(localStorage.getItem("ggmg-hud-collapsed")).toBe("1");
+  });
+
+  it("toggles economic lenses and opens the Global Economic Ledger from the HUD", () => {
+    const gdpBtn = document.querySelector<HTMLElement>('[data-hud-lens="gdpPerCapita"]')!;
+    const flowsBtn = document.querySelector<HTMLElement>('[data-hud-lens="tradeFlows"]')!;
+    const sphereBtn = document.querySelector<HTMLElement>('[data-hud-lens="tradeSphere"]')!;
+
+    gdpBtn.click();
+    expect(gdpBtn.classList.contains("active")).toBe(true);
+
+    // Trade flows composes over active choropleth; sphere replaces GDP choropleth
+    flowsBtn.click();
+    expect(flowsBtn.classList.contains("active")).toBe(true);
+    expect(gdpBtn.classList.contains("active")).toBe(true);
+
+    sphereBtn.click();
+    expect(sphereBtn.classList.contains("active")).toBe(true);
+    expect(gdpBtn.classList.contains("active")).toBe(false);
+    expect(flowsBtn.classList.contains("active")).toBe(true);
+
+    document.getElementById("mapHudLedger")!.click();
+    expect(openEconomicLedger).toHaveBeenCalledTimes(1);
   });
 });

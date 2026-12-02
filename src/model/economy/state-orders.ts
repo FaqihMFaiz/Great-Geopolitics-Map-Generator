@@ -30,6 +30,7 @@ type StateRun = {
   stateId: number;
   dawn: number; // money known at dawn: the poll tax its burgs owe, its market fees and its adjustments
   ruralPollTax: number; // settled at the day's last orders
+  transitTolls: number; // settled at the day's last orders
   buyers: Record<Expense, Buyer[]>;
   terms: TradeTerms;
 };
@@ -73,6 +74,7 @@ class StateOrdersModule {
         stateId: state.i,
         dawn: opening,
         ruralPollTax: 0,
+        transitTolls: 0,
         buyers: {
           court: inCapital(),
           administration: inProvinces(),
@@ -87,16 +89,22 @@ class StateOrdersModule {
   /** Each buyer spends its expenses' share of the taxes so far; the last turn spends the rest */
   place(last = false): void {
     const ruralPollTax = last ? Trade.settleRuralPollTax() : [];
+    const transitTolls = last ? Taxes.getTransitTolls() : [];
     const least = last ? 0.01 : MIN_ORDER;
     for (const run of this.runs) {
       const state = pack.states[run.stateId];
       const { budget } = state.economy;
-      if (last) run.ruralPollTax = ruralPollTax[run.stateId] || 0;
+      if (last) {
+        run.ruralPollTax = ruralPollTax[run.stateId] || 0;
+        run.transitTolls = transitTolls[run.stateId] || 0;
+      }
       const collected = this.getCollected(run);
+      const crisisScale = state.economy.fiscalCrisis ? 0.75 : 1;
       for (const expense of EXPENSES) {
         for (const buyer of run.buyers[expense]) {
           const corruption = Corruption.curb(state, collected, buyer.corruption); // officials pocket it of the buyer's allowance
-          const money = (collected * budget[expense] * buyer.share * (100 - corruption)) / 10000 - buyer.spent;
+          const money =
+            (collected * crisisScale * budget[expense] * buyer.share * (100 - corruption)) / 10000 - buyer.spent;
           if (money < least) continue;
           for (const [need, part] of EXPENSE_NEEDS[expense])
             buyer.spent += this.order(buyer.burg, need, money * part, run.terms, !last);
@@ -105,9 +113,12 @@ class StateOrdersModule {
     }
   }
 
-  /** What the state collected so far, including taxes other states' orders pay it */
+  /** What the state collected so far, including taxes other states' orders pay it, tolls, and seigniorage */
   private getCollected(run: StateRun): number {
-    return run.dawn + run.ruralPollTax + Trade.getTaxesSoFar(run.stateId);
+    const base = run.dawn + run.ruralPollTax + run.transitTolls + Trade.getTaxesSoFar(run.stateId);
+    const mintRate = pack.states?.[run.stateId]?.economy?.mintingRate || 0;
+    const seigniorage = base > 0 && mintRate > 0 ? base * mintRate * 0.6 : 0;
+    return base + seigniorage;
   }
 
   /** Ends the run: each state keeps what it spent and collected, for readers before collection */

@@ -23,6 +23,7 @@ export const Controllers = createRegistry(
     DiplomacyOverview: () => import("@/controllers/political/diplomacy-overview").then(m => m.DiplomacyOverview),
     DistributionEditor: () =>
       import("@/controllers/economy/goods/goods-distribution-editor").then(m => m.DistributionEditor),
+    EconomicLedger: () => import("@/controllers/economy/economic-ledger").then(m => m.EconomicLedger),
     EconomyOverview: () => import("@/controllers/economy/entities/economy-overview").then(m => m.EconomyOverview),
     EconomySimulation: () => import("@/controllers/economy/simulation-overview").then(m => m.EconomySimulationOverview),
     ElevationProfile: () => import("@/controllers/physical/elevation-profile").then(m => m.ElevationProfile),

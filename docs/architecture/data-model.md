@@ -240,6 +240,8 @@ States (countries) data is stored as an array of objects with strict element ord
   - `interestEarned`: `number` - optional. Banking-hub lending interest earned in the latest simulation cycle
   - `lenderStateId`: `number` - optional. Creditor state id (`0` for domestic Merchant Guilds, `> 0` for a foreign Banking Hub)
   - `fiscalCrisis`: `boolean` - optional. `true` when debt exceeds the sovereign ceiling (triggers austerity, military readiness cut, and stability penalty)
+  - `defaultCycles`: `number` - optional. Consecutive simulation cycles spent in `fiscalCrisis` before debt restructuring eligibility
+  - `creditPenalty`: `number` - optional. Post-restructuring sovereign borrowing spread penalty (`0..0.16`, decays gradually over time)
   - `mintingRate`: `number` - optional. Currency debasement / minting rate (`0..0.5`)
   - `manualMinting`: `boolean` - optional. `true` when the user manually pinned `mintingRate`, preventing automatic AI adjustment
   - `inflation`: `number` - optional. Cumulative domestic inflation (`0..1`) eroding real wages, prosperity, and exports

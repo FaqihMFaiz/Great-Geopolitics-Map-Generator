@@ -2,15 +2,11 @@
   <img src="public/images/icons/icon_x512.png" alt="Great Geopolitics Map Generator" width="180" />
 </p>
 
-# Great Geopolitics Map Generator (`v0.2.2`)
+# Great Geopolitics Map Generator (`v0.2.3`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.2 Economy Update (`v0.2` – `v0.2.2`)** builds atop our Imperial Parchment geopolitical foundation with **Multi-Cycle Simulation, Sovereign Debt, Banking Hubs & Inflation**, **Dynamic Economic Shocks**, **Structured Geopolitical State Report PDFs**, **`Continents & Arcs` Regional Cultural Placement**, **Economic Doctrines & Fiscal Policy**, **Customs Unions & Trade Diplomacy**, **Strategic Chokepoints & Transit Tolls**, **Infrastructure Economic Transformation**, the **Trade Dependency & Economic Leverage Index**, **Development-Tiered Production Methods**, **4-Class Social Strata & Calibrated Staple Affordability**, **Resource Discovery Thresholds**, and **Full-Tab State Overview CSV/PDF Exports**.
-
-![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
-
-![Provinces Editor with Economics, Goods, Trade Views and Exports](docs/images/v0.1-provinces-editor-economics.jpg)
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.2 Economy Update (`v0.2` – `v0.2.3`)** builds atop our Imperial Parchment geopolitical foundation with **Economic Map Lenses**, **Global Economic Ledger & Simulation**, **What-If Policy Preview**, **Multi-Cycle Simulation, Sovereign Debt, Banking Hubs & Inflation**, **Dynamic Economic Shocks**, **Structured Geopolitical State Report PDFs**, **`Continents & Arcs` Regional Cultural Placement**, **Economic Doctrines & Fiscal Policy**, **Customs Unions & Trade Diplomacy**, **Strategic Chokepoints & Transit Tolls**, **Infrastructure Economic Transformation**, the **Trade Dependency & Economic Leverage Index**, **Development-Tiered Production Methods**, **4-Class Social Strata & Calibrated Staple Affordability**, **Resource Discovery Thresholds**, and **Full-Tab State Overview CSV/PDF Exports**.
 
 ## Roadmap
 
@@ -19,7 +15,7 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | Version | Milestone | Focus |
 | --- | --- | --- |
 | **v0.1** | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
-| **v0.2 / v0.2.1 / v0.2.2** *(Current)* | **Economy & Industrialization Update** | Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt, Banking Hubs, Minting/Inflation & World Shocks; Structured State Report PDFs & `Continents & Arcs` culture rules; Economic Doctrines, Customs Unions & Chokepoints; Development-Tiered Production Methods & 4-Class Social Strata |
+| **v0.2 – v0.2.3** *(Current)* | **Economy & Industrialization Update** | Economic Map Lenses, Global Economic Ledger & What-If Policy Preview; Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt, Banking Hubs, Minting/Inflation & World Shocks; Structured State Report PDFs & `Continents & Arcs` culture rules; Economic Doctrines, Customs Unions & Chokepoints; Development-Tiered Production Methods & 4-Class Social Strata |
 | **v0.3** | **States and Politics Update** | Internal politics, factions, governments, stability, succession, and statecraft mechanics |
 | **v0.4** | **Religions Update** | Expanded religious hierarchies, schisms, doctrines, syncretism, and confessional geopolitics |
 | **v0.5** | **Geography Update** | Terrain generation refinements, climate/biome depth, strategic chokepoints, and worldbuilding tools |
@@ -27,6 +23,19 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | **v0.7** | **Diplomacy and International Relations** | Treaties, alliances, spheres of influence, vassalage tiers, wars, and congresses |
 | **v0.8** | **Laws, Regions and Autonomy Update** | Constitutional laws, regional governance, decentralized autonomy, and administrative charters |
 | **v0.9** | **Modern Era Update** | Industrialization, modern borders, ideologies, demographic shifts, and contemporary geopolitics |
+
+## What's New in v0.2.3 — Economic Map Lenses, Global Ledger & Policy Simulator
+
+![Economic Map Lens — GDP / Wealth per Capita Choropleth](docs/images/v0.2.3-gdp-per-capita-lens.jpg)
+
+![Economic Map Lens — Trade Spheres & Dependency](docs/images/v0.2.3-trade-spheres-lens.jpg)
+
+![Global Economic Ledger & Simulation — Economic Spheres & Banking Hubs](docs/images/v0.2.3-global-economic-ledger.jpg)
+
+- **Economic Map Lenses (4 Toggleable Overlays):** Toggle **GDP / Capita** (Province/State), composable **Directional Trade-Flow Arrows & Chokepoints** (curved arcs scaled by value and colored by top exported good), **Trade Spheres & Dependency** (Great Power trade & sovereign debt dominance), and **Price Stress & Shortages** (`All` / `Food` / `Fuel` / `Military`) directly from the Floating Map HUD or **Layers** tab with an interactive legend and cell/vector map tooltips.
+- **Global Economic Ledger & Unified Simulation UI:** Searchable, sortable global rankings across **States**, **Economic Spheres & Global Banking Hubs**, **Top 20 Burgs**, **Top 20 Markets**, **World Shocks**, and **World Trends** with integrated `+1 Mo` / `+1 Yr` / `+5 Yr` / `Reset` / `Auto-roll Shocks` simulation controls and direct **CSV** & Landscape **PDF Report** exports.
+- **What-If Policy Preview with Stability & Exports:** Live `Treasury`, `Prosperity`, `Trade Balance`, `Inflation`, and `Stability` delta badges before committing tax, tariff, minting, subsidy, or doctrine edits in `StateBudgetEditor`, plus **CSV** and Portrait **PDF** proposal exports.
+- **Demographic Drift, Debt Restructuring & Correctness Fixes:** Added multi-year demographic/development drift (naturally unlocking dormant deposits), sticky foreign creditors with war debt repudiation, sovereign debt restructuring relief (`-45%` principal haircut + credit penalty), and Banking Hub debt leverage in `TradeDependency`; stripped transient lens SVG layers from `.map` saves; preserved State `0` roots across regeneration; added mid-run taxes/tolls/minting to `StateOrders`; and fixed EMA inflation compounding and deflated `Price Stress` scarcity ratios.
 
 ## What's New in v0.2.2 — Multi-Cycle Simulation, World Shocks & State PDF Reports
 

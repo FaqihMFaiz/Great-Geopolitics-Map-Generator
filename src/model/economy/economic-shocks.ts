@@ -402,6 +402,10 @@ class EconomicShocksModule {
     return Math.max(0.35, mult);
   }
 
+  logEvent(cycle: number, type: EconomicShockType, label: string, detail: string): void {
+    this.pushLog(cycle, type, label, detail);
+  }
+
   private pushLog(cycle: number, type: EconomicShockType, label: string, detail: string): void {
     const root = pack.states?.[0]?.economy;
     if (!root) return;

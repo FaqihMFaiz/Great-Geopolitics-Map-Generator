@@ -387,4 +387,43 @@ describe("Pillar 6 & 7: Multi-Cycle Simulation, Debt, Inflation & Economic Shock
     EconomySimulation.simulateMonth({ rollShocks: false });
     expect(pack.states[2].economy.mintingRate).toBe(0);
   });
+
+  it("supports sticky creditors, war debt repudiation, sovereign debt restructuring, and demographic/development drift", () => {
+    Production.regenerate();
+    const creditorGdp = Math.max(10, Accounts.ofState(1)?.product || 10);
+    pack.states[1].economy.treasuryReserve = 4000;
+
+    // 1. Sovereign debt restructuring haircut when exceeding DEBT_RESTRUCTURE_RATIO (4.2x)
+    const debGdp = Math.max(10, Accounts.ofState(2)?.product || 10);
+    pack.states[2].economy.debt = debGdp * 12 * 6.0;
+    pack.states[2].economy.lenderStateId = 1;
+    pack.states[2].economy.treasuryReserve = 0;
+
+    const restRes = EconomySimulation.simulateMonth({ rollShocks: false });
+    expect(restRes.restructurings).toContain(2);
+    expect(pack.states[2].economy.debt).toBeLessThan(debGdp * 12 * 4.0);
+    expect(pack.states[2].economy.creditPenalty || 0).toBeGreaterThan(0);
+    expect(pack.states[2].economy.lenderStateId).toBe(1); // sticky creditor preserved
+
+    // 2. War against creditor repudiates debt service & breaks lender link
+    pack.states[2].diplomacy![1] = "Enemy";
+    const repRes = EconomySimulation.simulateMonth({ rollShocks: false });
+    expect(repRes.repudiations).toContain(2);
+    expect(pack.states[2].economy.lenderStateId).toBe(0);
+    expect(pack.states[2].economy.interestPaid).toBe(0);
+
+    // 3. Multi-year demographic & development drift unlocks dormant mineral deposits
+    pack.states[2].diplomacy![1] = "Neutral";
+    const coal = makeGood({ i: 4, name: "Coal", value: 8, discoveryThreshold: 22 });
+    options.map.goods.push(coal);
+    Goods.sync();
+    pack.cells.development = Uint8Array.from([21, 21, 10, 10]);
+    pack.cells.good = Uint16Array.from([4, 0, 0, 0]);
+    pack.states[1].economy.treasury = creditorGdp * 0.2;
+    pack.states[1].economy.spent.infrastructure = 200;
+
+    const driftRes = EconomySimulation.step(6, { monthsPerStep: 6, rollShocks: false });
+    expect(pack.cells.development[0]).toBeGreaterThanOrEqual(22);
+    expect(driftRes.unlockedDeposits).toBeGreaterThanOrEqual(1);
+  });
 });

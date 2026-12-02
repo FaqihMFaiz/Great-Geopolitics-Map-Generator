@@ -33,6 +33,7 @@ import { Population } from "@/model/society/population-generator";
 import { Religions } from "@/model/society/religions-generator";
 import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
+import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { unfog } from "@/renderers/overlays/fogging";
 import { Services } from "@/services";
 import { toggleSaveReminder } from "@/services/autosave";
@@ -339,6 +340,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     link: true,
     aliases: "simulate month year debt inflation shocks banking hubs",
     run: () => Controllers.EconomySimulation.open()
+  },
+  {
+    id: "openEconomicLedger",
+    name: t("Global Economic Ledger"),
+    link: true,
+    aliases: "gdp ranking wealth inflation debt trade balance burgs markets csv pdf",
+    run: () => Controllers.EconomicLedger.open()
   },
   {
     id: "editTradeAnimationButton",
@@ -964,6 +972,7 @@ function regenerateStates(): void {
     "trade",
     "emblems"
   );
+  EconomicLenses.redraw();
 }
 
 function regenerateBurgs(): void {
@@ -972,6 +981,7 @@ function regenerateBurgs(): void {
   Markets.regenerate(); // the market centers were burgs
   Production.regenerate();
   Layers.draw("burgIcons", "labels", "routes", "population", "markets", "goods", "trade", "emblems");
+  EconomicLenses.redraw();
 }
 
 function regenerateEconomy(parts: Set<EconomyPart>): void {
@@ -996,6 +1006,7 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
   const plazaLayers: LayerId[] = markets || territories ? ["burgIcons"] : [];
   if (economyLayers.some(id => Layers.isOn(id))) {
     Layers.draw("markets", "goods", "trade", ...plazaLayers);
+    EconomicLenses.redraw();
     return;
   }
   const primary: LayerId[] = [];
@@ -1003,6 +1014,7 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
   if (restore || parts.has("deposits") || !primary.length) primary.push("goods");
   const secondary: LayerId[] = [...economyLayers.filter(id => !primary.includes(id)), ...plazaLayers];
   drawRegenerated(primary, secondary);
+  EconomicLenses.redraw();
 }
 
 function regenerateEmblems(): void {

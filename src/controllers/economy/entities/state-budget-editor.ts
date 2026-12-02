@@ -22,6 +22,7 @@ import { Accounts } from "@/model/economy/accounts";
 import { Corruption } from "@/model/economy/corruption";
 import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
+import { type PolicyDraft, type PolicyProjection, projectStatePolicy } from "@/model/economy/policy-preview";
 import { StateOrders } from "@/model/economy/state-orders";
 import { MAX_TRANSIT_TOLL, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Military } from "@/model/political/military-generator";
@@ -35,6 +36,8 @@ import {
 } from "@/model/political/states-generator";
 import { formatPrice } from "@/model/units";
 import { goodBadge } from "@/renderers/draw-goods";
+import { getFileName } from "@/services/io/file-name";
+import { downloadReportPdf, type PdfReportDocument } from "@/services/io/pdf";
 import { App } from "@/ui/app-commands";
 import { Dialog } from "@/ui/dialog/dialog";
 import {
@@ -46,13 +49,25 @@ import {
   tone
 } from "@/ui/economy-view";
 import { tip } from "@/ui/tooltips";
+import { downloadFile } from "@/utils/file-utils";
 import { sentences, t } from "@/utils/i18n";
 import { ensureEl, findEl } from "@/utils/node-utils";
 import { minmax, rn } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
 
 const STYLE = /* css */ `
-  #stateBudgetForm { width: auto; max-height: 70vh; overflow: auto; margin: 0.2em 0 0.4em }
+  #statePolicyPreview { display: flex; flex-direction: column; gap: 0.32em; padding: 0.42em 0.55em; margin-bottom: 0.35em; border: 1px solid var(--ui-border, #ccc); border-radius: 5px; background: var(--ui-surface-elevated, rgba(0,0,0,0.02)); }
+  #statePolicyPreview .sbp-head { display: flex; align-items: center; justify-content: space-between; gap: 0.4em; font-size: 0.88em; font-weight: 600; }
+  #statePolicyPreview .sbp-actions { display: inline-flex; gap: 0.28em; }
+  #statePolicyPreview .sbp-actions button { font-size: 0.9em; padding: 0.14em 0.45em; }
+  #statePolicyPreview .sbp-badges { display: flex; flex-wrap: wrap; gap: 0.3em; }
+  #statePolicyPreview .sbp-badge { display: inline-flex; align-items: center; gap: 0.25em; padding: 0.14em 0.48em; border-radius: 4px; font-size: 0.84em; font-variant-numeric: tabular-nums; border: 1px solid var(--ui-border, #ccc); background: var(--ui-input-bg, rgba(255,255,255,0.65)); }
+  #statePolicyPreview .sbp-badge.pos { border-color: #2f7d44; background: rgba(47, 125, 68, 0.14); color: #1d5c2e; font-weight: 600; }
+  #statePolicyPreview .sbp-badge.neg { border-color: #a62b2b; background: rgba(166, 43, 43, 0.14); color: #8c1f1f; font-weight: 600; }
+  #statePolicyPreview .sbp-badge.flat { opacity: 0.78; }
+  :root[data-theme="dark"] #statePolicyPreview .sbp-badge.pos { color: #8ee0a4; }
+  :root[data-theme="dark"] #statePolicyPreview .sbp-badge.neg { color: #f59b9b; }
+  #stateBudgetForm { width: auto; max-height: 60vh; overflow: auto; margin: 0.15em 0 0.4em }
   #stateBudgetForm table { width: 100%; border-collapse: collapse; table-layout: fixed }
   #stateBudgetForm td, #stateBudgetForm th { padding: 0.15em 0; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   #stateBudgetForm th { text-align: left; border-bottom: 1px solid var(--dark-solid); padding-top: 0.7em }
@@ -132,7 +147,7 @@ function renderDialog(): void {
   Dialog.destroy(dialogId);
   ensureEl("dialogs").insertAdjacentHTML(
     "beforeend",
-    /* html */ `<div id="${dialogId}" class="dialog"><style>${STYLE}</style><div id="stateBudgetForm"></div></div>`
+    /* html */ `<div id="${dialogId}" class="dialog"><style>${STYLE}</style><div id="statePolicyPreview"></div><div id="stateBudgetForm"></div></div>`
   );
 }
 
@@ -141,6 +156,12 @@ function addListeners(): void {
   form.addEventListener("input", onInput);
   form.addEventListener("change", onChange);
   form.addEventListener("click", onClick);
+  ensureEl("statePolicyPreview").addEventListener("click", event => {
+    const btn = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-sbp-export]");
+    if (!btn) return;
+    if (btn.dataset.sbpExport === "csv") exportPolicyCsv();
+    else if (btn.dataset.sbpExport === "pdf") exportPolicyPdf();
+  });
 }
 
 /** Fills the form from the state, dropping unapplied edits */
@@ -168,11 +189,13 @@ function render(): void {
   mountAdjustments(ensureEl("stateAdjustments"), edit.adjustments, EconomyTerms.adjustments(), adjustments => {
     edit.adjustments = adjustments;
     drawCollected();
+    drawPolicyPreview();
   });
   drawDoctrine();
   drawCollected();
   drawBudget();
   drawRules();
+  drawPolicyPreview();
 }
 
 function apply(): void {
@@ -435,6 +458,7 @@ function onInput(event: Event): void {
       cell.innerHTML = formatPrice(est);
     }
   }
+  drawPolicyPreview();
 }
 
 function onChange(event: Event): void {
@@ -443,15 +467,20 @@ function onChange(event: Event): void {
     const val = (target as HTMLSelectElement).value;
     edit.doctrine = isEconomicDoctrine(val) ? val : undefined;
     drawDoctrine();
+    drawPolicyPreview();
     return;
   }
   const row = ruleRow(target);
   const rule = row && edit.rules[+row.dataset.index!];
-  if (!rule) return;
+  if (!rule) {
+    drawPolicyPreview();
+    return;
+  }
   const rate = row.querySelector<HTMLInputElement>("input.rate")?.valueAsNumber;
   const embargo = row.querySelector<HTMLSelectElement>("select.policy")!.value === "embargo";
   rule.rate = embargo ? "embargo" : minmax(Number.isFinite(rate) ? rn(rate! / 100, 4) : 0.1, 0, 10);
   drawRules();
+  drawPolicyPreview();
 }
 
 function onClick(event: MouseEvent): void {
@@ -492,6 +521,7 @@ function onClick(event: MouseEvent): void {
     } else if (target.classList.contains("states")) pickStates(rule);
     else if (target.classList.contains("goods")) pickGoods(rule);
   }
+  drawPolicyPreview();
 }
 
 const copyRules = (rules: TariffRule[]): TariffRule[] =>
@@ -525,6 +555,7 @@ function pickStates(rule: TariffRule): void {
     onSave: result => {
       rule.states = result;
       drawRules();
+      drawPolicyPreview();
     }
   });
 }
@@ -549,8 +580,297 @@ function pickGoods(rule: TariffRule): void {
     onSave: result => {
       rule.goods = result;
       drawRules();
+      drawPolicyPreview();
     }
   });
+}
+
+function readDraft(): PolicyDraft {
+  const state = pack.states[stateId];
+  const readNum = (id: string, fallback: number) => {
+    const v = findEl<HTMLInputElement>(id)?.valueAsNumber;
+    return Number.isFinite(v) ? v! : fallback;
+  };
+  return {
+    doctrine: edit.doctrine,
+    salesTax: minmax(readNum("stateSalesTax", state.economy.salesTax * 100) / 100, 0, 1),
+    landTax: minmax(readNum("stateLandTax", (state.economy.landTax || 0) * 100) / 100, 0, MAX_LAND_TAX),
+    exportDuty: minmax(readNum("stateExportDuty", (state.economy.exportDuty || 0) * 100) / 100, 0, MAX_EXPORT_DUTY),
+    transitToll: minmax(readNum("stateTransitToll", (state.economy.transitToll || 0) * 100) / 100, 0, MAX_TRANSIT_TOLL),
+    pollTax: Math.max(0, readNum("statePollTax", state.economy.pollTax)),
+    marketFee: Math.max(0, readNum("stateMarketFee", state.economy.marketFee || 0)),
+    budget: { ...edit.budget },
+    subsidies: { ...edit.subsidies },
+    mintingRate: edit.mintingRate,
+    rules: copyRules(edit.rules),
+    adjustments: [...edit.adjustments]
+  };
+}
+
+function formatDeltaBadge(
+  label: string,
+  delta: number,
+  unit: "" | "%",
+  tipText: string,
+  invertPolarity = false
+): string {
+  const isZero = Math.abs(delta) < 0.05;
+  const cls = isZero ? "flat" : (invertPolarity ? delta < 0 : delta > 0) ? "pos" : "neg";
+  const sign = delta > 0 ? "+" : "";
+  const valStr = unit === "%" ? `${sign}${rn(delta, 1)}%` : `${sign}${rn(delta, 1)}`;
+  return `<span class="sbp-badge ${cls}" data-tip="${tipText}">${label} ${valStr}</span>`;
+}
+
+function drawPolicyPreview(): void {
+  const host = findEl("statePolicyPreview");
+  if (!host || !stateId || !pack.states[stateId]) return;
+
+  const draft = readDraft();
+  const proj: PolicyProjection = projectStatePolicy(stateId, draft);
+  const { baseline, projected, deltas } = proj;
+
+  host.innerHTML = /* html */ `
+    <div class="sbp-head">
+      <span data-tip="${t("Estimated immediate & next-cycle effects of unapplied budget, tax, tariff, or doctrine changes")}">${t("What-If Policy Preview")}${proj.hasChanges ? "" : ` <span class="muted">(${t("No changes")})</span>`}</span>
+      <span class="sbp-actions">
+        <button type="button" data-sbp-export="csv" class="icon-download" data-tip="${t("Export current vs. proposed policy & preview as CSV")}">${t("CSV")}</button>
+        <button type="button" data-sbp-export="pdf" class="icon-doc-text-inv" data-tip="${t("Export Fiscal & Policy Proposal as PDF Report")}">${t("PDF")}</button>
+      </span>
+    </div>
+    <div class="sbp-badges">
+      ${formatDeltaBadge(t("Treasury"), deltas.treasury, "", t("Treasury: {{from}} → {{to}}", { from: formatPrice(baseline.treasury), to: formatPrice(projected.treasury) }))}
+      ${formatDeltaBadge(t("Prosperity"), deltas.prosperityPct, "%", t("Prosperity: {{from}}% → {{to}}%", { from: rn(baseline.prosperityPct, 1), to: rn(projected.prosperityPct, 1) }))}
+      ${formatDeltaBadge(t("Trade Balance"), deltas.tradeBalance, "", t("Trade Balance: {{from}} → {{to}}", { from: formatPrice(baseline.tradeBalance), to: formatPrice(projected.tradeBalance) }))}
+      ${formatDeltaBadge(t("Inflation"), deltas.inflationPct, "%", t("Projected Inflation: {{from}}% → {{to}}%", { from: rn(baseline.inflationPct, 1), to: rn(projected.inflationPct, 1) }), true)}
+      ${formatDeltaBadge(t("Stability"), deltas.stabilityPct, "%", t("Projected Stability: {{from}}% → {{to}}%", { from: rn(baseline.stabilityPct, 1), to: rn(projected.stabilityPct, 1) }))}
+    </div>
+  `;
+}
+
+function exportPolicyCsv(): void {
+  const state = pack.states[stateId];
+  if (!state) return;
+  const draft = readDraft();
+  const proj = projectStatePolicy(stateId, draft);
+  const e = state.economy;
+  const sub = { ...noSubsidies(), ...e.subsidies };
+  const esc = (v: string | number) => {
+    const s = String(v ?? "");
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const docName = (id?: EconomicDoctrineId) => (id ? ECONOMIC_DOCTRINES[id].name() : t("Balanced (Legacy)"));
+
+  const rows: (string | number)[][] = [
+    ["Section", "Metric / Lever", "Current", "Proposed", "Delta"],
+    ["Preview", "Day Treasury Balance", proj.baseline.treasury, proj.projected.treasury, proj.deltas.treasury],
+    ["Preview", "Prosperity %", proj.baseline.prosperityPct, proj.projected.prosperityPct, proj.deltas.prosperityPct],
+    ["Preview", "Trade Balance", proj.baseline.tradeBalance, proj.projected.tradeBalance, proj.deltas.tradeBalance],
+    ["Preview", "Inflation %", proj.baseline.inflationPct, proj.projected.inflationPct, proj.deltas.inflationPct],
+    ["Preview", "Stability %", proj.baseline.stabilityPct, proj.projected.stabilityPct, proj.deltas.stabilityPct],
+    [
+      "Preview",
+      "Tax Revenue Collected",
+      proj.baseline.collected,
+      proj.projected.collected,
+      rn(proj.projected.collected - proj.baseline.collected, 2)
+    ],
+    [
+      "Preview",
+      "Seigniorage",
+      proj.baseline.seigniorage,
+      proj.projected.seigniorage,
+      rn(proj.projected.seigniorage - proj.baseline.seigniorage, 2)
+    ],
+    ["Policy", "Doctrine", docName(e.doctrine), docName(draft.doctrine), ""],
+    [
+      "Taxes",
+      "Sales Tax %",
+      rn(e.salesTax * 100, 2),
+      rn(draft.salesTax * 100, 2),
+      rn((draft.salesTax - e.salesTax) * 100, 2)
+    ],
+    [
+      "Taxes",
+      "Land Tax %",
+      rn((e.landTax || 0) * 100, 2),
+      rn(draft.landTax * 100, 2),
+      rn((draft.landTax - (e.landTax || 0)) * 100, 2)
+    ],
+    [
+      "Taxes",
+      "Export Duty %",
+      rn((e.exportDuty || 0) * 100, 2),
+      rn(draft.exportDuty * 100, 2),
+      rn((draft.exportDuty - (e.exportDuty || 0)) * 100, 2)
+    ],
+    [
+      "Taxes",
+      "Transit Toll %",
+      rn((e.transitToll || 0) * 100, 2),
+      rn(draft.transitToll * 100, 2),
+      rn((draft.transitToll - (e.transitToll || 0)) * 100, 2)
+    ],
+    ["Taxes", "Poll Tax", e.pollTax || 0, draft.pollTax, rn(draft.pollTax - (e.pollTax || 0), 2)],
+    ["Taxes", "Market License Fee", e.marketFee || 0, draft.marketFee, rn(draft.marketFee - (e.marketFee || 0), 2)],
+    [
+      "Monetary",
+      "Minting / Debasement %",
+      rn((e.mintingRate || 0) * 100, 1),
+      rn(draft.mintingRate * 100, 1),
+      rn((draft.mintingRate - (e.mintingRate || 0)) * 100, 1)
+    ],
+    ...EXPENSES.map(k => [
+      "Budget",
+      EXPENSE_LABELS[k],
+      `${e.budget[k]}%`,
+      `${draft.budget[k]}%`,
+      `${draft.budget[k] - e.budget[k]}%`
+    ]),
+    [
+      "Budget",
+      "Corruption %",
+      `${e.budget.corruption}%`,
+      `${draft.budget.corruption}%`,
+      `${draft.budget.corruption - e.budget.corruption}%`
+    ],
+    ...SUBSIDY_SECTORS.map(s => [
+      "Subsidies",
+      SUBSIDY_LABELS[s](),
+      `${sub[s]}%`,
+      `${draft.subsidies[s]}%`,
+      `${draft.subsidies[s] - sub[s]}%`
+    ])
+  ];
+
+  const csv = rows.map(r => r.map(esc).join(",")).join("\r\n");
+  downloadFile(csv, `${getFileName(`Policy-Preview-${state.name}`)}.csv`, "text/csv;charset=utf-8");
+  tip(t("Exported policy CSV"), false, "success", 2200);
+}
+
+function exportPolicyPdf(): void {
+  const state = pack.states[stateId];
+  if (!state) return;
+  const draft = readDraft();
+  const proj = projectStatePolicy(stateId, draft);
+  const e = state.economy;
+  const docName = (id?: EconomicDoctrineId) => (id ? ECONOMIC_DOCTRINES[id].name() : t("Balanced (Legacy)"));
+  const fmtDelta = (d: number, unit = "") => `${d > 0 ? "+" : ""}${rn(d, 1)}${unit}`;
+
+  const doc: PdfReportDocument = {
+    title: t("Fiscal & Policy Proposal: {{- state}}", { state: state.fullName || state.name }),
+    kicker: t("State Budget & What-If Projection"),
+    subtitle: `${t("Doctrine")}: ${docName(draft.doctrine)}`,
+    metaRight: proj.hasChanges ? t("Draft Proposal") : t("Current Baseline"),
+    accentColor: state.color || "#6e2c2b",
+    orientation: "portrait",
+    footerLeft: `${state.fullName || state.name} — ${t("Policy Simulation Report")}`,
+    blocks: [
+      {
+        type: "kpis",
+        items: [
+          {
+            label: t("Projected Treasury"),
+            value: formatPrice(proj.projected.treasury),
+            note: `${t("Delta")}: ${fmtDelta(proj.deltas.treasury)} (${t("was")} ${formatPrice(proj.baseline.treasury)})`,
+            tone: proj.deltas.treasury >= 0 ? "positive" : "negative"
+          },
+          {
+            label: t("Projected Prosperity"),
+            value: `${rn(proj.projected.prosperityPct, 1)}%`,
+            note: `${t("Delta")}: ${fmtDelta(proj.deltas.prosperityPct, "%")}`,
+            tone: proj.deltas.prosperityPct >= 0 ? "positive" : "negative"
+          },
+          {
+            label: t("Projected Trade Bal."),
+            value: formatPrice(proj.projected.tradeBalance),
+            note: `${t("Delta")}: ${fmtDelta(proj.deltas.tradeBalance)}`,
+            tone: proj.deltas.tradeBalance >= 0 ? "positive" : "negative"
+          },
+          {
+            label: t("Projected Inflation"),
+            value: `${rn(proj.projected.inflationPct, 1)}%`,
+            note: `${t("Delta")}: ${fmtDelta(proj.deltas.inflationPct, "%")}`,
+            tone: proj.deltas.inflationPct > 0 ? "negative" : "neutral"
+          },
+          {
+            label: t("Projected Stability"),
+            value: `${rn(proj.projected.stabilityPct, 1)}%`,
+            note: `${t("Delta")}: ${fmtDelta(proj.deltas.stabilityPct, "%")}`,
+            tone: proj.deltas.stabilityPct >= 0 ? "positive" : "negative"
+          }
+        ]
+      },
+      {
+        type: "keyValue",
+        title: t("Proposed Tax & Monetary Levers"),
+        columns: 3,
+        items: [
+          {
+            label: t("Sales Tax"),
+            value: `${rn(draft.salesTax * 100, 1)}%`,
+            note: `${t("was")} ${rn(e.salesTax * 100, 1)}%`
+          },
+          {
+            label: t("Land Tax"),
+            value: `${rn(draft.landTax * 100, 1)}%`,
+            note: `${t("was")} ${rn((e.landTax || 0) * 100, 1)}%`
+          },
+          {
+            label: t("Export Duty"),
+            value: `${rn(draft.exportDuty * 100, 1)}%`,
+            note: `${t("was")} ${rn((e.exportDuty || 0) * 100, 1)}%`
+          },
+          {
+            label: t("Transit Toll"),
+            value: `${rn(draft.transitToll * 100, 1)}%`,
+            note: `${t("was")} ${rn((e.transitToll || 0) * 100, 1)}%`
+          },
+          { label: t("Poll Tax"), value: `${draft.pollTax}`, note: `${t("was")} ${e.pollTax || 0}` },
+          {
+            label: t("Minting Rate"),
+            value: `${rn(draft.mintingRate * 100, 1)}%`,
+            note: `${t("Seigniorage")}: ${formatPrice(proj.projected.seigniorage)}`
+          }
+        ]
+      },
+      {
+        type: "bars",
+        title: t("Proposed Budget & Subsidies (% of Collected Taxes)"),
+        items: [
+          ...EXPENSES.map(k => ({
+            label: EXPENSE_LABELS[k],
+            valueText: `${draft.budget[k]}%`,
+            share: draft.budget[k] / 100,
+            color: "#3b6e8c"
+          })),
+          ...SUBSIDY_SECTORS.map(s => ({
+            label: SUBSIDY_LABELS[s](),
+            valueText: `${draft.subsidies[s]}%`,
+            share: draft.subsidies[s] / 100,
+            color: "#6b8e23"
+          }))
+        ]
+      },
+      {
+        type: "table",
+        title: t("Tariff & Embargo Rules"),
+        columns: [
+          { label: t("States"), weight: 2 },
+          { label: t("Goods"), weight: 2 },
+          { label: t("Policy"), weight: 1, align: "right" }
+        ],
+        rows: draft.rules.map(r => [
+          listLabel(r.states, id => pack.states[id]?.name, t("All states")).label,
+          listLabel(r.goods, id => Goods.get(id)?.name, t("All goods")).label,
+          r.rate === "embargo" ? t("Embargo") : `${rn(r.rate * 100, 1)}%`
+        ]),
+        emptyText: t("No tariff rules configured")
+      }
+    ]
+  };
+
+  downloadReportPdf(`Policy Preview ${state.name}`, doc);
+  tip(t("Exported policy PDF report"), false, "success", 2200);
 }
 
 function openChecklist({

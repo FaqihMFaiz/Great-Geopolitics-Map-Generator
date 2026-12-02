@@ -14,6 +14,7 @@ import { convertTemperature, getCellPopulation, getFriendlyHeight, getFriendlyPr
 import { goodBadge } from "@/renderers/draw-goods";
 import { Layers } from "@/renderers/layers";
 import { isDevelopmentOverlayShown } from "@/renderers/overlays/development-overlay";
+import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import type { Good } from "@/types/economy";
 import type { Point } from "@/types/global";
 import { developmentTip } from "@/ui/development-view";
@@ -51,7 +52,7 @@ export function handleMouseMove(event: MouseEvent | TouchEvent): void {
   const gridCellId = Grid.findCell(point[0], point[1]);
 
   const targetId = (event.target as Element | null)?.id ?? "";
-  const stateKey = `${cellId}|${gridCellId}|${targetId}|${Pack.revision}|${Layers.revision ?? 0}|${isDevelopmentOverlayShown() ? 1 : 0}`;
+  const stateKey = `${cellId}|${gridCellId}|${targetId}|${Pack.revision}|${Layers.revision ?? 0}|${EconomicLenses.revision ?? 0}|${isDevelopmentOverlayShown() ? 1 : 0}`;
   if (stateKey === lastHoverStateKey) return;
   lastHoverStateKey = stateKey;
 
@@ -142,6 +143,11 @@ interface TipContext {
  * Returns undefined if the element is not interactive, so the layer tip is shown instead
  */
 function getElementTip({ group, target, event, path, cellId }: TipContext): string | undefined {
+  if (EconomicLenses.isAnyActive()) {
+    const lensTip = EconomicLenses.getElementTip(target);
+    if (lensTip !== undefined) return lensTip;
+  }
+
   const parent = target.parentNode as SVGElement;
   const burgElement = target.closest<SVGElement>("[data-label-type='burg'][data-id], #burgIcons [data-id]");
   if (burgElement) {
@@ -374,6 +380,10 @@ function showLayerTip(point: Point, cellId: number, gridCellId: number, isLand: 
     return void tip(`${t("Temperature")}: ${convertTemperature(grid.cells.temp[gridCellId])}`);
   if (isDevelopmentOverlayShown() && cells.development?.[cellId]) {
     return void tip(developmentTip(cells.development[cellId]));
+  }
+  if (EconomicLenses.isAnyActive() && isLand) {
+    const lensCellTip = EconomicLenses.getCellTip(cellId);
+    if (lensCellTip) return void tip(lensCellTip);
   }
   if (Layers.isOn("biomes") && cells.biome[cellId]) {
     const biomeId = cells.biome[cellId];

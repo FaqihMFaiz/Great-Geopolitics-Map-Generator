@@ -1,5 +1,6 @@
 import { Controllers } from "@/controllers";
 import { type LayerId, Layers } from "@/renderers/layers";
+import { EconomicLenses, type EconomicLensId } from "@/renderers/overlays/economic-lenses";
 import { resetZoom } from "@/ui/map/zoom";
 import { cycleUiTheme, onUiThemeChange, UI_THEME_META } from "@/ui/theme";
 import { isCtrlClick } from "@/utils/common-utils";
@@ -18,7 +19,20 @@ const QUICK_LAYERS: readonly QuickLayer[] = [
   { id: "military", label: () => t("Military") }
 ];
 
+type QuickLens = { id: EconomicLensId; label: () => string; tip: () => string };
+const QUICK_LENSES: readonly QuickLens[] = [
+  { id: "gdpPerCapita", label: () => t("GDP/Cap"), tip: () => t("Toggle GDP / Wealth per Capita Choropleth lens") },
+  {
+    id: "tradeFlows",
+    label: () => t("Flows"),
+    tip: () => t("Toggle Directional Trade-Flow Arrows & Chokepoints lens")
+  },
+  { id: "tradeSphere", label: () => t("Spheres"), tip: () => t("Toggle Trade Dependency / Economic Sphere lens") },
+  { id: "priceStress", label: () => t("Stress"), tip: () => t("Toggle Price Stress & Shortage lens") }
+];
+
 let unsubscribeLayers: (() => void) | null = null;
+let unsubscribeLenses: (() => void) | null = null;
 let unsubscribeTheme: (() => void) | null = null;
 
 /** Mount the floating geopolitical quick-navigation HUD into #optionsContainer */
@@ -28,6 +42,7 @@ export function initMapHud(): void {
 
   findEl("mapHud")?.remove();
   unsubscribeLayers?.();
+  unsubscribeLenses?.();
   unsubscribeTheme?.();
 
   const collapsed = safeGetCollapsed();
@@ -42,10 +57,18 @@ export function initMapHud(): void {
       `<button type="button" class="map-hud-btn" data-hud-layer="${id}" data-tip="${t("Toggle {{- layer}} (Ctrl+click for style)", { layer: label() })}">${label()}</button>`
   ).join("");
 
+  const lensButtons = QUICK_LENSES.map(
+    ({ id, label, tip }) =>
+      `<button type="button" class="map-hud-btn" data-hud-lens="${id}" data-tip="${tip()}">${label()}</button>`
+  ).join("");
+
   hud.innerHTML = /* html */ `
     <button type="button" id="mapHudToggle" class="map-hud-btn map-hud-toggle" aria-expanded="${!collapsed}" data-tip="${collapsed ? t("Expand quick bar") : t("Collapse quick bar")}">${collapsed ? "»" : "«"}</button>
     <div class="map-hud-items">
       ${layerButtons}
+      <span class="map-hud-sep" aria-hidden="true"></span>
+      ${lensButtons}
+      <button type="button" id="mapHudLedger" class="map-hud-btn" data-tip="${t("Open Global Economic Ledger")}">${t("Ledger")}</button>
       <span class="map-hud-sep" aria-hidden="true"></span>
       <button type="button" id="mapHudSearch" class="map-hud-btn icon-search" data-shortcut="Space" data-tip="${t("Search map and commands")}">${t("Search")}</button>
       <button type="button" id="mapHudZoom" class="map-hud-btn icon-resize-normal" data-shortcut="0" data-tip="${t("Reset map zoom")}">${t("Reset")}</button>
@@ -57,6 +80,7 @@ export function initMapHud(): void {
   hud.addEventListener("click", onHudClick);
 
   unsubscribeLayers = Layers.subscribe(syncMapHud);
+  unsubscribeLenses = EconomicLenses.subscribe(syncMapHud);
   unsubscribeTheme = onUiThemeChange(() => syncMapHud());
   syncMapHud();
 }
@@ -69,6 +93,13 @@ export function syncMapHud(): void {
   for (const button of hud.querySelectorAll<HTMLElement>("[data-hud-layer]")) {
     const id = button.dataset.hudLayer as LayerId;
     const isOn = Layers.isOn(id);
+    button.classList.toggle("active", isOn);
+    button.setAttribute("aria-pressed", String(isOn));
+  }
+
+  for (const button of hud.querySelectorAll<HTMLElement>("[data-hud-lens]")) {
+    const id = button.dataset.hudLens as EconomicLensId;
+    const isOn = EconomicLenses.isOn(id);
     button.classList.toggle("active", isOn);
     button.setAttribute("aria-pressed", String(isOn));
   }
@@ -90,6 +121,18 @@ function onHudClick(event: MouseEvent): void {
     if (isCtrlClick(event)) void Controllers.StyleEditor.open(layerId);
     else Layers.toggle(layerId);
     syncMapHud();
+    return;
+  }
+
+  const lensId = target.dataset.hudLens as EconomicLensId | undefined;
+  if (lensId) {
+    EconomicLenses.toggle(lensId);
+    syncMapHud();
+    return;
+  }
+
+  if (target.id === "mapHudLedger") {
+    void Controllers.EconomicLedger.open();
     return;
   }
 

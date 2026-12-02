@@ -4,6 +4,25 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.2.3] — 2026-12-02 (Economic Map Lenses, Global Economic Ledger, Policy Simulator & Realism Fixes)
+
+![Economic Map Lens — GDP / Wealth per Capita Choropleth](docs/images/v0.2.3-gdp-per-capita-lens.jpg)
+
+![Economic Map Lens — Trade Spheres & Dependency](docs/images/v0.2.3-trade-spheres-lens.jpg)
+
+![Global Economic Ledger & Simulation — Economic Spheres & Banking Hubs](docs/images/v0.2.3-global-economic-ledger.jpg)
+
+### Added
+- **Economic Map Lenses (4 Toggleable Overlays):** Added **GDP / Wealth per Capita** (Province/State), composable **Directional Trade-Flow Arrows & Chokepoints** (curved arcs scaled by trade value and colored by top exported good), **Trade Spheres & Dependency** (Great Power trade and sovereign debt dominance), and **Price Stress & Shortages** (`All`, `Food`, `Fuel`, `Military`) overlays to the Floating Map HUD, Layers tab, interactive floating legend, and cell/vector map hover tooltips.
+- **Global Economic Ledger & Unified Simulation Dialog:** Added a searchable, sortable **Global Economic Ledger & Simulation** dialog with 6 tabs (**States**, **Economic Spheres** with **Global Banking Hubs**, **Top 20 Burgs**, **Top 20 Markets**, **Shocks**, and **Trends**), integrated `+1 Mo` / `+1 Yr` / `+5 Yr` / `Reset` / `Auto-roll Shocks` controls, and direct **CSV** & Landscape **PDF Report** exports across all 6 tabs.
+- **What-If Policy Preview with Stability & Exports:** Added live projected delta badges (`Treasury`, `Prosperity`, `Trade Balance`, `Inflation`, `Stability`) before committing tax, tariff, minting, subsidy, or doctrine edits inside `StateBudgetEditor`, plus **CSV** & Portrait **PDF** policy proposal exports.
+
+### Improved
+- **Demographic & Development Drift, Sovereign Debt Restructuring & Debt-Leverage Spheres:** Added multi-year prosperity/shock-driven population and cell development drift (naturally unlocking dormant `Saltpeter`/`Coal`/`Oil` deposits); wired Banking Hub foreign-debt leverage into `TradeDependency` and Economic Spheres; and added sticky foreign creditors, war debt repudiation, and sovereign debt restructuring (`-45%` principal haircut + decaying credit spread penalty) after prolonged defaults.
+
+### Fixed
+- **Save Serialization, State Regen, Mid-Run Spending, Inflation Math & Layout:** Stripped transient `#economicLensFill` and `#economicLensFlows` SVG overlays from `.map` saves; preserved State `0` unions, shocks, and simulation clock (with locked-state ID remapping) across `States.regenerate()`; included mid-run Land Tax, Transit Tolls, and Minting Seigniorage in `StateOrders` spending (with a `0.75×` `fiscalCrisis` austerity cap); fixed geometric inflation compounding inside EMA market prices; deflated `Price Stress` scarcity ratios against inflation; and ensured `tradeDependency` caches stay invalidation-safe across diplomacy edits.
+
 ## [v0.2.2] — 2026-12-02 (Multi-Cycle Simulation, World Shocks, State PDF Reports & Continents & Arcs Cultures)
 
 ![Treasury Reserves, Debt & Monetary Health Sparklines](docs/images/v0.2.2-treasury-reserves-and-sparklines.png)

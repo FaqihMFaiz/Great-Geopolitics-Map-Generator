@@ -2,9 +2,11 @@
 
 import { Controllers } from "@/controllers";
 import { LAYER_TOGGLES, underlineHotkey } from "@/data/layer-labels";
+import type { GdpGranularity, StressCategory } from "@/model/economy/economic-lenses-data";
 import { Options } from "@/model/options/options-model";
 import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
+import { EconomicLenses, type EconomicLensId } from "@/renderers/overlays/economic-lenses";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { isCtrlClick } from "@/utils/common-utils";
 import { sentences, t } from "@/utils/i18n";
@@ -61,6 +63,11 @@ const TEMPLATE = /* html */ `
       style="width: 100%"
     ></button>
   </div>
+  <div id="economicLensesSection" style="margin: 0.35em 0 0.4em;">
+    <div style="font-size: 0.92em; font-weight: 600; opacity: 0.85;">${t("Economic Lenses")}</div>
+    <div id="economicLensesGrid" class="layers-econ-lenses"></div>
+    <div id="economicLensesSub" class="layers-econ-sub" style="display: none;"></div>
+  </div>
   <div class="tip">${t("Click to toggle the layer")}. ${t("Ctrl + click to edit layer style")}</div>
   <div id="viewMode" data-tip="${t("Set view mode")}">
     <p>${t("View mode")}:</p>
@@ -107,7 +114,58 @@ function render(): void {
     modeButton.textContent = grouped ? t("Cultures view: Clades") : t("Cultures view: Subcultures");
     modeButton.classList.toggle("pressed", grouped);
   }
+
+  const lenses: { id: EconomicLensId; label: string; tip: string }[] = [
+    { id: "gdpPerCapita", label: t("GDP / Capita"), tip: t("GDP and wealth per capita choropleth") },
+    { id: "tradeFlows", label: t("Trade Flows"), tip: t("Directional market trade arcs and chokepoints") },
+    { id: "tradeSphere", label: t("Trade Spheres"), tip: t("Great Power import/export dominance spheres") },
+    { id: "priceStress", label: t("Price Stress"), tip: t("Food, fuel/utilities, and military supply deficits") }
+  ];
+  ensureEl("economicLensesGrid").innerHTML = lenses
+    .map(
+      ({ id, label, tip }) =>
+        `<button type="button" data-lens="${id}" data-tip="${tip}" class="${EconomicLenses.isOn(id) ? "" : "buttonoff"}">${label}</button>`
+    )
+    .join("");
+
+  const subRow = ensureEl("economicLensesSub");
+  if (EconomicLenses.isOn("gdpPerCapita")) {
+    const mode = EconomicLenses.getGdpGranularity();
+    subRow.style.display = "flex";
+    subRow.innerHTML = (["province", "state"] as GdpGranularity[])
+      .map(
+        m =>
+          `<button type="button" data-lens-gran="${m}" class="${mode === m ? "pressed" : "buttonoff"}">${m === "province" ? t("By Province") : t("By State")}</button>`
+      )
+      .join("");
+  } else if (EconomicLenses.isOn("priceStress")) {
+    const cat = EconomicLenses.getStressCategory();
+    const cats: { id: StressCategory; label: string }[] = [
+      { id: "all", label: t("All") },
+      { id: "food", label: t("Food") },
+      { id: "utilities", label: t("Fuel/Utilities") },
+      { id: "military", label: t("Military") }
+    ];
+    subRow.style.display = "flex";
+    subRow.innerHTML = cats
+      .map(
+        c =>
+          `<button type="button" data-lens-stress="${c.id}" class="${cat === c.id ? "pressed" : "buttonoff"}">${c.label}</button>`
+      )
+      .join("");
+  } else {
+    subRow.style.display = "none";
+    subRow.innerHTML = "";
+  }
 }
+
+ensureEl("economicLensesSection").addEventListener("click", event => {
+  const btn = (event.target as HTMLElement | null)?.closest<HTMLElement>("button");
+  if (!btn) return;
+  if (btn.dataset.lens) EconomicLenses.toggle(btn.dataset.lens as EconomicLensId);
+  else if (btn.dataset.lensGran) EconomicLenses.setGdpGranularity(btn.dataset.lensGran as GdpGranularity);
+  else if (btn.dataset.lensStress) EconomicLenses.setStressCategory(btn.dataset.lensStress as StressCategory);
+});
 
 ensureEl("culturesCladeMode").addEventListener("click", () => {
   options.app.cultures ??= { groupByClade: false };
@@ -128,6 +186,7 @@ ensureEl("mapLayers").addEventListener("click", event => {
 ensureEl("layersOrderButton").addEventListener("click", () => void Controllers.LayersOrder.open());
 
 Layers.subscribe(render);
+EconomicLenses.subscribe(render);
 Layers.subscribe(() => ViewportLayers.renderNow());
 
 // the 3d view renders the map as a texture: refresh it on any layer change, once the batch has settled

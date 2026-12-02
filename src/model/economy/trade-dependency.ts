@@ -32,6 +32,8 @@ export type PartnerLeverage = {
   importShare: number;
   leverageScore: number;
   criticalGoods: string[];
+  debtHeld?: number;
+  debtLeverage?: number;
 };
 
 export type StateTradeDependency = {
@@ -180,13 +182,50 @@ class TradeDependencyModule {
         criticalGoods
       });
     }
+    // Add Banking Hub sovereign debt leverage when owed to a foreign creditor state
+    const debt = state.economy?.debt || 0;
+    const lenderId = state.economy?.lenderStateId || 0;
+    const lenderState = lenderId ? pack.states?.[lenderId] : undefined;
+    const debtToGdp = debt > 0 ? debt / Math.max(gdp * 12, 10) : 0;
+    const debtLeverage =
+      debt > 0 && lenderId && lenderId !== stateId && lenderState && !lenderState.removed
+        ? Math.round(minmax(debtToGdp * 35, 0, 45))
+        : 0;
+    if (debtLeverage > 0 && lenderState) {
+      const existing = partners.find(p => p.partnerId === lenderId);
+      if (existing) {
+        existing.debtHeld = rn(debt, 2);
+        existing.debtLeverage = debtLeverage;
+        existing.leverageScore = Math.min(100, existing.leverageScore + debtLeverage);
+      } else {
+        partners.push({
+          partnerId: lenderId,
+          name: lenderState.name || t("Neutrals"),
+          color: lenderState.color || "#ccc",
+          exports: 0,
+          imports: 0,
+          volume: 0,
+          tradeShare: 0,
+          importShare: 0,
+          leverageScore: debtLeverage,
+          criticalGoods: [],
+          debtHeld: rn(debt, 2),
+          debtLeverage
+        });
+      }
+    }
     partners.sort((a, b) => b.leverageScore - a.leverageScore || b.volume - a.volume);
 
     const exposureScore = minmax((trade.imports * 1.2 + trade.exports * 0.6) / Math.max(1, gdp), 0, 1);
     const concWeight = minmax(openness / 0.25, 0, 1);
     const critScore = critWeightTotal > 0 ? minmax(critWeightedSum / critWeightTotal, 0, 1) : 0;
+    const debtExposureBoost = debtLeverage > 0 ? Math.round(minmax(debtToGdp * 12, 0, 18)) : 0;
     const index = Math.round(
-      minmax((exposureScore * 0.4 + concentration * concWeight * 0.35 + critScore * 0.25) * 100, 0, 100)
+      minmax(
+        (exposureScore * 0.4 + concentration * concWeight * 0.35 + critScore * 0.25) * 100 + debtExposureBoost,
+        0,
+        100
+      )
     );
     const tier = this.getTier(index);
 

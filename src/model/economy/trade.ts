@@ -224,15 +224,15 @@ export class TradeModule {
         const freshRural = day.rural[good.i] || 0;
         const carried = day.carried?.[good.i] || 0;
         day.supply[good.i] = freshRural + Math.min(carried * 0.2, day.depth[good.i] * 0.5);
-        if (freshRural > 0 && carried > 0) day.rural[good.i] = rn(freshRural + carried, 2);
         const coversNeeds = Object.keys(good.demandCoverage ?? {}).length > 0;
         day.listPrice[good.i] = coversNeeds ? good.value : good.value * Math.min(1, expected) ** OPENING_ELASTICITY;
         const freshPrice = this.getBalancePrice(day, good);
+        const targetPrice = freshPrice * (1 + infl * 0.5) * heat;
         const prevPrice = prevGoods?.[good.i]?.price;
         const emaPrice =
-          prevPrice && prevPrice > 0 ? freshPrice * PRICE_EMA_ALPHA + prevPrice * (1 - PRICE_EMA_ALPHA) : freshPrice;
+          prevPrice && prevPrice > 0 ? targetPrice * PRICE_EMA_ALPHA + prevPrice * (1 - PRICE_EMA_ALPHA) : targetPrice;
         this.getMarketGood(market, good).price = minmax(
-          emaPrice * (1 + infl * 0.5) * heat,
+          emaPrice,
           good.value * PRICE_FLOOR_FACTOR,
           good.value * PRICE_CEILING_FACTOR
         );
@@ -396,6 +396,14 @@ export class TradeModule {
         day.cash += earned - landTax;
         day.income += earned;
         day.landTaxPaid = (day.landTaxPaid || 0) + landTax;
+        if (landTax > 0 && day.ruralValueTotal && day.ruralValueByState) {
+          const totalVal = day.ruralValueTotal;
+          day.ruralValueByState.forEach((value, stateId) => {
+            if (!stateId || value <= 0) return;
+            const part = earned * (value / totalVal) * Taxes.getLandTaxRate(stateId);
+            if (part > 0) this.taxes[stateId] = (this.taxes[stateId] || 0) + part;
+          });
+        }
         const margin = fromRural * price * Markets.getMarginRate(market);
         this.payMarginAmount(market, margin);
         day.margin += margin;

@@ -6,6 +6,7 @@ import { EconomySimulation, type SimulationStepResult } from "@/model/economy/si
 import type { State } from "@/model/political/states-generator";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
+import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import type { EconomicShockType } from "@/types/economy";
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
@@ -94,6 +95,7 @@ function open(stateId = 0, tab: SimulationOverviewTab = "fiscal"): void {
 function redrawEconomyLayers(): void {
   const active = (["goods", "trade", "routes", "markets"] as const).filter(id => Layers.isOn(id));
   if (active.length) Layers.draw(...active);
+  EconomicLenses.redraw();
 }
 
 function afterStep(res: SimulationStepResult): void {
@@ -105,7 +107,10 @@ function afterStep(res: SimulationStepResult): void {
   });
   const extras = [
     res.spawnedShocks.length ? t("{{n}} shock(s)", { n: res.spawnedShocks.length }) : "",
-    res.defaults.length ? t("{{n}} default(s)", { n: res.defaults.length }) : ""
+    res.defaults.length ? t("{{n}} default(s)", { n: res.defaults.length }) : "",
+    res.restructurings?.length ? t("{{n}} restructured", { n: res.restructurings.length }) : "",
+    res.repudiations?.length ? t("{{n}} debt repudiated", { n: res.repudiations.length }) : "",
+    res.unlockedDeposits ? t("{{n}} deposit(s) unlocked", { n: res.unlockedDeposits }) : ""
   ]
     .filter(Boolean)
     .join(" · ");
@@ -262,6 +267,10 @@ function bindEvents(): void {
       render();
       return;
     }
+    if (action === "openLedger") {
+      void Controllers.EconomicLedger.open();
+      return;
+    }
     if (action === "inspectState" && actionEl.dataset.state) {
       void Controllers.StateOverview.open(+actionEl.dataset.state, "economic");
       return;
@@ -311,6 +320,7 @@ function render(): void {
       <button type="button" data-es-action="simYear" data-tip="${t("Advance 4 quarterly cycles (1 year)")}">${t("Simulate Year")}</button>
       <button type="button" data-es-action="simFiveYears" data-tip="${t("Advance 10 semi-annual cycles (5 years)")}">${t("Simulate 5 Years")}</button>
       <button type="button" data-es-action="resetSim" class="icon-arrows-cw" data-tip="${t("Clear simulation clock, reserves, debt, inflation, history, and shocks")}">${t("Reset")}</button>
+      <button type="button" data-es-action="openLedger" data-tip="${t("Open Global Economic Ledger")}">${t("Ledger")}</button>
       <button type="button" id="economySimulationRefresh" class="icon-cw" data-es-action="refresh" data-tip="${t("Refresh")}"></button>
     </div>`;
 

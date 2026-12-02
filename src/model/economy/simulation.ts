@@ -3,16 +3,21 @@ import { EXPENSES } from "@/data/expenses";
 import { Accounts } from "@/model/economy/accounts";
 import { Corruption } from "@/model/economy/corruption";
 import { EconomicShocks } from "@/model/economy/economic-shocks";
+import { Goods } from "@/model/economy/goods-generator";
+import { Output } from "@/model/economy/output";
 import { Production } from "@/model/economy/production-generator";
+import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
 import type { BankingHubRank, EconomicShock, MarketCarryOver, StateEconomySnapshot } from "@/types/economy";
+import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
 
 export const DEBT_CEILING_RATIO = 3.0;
 export const DEBT_RECOVERY_RATIO = 2.4;
+export const DEBT_RESTRUCTURE_RATIO = 4.2;
 export const MAX_HISTORY_POINTS = 24;
 
 export type SimulationStepResult = {
@@ -20,9 +25,13 @@ export type SimulationStepResult = {
   monthsAdvanced: number;
   spawnedShocks: EconomicShock[];
   defaults: number[];
+  restructurings: number[];
+  repudiations: number[];
+  unlockedDeposits: number;
 };
 
 class EconomySimulationModule {
+  private devAcc = new WeakMap<object, Float32Array>();
   getClock(): { cycle: number; months: number } {
     const root = pack.states?.[0]?.economy;
     return { cycle: root?.simCycle || 0, months: root?.simMonths || 0 };
@@ -90,7 +99,12 @@ class EconomySimulationModule {
     if (!state) return 0.08;
     const stab = Stability.get(stateId)?.stability ?? 0.5;
     const corr = Corruption.ofState(state, state.economy.collected || 0);
-    return minmax(0.04 + (1 - stab) * 0.08 + (corr / 100) * 0.08 + Math.min(0.15, debtToGdp * 0.04), 0.03, 0.35);
+    const penalty = state.economy.creditPenalty || 0;
+    return minmax(
+      0.04 + (1 - stab) * 0.08 + (corr / 100) * 0.08 + Math.min(0.15, debtToGdp * 0.04) + penalty,
+      0.03,
+      0.42
+    );
   }
 
   simulateMonth(opts?: { rollShocks?: boolean; rng?: () => number }): SimulationStepResult {
@@ -115,6 +129,9 @@ class EconomySimulationModule {
     const rng = opts?.rng ?? Math.random;
     const spawnedShocks: EconomicShock[] = [];
     const defaultSet = new Set<number>();
+    const restructureSet = new Set<number>();
+    const repudiationSet = new Set<number>();
+    let unlockedDeposits = 0;
 
     const root = pack.states?.[0]?.economy;
 
@@ -127,7 +144,9 @@ class EconomySimulationModule {
       Taxes.collect();
       Pack.markChanged();
 
-      const hubs = this.getBankingHubs().filter(h => h.score >= 35);
+      const hubs = this.getBankingHubs();
+      const eligibleHubs = hubs.filter(h => h.score >= 35);
+      const hubScoreById = new Map(hubs.map(h => [h.stateId, h.score]));
       const nextCycle = (root?.simCycle || 0) + 1;
 
       for (const state of pack.states ?? []) {
@@ -143,10 +162,26 @@ class EconomySimulationModule {
         const gdp = acc?.product || 0;
         const prevReserve = state.economy.treasuryReserve ?? 0;
         const prevDebt = state.economy.debt ?? 0;
+        let prevLender = state.economy.lenderStateId || 0;
         const annualGdp = Math.max(gdp * 12, 10);
         const prevRatio = prevDebt / annualGdp;
         const annualRate = this.computeBorrowingRate(state.i, prevRatio);
-        const interestDue = prevDebt * annualRate * (monthsPerStep / 12);
+        let interestDue = prevDebt * annualRate * (monthsPerStep / 12);
+
+        // War against your foreign creditor repudiates debt service and breaks credit ties
+        if (prevDebt > 0 && prevLender > 0 && state.diplomacy?.[prevLender] === "Enemy") {
+          const creditorName = pack.states?.[prevLender]?.name || `#${prevLender}`;
+          EconomicShocks.logEvent(
+            nextCycle,
+            "plagueStrike",
+            t("Debt Repudiation: {{debtor}}", { debtor: state.name }),
+            t("Suspended vs {{creditor}}", { creditor: creditorName })
+          );
+          prevLender = 0;
+          interestDue = 0;
+          repudiationSet.add(state.i);
+        }
+
         const baseFlow = (state.economy.treasury || 0) * monthsPerStep - interestDue;
 
         let mintingRate = minmax(state.economy.mintingRate || 0, 0, MAX_MINTING_RATE);
@@ -186,10 +221,26 @@ class EconomySimulationModule {
         let lenderStateId = 0;
         if (debt > 0) {
           const domLiq = acc?.strata?.bankingLiquidity ?? 0;
-          if (domLiq >= debt * 0.5 && !state.economy.fiscalCrisis) {
+          const existingHub = prevLender ? pack.states?.[prevLender] : undefined;
+          const keepStickyHub = Boolean(
+            prevLender > 0 &&
+              existingHub &&
+              !existingHub.removed &&
+              !existingHub.economy?.fiscalCrisis &&
+              state.diplomacy?.[prevLender] !== "Enemy" &&
+              (hubScoreById.get(prevLender) ?? 0) >= 25
+          );
+
+          if (keepStickyHub && existingHub) {
+            lenderStateId = prevLender;
+            existingHub.economy.interestEarned = rn((existingHub.economy.interestEarned || 0) + interestDue, 2);
+            existingHub.economy.treasuryReserve = rn((existingHub.economy.treasuryReserve || 0) + interestDue, 2);
+          } else if (domLiq >= debt * 0.5 && !state.economy.fiscalCrisis) {
             lenderStateId = 0;
           } else {
-            const foreignHub = hubs.find(h => h.stateId !== state.i && state.diplomacy?.[h.stateId] !== "Enemy");
+            const foreignHub = eligibleHubs.find(
+              h => h.stateId !== state.i && state.diplomacy?.[h.stateId] !== "Enemy"
+            );
             if (foreignHub) {
               lenderStateId = foreignHub.stateId;
               const lenderState = pack.states[lenderStateId];
@@ -201,14 +252,44 @@ class EconomySimulationModule {
           }
         }
 
-        const debtToGdp = debt / annualGdp;
+        let creditPenalty = Math.max(0, (state.economy.creditPenalty || 0) - 0.004 * monthsPerStep);
+        let defaultCycles = state.economy.defaultCycles || 0;
+        let debtToGdp = debt / annualGdp;
         let fiscalCrisis = Boolean(state.economy.fiscalCrisis);
         if (debtToGdp >= DEBT_CEILING_RATIO) {
           fiscalCrisis = true;
+          defaultCycles++;
           defaultSet.add(state.i);
           this.enforceAusterity(state);
+
+          // Debt restructuring relief prevents permanent mathematical lock-in
+          const trapUnpayable =
+            defaultCycles >= 3 && interestDue > Math.max(0, state.economy.treasury || 0) * monthsPerStep;
+          if (debtToGdp >= DEBT_RESTRUCTURE_RATIO || trapUnpayable) {
+            const haircut = rn(debt * 0.45, 2);
+            debt = rn(debt - haircut, 2);
+            debtToGdp = debt / annualGdp;
+            creditPenalty = rn(Math.min(0.16, creditPenalty + 0.08), 4);
+            defaultCycles = 0;
+            if (lenderStateId > 0 && pack.states?.[lenderStateId]) {
+              const lender = pack.states[lenderStateId];
+              const writeDown = rn(Math.min((lender.economy.treasuryReserve || 0) * 0.3, haircut * 0.25), 2);
+              if (writeDown > 0)
+                lender.economy.treasuryReserve = rn((lender.economy.treasuryReserve || 0) - writeDown, 2);
+            }
+            restructureSet.add(state.i);
+            EconomicShocks.logEvent(
+              nextCycle,
+              "plagueStrike",
+              t("Debt Restructuring: {{state}}", { state: state.name }),
+              t("-45% principal (-{{cut}})", { cut: haircut })
+            );
+          }
         } else if (fiscalCrisis && debtToGdp < DEBT_RECOVERY_RATIO && netFlow >= 0) {
           fiscalCrisis = false;
+          defaultCycles = 0;
+        } else if (!fiscalCrisis) {
+          defaultCycles = 0;
         }
 
         const prevInfl = state.economy.inflation ?? 0;
@@ -233,6 +314,8 @@ class EconomySimulationModule {
         state.economy.interestPaid = rn(interestDue, 2);
         state.economy.lenderStateId = lenderStateId;
         state.economy.fiscalCrisis = fiscalCrisis;
+        state.economy.defaultCycles = defaultCycles;
+        state.economy.creditPenalty = rn(creditPenalty, 4);
         state.economy.inflation = inflation;
 
         const snapshot: StateEconomySnapshot = {
@@ -257,6 +340,7 @@ class EconomySimulationModule {
       }
 
       EconomicShocks.applyStepEffects(monthsPerStep);
+      unlockedDeposits += this.applyDemographicAndDevelopmentDrift(monthsPerStep);
       EconomicShocks.tick(monthsPerStep);
       const rollChance = Math.min(0.65, 0.2 + monthsPerStep * 0.12);
       if (shouldRoll && rng() < rollChance) {
@@ -270,7 +354,10 @@ class EconomySimulationModule {
       cyclesRun: count,
       monthsAdvanced: count * monthsPerStep,
       spawnedShocks,
-      defaults: Array.from(defaultSet)
+      defaults: Array.from(defaultSet),
+      restructurings: Array.from(restructureSet),
+      repudiations: Array.from(repudiationSet),
+      unlockedDeposits
     };
   }
 
@@ -291,11 +378,135 @@ class EconomySimulationModule {
       delete state.economy.interestEarned;
       delete state.economy.lenderStateId;
       delete state.economy.fiscalCrisis;
+      delete state.economy.defaultCycles;
+      delete state.economy.creditPenalty;
       delete state.economy.inflation;
       delete state.economy.history;
       if (!state.economy.manualMinting) delete state.economy.mintingRate;
     }
     Pack.markChanged();
+  }
+
+  /** Evolves population from prosperity/food/shocks and inches infrastructure-funded cell development forward */
+  private applyDemographicAndDevelopmentDrift(monthsPerStep: number): number {
+    const cells = pack.cells;
+    if (!cells?.i?.length) return 0;
+
+    const states = pack.states ?? [];
+    const activeShocks = EconomicShocks.getActive();
+    const stateRates = new Map<number, { urbanGrowth: number; ruralGrowth: number; devRate: number }>();
+
+    for (const state of states) {
+      if (!state?.i || state.removed) continue;
+      const acc = Accounts.ofState(state.i);
+      const pros = acc?.prosperity ?? 0.35;
+      const afford = acc?.strata?.stapleAffordability ?? 0.85;
+      const infra = StateOrders.getProvision(state, "infrastructure");
+      const mfgShare = acc?.product ? (acc.manufacturing || 0) / acc.product : 0;
+      const stateShocks = activeShocks.filter(s => !s.stateId || s.stateId === state.i);
+      let shockDrag = 0;
+      for (const s of stateShocks) {
+        if (s.type === "plagueStrike") shockDrag += 0.004 * s.severity;
+        else if (s.type === "harvestBlight") shockDrag += 0.0025 * s.severity;
+        else if (s.type === "bumperHarvest") shockDrag -= 0.0015 * s.severity;
+      }
+
+      const annualPopDelta = minmax(
+        (pros - 0.35) * 0.025 + (afford - 0.7) * 0.015 - (state.economy.fiscalCrisis ? 0.006 : 0) - shockDrag,
+        -0.035,
+        0.022
+      );
+      const stepFactor = monthsPerStep / 12;
+      const ruralGrowth = annualPopDelta * stepFactor;
+      const urbanGrowth = annualPopDelta * 1.15 * stepFactor;
+      const devRate =
+        state.economy.fiscalCrisis || !cells.development
+          ? 0
+          : minmax((infra * 0.45 + pros * 0.3 + mfgShare * 0.25) * 0.85, 0, 1) * stepFactor;
+      stateRates.set(state.i, { urbanGrowth, ruralGrowth, devRate });
+    }
+
+    for (const burg of pack.burgs ?? []) {
+      if (!burg?.i || burg.removed || !burg.state) continue;
+      const rates = stateRates.get(burg.state);
+      if (!rates || Math.abs(rates.urbanGrowth) < 1e-5) continue;
+      burg.population = rn(Math.max(0.2, (burg.population || 0.2) * (1 + rates.urbanGrowth)), 3);
+    }
+
+    let unlockedDeposits = 0;
+    const devArr = cells.development;
+    let accArr = devArr ? this.devAcc.get(cells) : undefined;
+    if (devArr && !accArr) {
+      accArr = new Float32Array(cells.i.length);
+      this.devAcc.set(cells, accArr);
+    }
+
+    for (const c of cells.i) {
+      if ((cells.h?.[c] ?? 0) < 20) continue;
+      const sId = cells.state?.[c] || 0;
+      const rates = sId ? stateRates.get(sId) : undefined;
+      if (!rates) continue;
+
+      if (cells.pop && cells.pop[c] > 0 && Math.abs(rates.ruralGrowth) >= 1e-5) {
+        cells.pop[c] = rn(Math.max(0.1, cells.pop[c] * (1 + rates.ruralGrowth)), 2);
+      }
+
+      if (devArr && accArr && rates.devRate > 0 && devArr[c] > 0 && devArr[c] < 100) {
+        const burgBonus = cells.burg?.[c] ? 1.45 : 0.85;
+        const nextAcc = accArr[c] + rates.devRate * burgBonus;
+        if (nextAcc >= 1) {
+          const stepUp = Math.floor(nextAcc);
+          accArr[c] = nextAcc - stepUp;
+          const prevDev = devArr[c];
+          const newDev = Math.min(100, prevDev + stepUp);
+          devArr[c] = newDev;
+          const goodId = cells.good?.[c] || 0;
+          const good = goodId ? Goods.get(goodId) : undefined;
+          if (good?.discoveryThreshold && prevDev < good.discoveryThreshold && newDev >= good.discoveryThreshold) {
+            if (!Output.isDepositDormant(good, c)) unlockedDeposits++;
+          }
+        } else {
+          accArr[c] = nextAcc;
+        }
+      }
+    }
+
+    // Keep cached state & province rural/urban sums synchronized with drifted cell/burg populations
+    for (const state of states) {
+      if (!state?.i || state.removed) continue;
+      state.rural = 0;
+      state.urban = 0;
+    }
+    for (const prov of pack.provinces ?? []) {
+      if (!prov?.i || prov.removed) continue;
+      prov.rural = 0;
+      prov.urban = 0;
+    }
+    if (cells.pop) {
+      for (const c of cells.i) {
+        if ((cells.h?.[c] ?? 0) < 20) continue;
+        const pop = cells.pop[c] || 0;
+        const sId = cells.state?.[c] || 0;
+        if (sId && states[sId] && !states[sId].removed) states[sId].rural = rn((states[sId].rural || 0) + pop, 2);
+        const pId = cells.province?.[c] || 0;
+        if (pId && pack.provinces?.[pId] && !pack.provinces[pId].removed) {
+          pack.provinces[pId].rural = rn((pack.provinces[pId].rural || 0) + pop, 2);
+        }
+      }
+    }
+    for (const burg of pack.burgs ?? []) {
+      if (!burg?.i || burg.removed) continue;
+      const sId = burg.state || 0;
+      if (sId && states[sId] && !states[sId].removed) {
+        states[sId].urban = rn((states[sId].urban || 0) + (burg.population || 0), 2);
+      }
+      const pId = cells.province?.[burg.cell] || 0;
+      if (pId && pack.provinces?.[pId] && !pack.provinces[pId].removed) {
+        pack.provinces[pId].urban = rn((pack.provinces[pId].urban || 0) + (burg.population || 0), 2);
+      }
+    }
+
+    return unlockedDeposits;
   }
 
   private snapshotMarketGoods(): MarketCarryOver | undefined {

@@ -8,8 +8,8 @@ afterEach(() => {
 });
 
 describe("versioning & release changelog announcement", () => {
-  it("tracks v0.2.2 as fork version while keeping v1.157.0 map serialization compatibility", () => {
-    expect(FORK_VERSION).toBe("0.2.2");
+  it("tracks v0.2.3 as fork version while keeping v1.157.0 map serialization compatibility", () => {
+    expect(FORK_VERSION).toBe("0.2.3");
     expect(VERSION).toBe("1.157.0");
   });
 
@@ -22,8 +22,9 @@ describe("versioning & release changelog announcement", () => {
     expect(hasNewForkVersion("0.1.3a", "0.2.0")).toBe(true);
     expect(hasNewForkVersion("0.2.0", "0.2.1")).toBe(true);
     expect(hasNewForkVersion("0.2.1", "0.2.2")).toBe(true);
-    expect(hasNewForkVersion("0.1.1", "0.2.2")).toBe(true);
-    expect(hasNewForkVersion("0.2.2", "0.2.2")).toBe(false);
+    expect(hasNewForkVersion("0.2.2", "0.2.3")).toBe(true);
+    expect(hasNewForkVersion("0.1.1", "0.2.3")).toBe(true);
+    expect(hasNewForkVersion("0.2.3", "0.2.3")).toBe(false);
   });
 
   it("opens ReleaseNotes automatically when no matching fork version is stored", async () => {

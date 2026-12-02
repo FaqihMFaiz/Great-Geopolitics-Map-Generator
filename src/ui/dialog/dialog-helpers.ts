@@ -39,7 +39,8 @@ const REFRESHABLE_EDITORS = [
   "journeysOverviewRefresh",
   "stateOverviewRefresh",
   "tradeDiplomacyRefresh",
-  "economySimulationRefresh"
+  "economySimulationRefresh",
+  "economicLedgerRefresh"
 ];
 
 /** Close dialogs about one entity: after a regeneration their ids may name another */

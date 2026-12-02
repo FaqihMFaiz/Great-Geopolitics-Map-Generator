@@ -118,6 +118,8 @@ export interface StateFinance {
   interestEarned?: number; // interest earned as a banking hub last cycle
   lenderStateId?: number; // 0 = domestic merchant guilds, >0 = foreign banking hub state id
   fiscalCrisis?: boolean; // true when debt exceeds DEBT_CEILING_RATIO of annual GDP
+  defaultCycles?: number; // consecutive simulation cycles spent in fiscal crisis
+  creditPenalty?: number; // sovereign borrowing spread penalty after restructuring
   mintingRate?: number; // coin debasement / minting rate (0..MAX_MINTING_RATE)
   manualMinting?: boolean; // true once player sets minting explicitly
   inflation?: number; // accumulated domestic inflation (0..1)
@@ -351,8 +353,23 @@ class StatesModule {
     const count = Math.min(statesCount, validBurgs.length) + 1;
     let spacing = (options.map.graph.width + options.map.graph.height) / 2 / count;
     const capitalsTree = quadtree<[number, number]>();
+    const oldRoot = pack.states[0]?.economy;
+    const remappedShocks = (oldRoot?.shocks ?? []).flatMap(shock => {
+      if (!shock.stateId) return [shock];
+      const mapped = lockedStateIds.indexOf(shock.stateId) + 1;
+      return mapped > 0 ? [{ ...shock, stateId: mapped }] : [];
+    });
+    const rootEconomy: StateFinance = {
+      ...noFinance(),
+      ...(oldRoot?.unions ? { unions: oldRoot.unions } : {}),
+      ...(oldRoot?.simCycle ? { simCycle: oldRoot.simCycle } : {}),
+      ...(oldRoot?.simMonths ? { simMonths: oldRoot.simMonths } : {}),
+      ...(oldRoot?.autoShocks !== undefined ? { autoShocks: oldRoot.autoShocks } : {}),
+      ...(remappedShocks.length ? { shocks: remappedShocks } : {}),
+      ...(oldRoot?.shockLog?.length ? { shockLog: oldRoot.shockLog } : {})
+    };
     const newStates: State[] = [
-      { ...pack.states[0], i: 0, name: pack.states[0].name, economy: noFinance(), tags: pack.states[0]?.tags || [] }
+      { ...pack.states[0], i: 0, name: pack.states[0].name, economy: rootEconomy, tags: pack.states[0]?.tags || [] }
     ];
 
     for (const state of lockedStates) {
@@ -366,13 +383,24 @@ class StatesModule {
       newStates.push(state);
     }
 
-    // their tariff rules follow the kept states' new ids; a rule that named only dropped states goes
+    // Remap locked states' tariff rules, trade pacts, and creditor ids to kept state ids
     for (const { economy } of lockedStates) {
       economy.tariffs = economy.tariffs.flatMap(rule => {
         if (rule.states === "all") return [rule];
         const states = rule.states.map(id => lockedStateIds.indexOf(id) + 1).filter(Boolean);
         return states.length ? [{ ...rule, states }] : [];
       });
+      if (economy.tradePacts) {
+        const nextPacts: NonNullable<StateFinance["tradePacts"]> = {};
+        for (const [partnerStr, pact] of Object.entries(economy.tradePacts)) {
+          const mapped = lockedStateIds.indexOf(+partnerStr) + 1;
+          if (mapped > 0) nextPacts[mapped] = pact;
+        }
+        economy.tradePacts = nextPacts;
+      }
+      if (economy.lenderStateId) {
+        economy.lenderStateId = lockedStateIds.indexOf(economy.lenderStateId) + 1;
+      }
     }
 
     for (const cellId of pack.cells.i) {

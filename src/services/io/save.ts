@@ -120,6 +120,8 @@ function prepareMapData(viewOnly = false): string {
   if (cloneTradeAnimation) cloneTradeAnimation.innerHTML = ""; // always remove transient trade animations
   cloneEl.querySelector("#journeyOverlay")?.remove(); // transient journey path-editing handles
   cloneEl.querySelector("#journeyTravel")?.remove(); // transient journey travel animation
+  cloneEl.querySelector("#economicLensFill")?.remove(); // transient economic lens choropleths
+  cloneEl.querySelector("#economicLensFlows")?.remove(); // transient economic lens trade-flow arcs
 
   const serializedSVG = new XMLSerializer().serializeToString(cloneEl);
 
