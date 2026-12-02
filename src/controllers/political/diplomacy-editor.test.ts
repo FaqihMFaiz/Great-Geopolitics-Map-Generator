@@ -3,6 +3,7 @@
 import { select } from "d3";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DiplomacyEditor } from "@/controllers/political/diplomacy-editor";
+import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import type { State } from "@/model/political/states-generator";
 import { Layers } from "@/renderers/layers";
@@ -275,5 +276,24 @@ describe("lifecycle", () => {
     DiplomacyEditor.open(1);
     expect(document.getElementById("diplomacyEditor")).toBeNull();
     expect(tip).toHaveBeenCalledWith("There should be at least 2 states to edit the diplomacy", false, "error");
+  });
+
+  test("bumps TradeDiplomacy and Pack revisions when painting, undoing, and applying relations", async () => {
+    DiplomacyEditor.open(1);
+    const startDiploRev = TradeDiplomacy.revision;
+    const startPackRev = Pack.revision;
+
+    choose("Enemy");
+    await paint([2]);
+    expect(TradeDiplomacy.revision).toBeGreaterThan(startDiploRev);
+    expect(Pack.revision).toBeGreaterThan(startPackRev);
+
+    const afterPaintDiploRev = TradeDiplomacy.revision;
+    action("Undo");
+    expect(TradeDiplomacy.revision).toBeGreaterThan(afterPaintDiploRev);
+
+    const afterUndoDiploRev = TradeDiplomacy.revision;
+    action("Apply");
+    expect(TradeDiplomacy.revision).toBeGreaterThan(afterUndoDiploRev);
   });
 });

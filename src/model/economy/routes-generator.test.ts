@@ -1110,3 +1110,104 @@ it("creates an air route through the editing API without routing flying burgs ov
     globalThis.styles = savedStyles;
   }
 });
+
+describe("Routes cache invalidation", () => {
+  it("invalidates getRoute and hasRoad when routes are reclassified or replaced at the same length", () => {
+    const savedStyles = (globalThis as any).styles;
+    (globalThis as any).styles = { routes: { groups: { roads: {}, trails: {} } } };
+    try {
+      (globalThis as any).pack = {
+        routes: [
+          {
+            i: 1,
+            group: "trails",
+            points: [
+              [0, 0, 1],
+              [10, 0, 2]
+            ],
+            feature: 0
+          }
+        ],
+        cells: { routes: { 1: { 2: 1 }, 2: { 1: 1 } } }
+      };
+      Routes.relink();
+
+      expect(Routes.getRoute(1, 2)?.group).toBe("trails");
+      expect(Routes.hasRoad(1)).toBe(false);
+
+      // In-place setGroup keeps the same array reference and length
+      Routes.setGroup(1, "roads");
+      expect(Routes.getRoute(1, 2)?.group).toBe("roads");
+      expect(Routes.hasRoad(1)).toBe(true);
+
+      // Same-length replacement via remove + add-back + relink must also refresh the index cache
+      Routes.remove(1);
+      expect(Routes.hasRoad(1)).toBe(false);
+      (pack.routes as any).push({
+        i: 99,
+        group: "roads",
+        points: [
+          [0, 0, 1],
+          [10, 0, 2]
+        ],
+        feature: 0
+      });
+      Routes.relink();
+      expect(Routes.getRoute(1, 2)?.i).toBe(99);
+      expect(Routes.hasRoad(1)).toBe(true);
+    } finally {
+      (globalThis as any).styles = savedStyles;
+    }
+  });
+
+  it("invalidates riverGeometryCache when river points or cells are replaced", () => {
+    (globalThis as any).pack = {
+      cells: {
+        h: [30, 30, 30],
+        p: [
+          [0, 0],
+          [10, 0],
+          [20, 0]
+        ]
+      }
+    };
+    options.map.graph.width = 1000;
+    options.map.graph.height = 800;
+    const river = {
+      i: 1,
+      cells: [1, 2],
+      points: [
+        [0, 0],
+        [10, 0]
+      ]
+    } as any;
+    (globalThis as any).pack.rivers = [river];
+    (Routes as any).riverGeometryCache.clear();
+    (Routes as any).riverGeometryCache.set(1, {
+      points: [
+        [0, 0],
+        [10, 0]
+      ],
+      anchorIndices: [0, 1],
+      cellsRef: river.cells,
+      pointsRef: river.points
+    });
+
+    const first = (Routes as any).getRiverGeometry(river);
+    expect(first.points).toEqual([
+      [0, 0],
+      [10, 0]
+    ]);
+
+    // Update river.points with a new array -> must recompute rather than returning stale geometry
+    river.points = [
+      [0, 0],
+      [50, 25]
+    ];
+    const updated = (Routes as any).getRiverGeometry(river);
+    expect(updated.points).not.toEqual([
+      [0, 0],
+      [10, 0]
+    ]);
+  });
+});

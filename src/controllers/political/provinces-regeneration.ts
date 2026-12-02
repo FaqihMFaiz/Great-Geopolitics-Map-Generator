@@ -80,7 +80,11 @@ function regenerate(): void {
 
   Provinces.regenerate(true, stateIds);
   unfog();
-  Layers.draw("borders", "provinces", "labels", "emblems");
+  if (Layers.isOn("provinces")) Layers.draw("borders", "provinces", "labels", "emblems");
+  else {
+    Layers.show("provinces");
+    Layers.draw("borders", "labels", "emblems");
+  }
   closeEntityDialogs();
   refreshEditors();
   Dialog.close(DIALOG_ID);

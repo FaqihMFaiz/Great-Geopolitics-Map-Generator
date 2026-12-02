@@ -1,19 +1,21 @@
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
+import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import { getDecima } from "@/model/units";
 import type { Deal, DealKind, DemandCategory, Good, Market, Transaction } from "@/types/economy";
 import { minmax, rn } from "@/utils/number-utils";
 import { DEAL_KINDS, Deals } from "./deals";
 import {
+  blendStrataWantShares,
   DEMAND_PRIORITY,
   DEMAND_TARGET_FACTORS,
   getVarietyShares,
   SAVINGS_RATE,
-  WANT_LIMITS,
-  WANT_SHARES
+  WANT_LIMITS
 } from "./demand";
 import { Goods } from "./goods-generator";
 import { Markets } from "./markets-generator";
+import { Routes } from "./routes-generator";
 import { type TariffRate, Taxes } from "./taxes";
 import { TradeDiplomacy } from "./trade-diplomacy";
 import { TradeRoutes } from "./trade-routes";
@@ -374,8 +376,10 @@ export class TradeModule {
     const netIncome = day.income - (day.landTaxPaid || 0);
     const budget = Math.min(day.cash, Math.min((1 - SAVINGS_RATE) * netIncome, netIncome - pollTax) - day.spent);
     if (budget <= 0.01) return;
+    const landShare = day.income > 0 ? Math.min(0.25, (day.landTaxPaid || 0) / day.income + 0.08) : 0.08;
+    const wantShares = blendStrataWantShares({ peasants: 1 - landShare, elites: landShare });
     DEMAND_PRIORITY.forEach((category, categoryIndex) => {
-      let money = budget * WANT_SHARES[category];
+      let money = budget * wantShares[category];
       const room = (good: Good) =>
         (day.ruralPeople * DEMAND_TARGET_FACTORS[category] * WANT_LIMITS[category] -
           (day.covered[categoryIndex] || 0)) /
@@ -547,7 +551,14 @@ export class TradeModule {
   /** Route costs from every market's center, measured again once routes, markets, diplomacy or burgs change */
   private getRouteCosts(): Float32Array[] {
     if (this.carriage && this.routeCosts) return this.routeCosts; // measured for this run
-    const source = [pack.cells.routes, pack.markets, Markets.revision, pack.burgs.length];
+    const source = [
+      pack.cells.routes,
+      pack.markets,
+      Markets.revision,
+      pack.burgs.length,
+      Routes.revision,
+      Pack.revision
+    ];
     if (
       !this.routeCosts ||
       this.routeDiplomacyRev !== TradeDiplomacy.revision ||

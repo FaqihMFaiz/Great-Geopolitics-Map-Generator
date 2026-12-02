@@ -8,6 +8,7 @@ import { TradeTraffic } from "@/model/economy/trade-traffic";
 import { Grid } from "@/model/graph/grid-generator";
 import { Pack } from "@/model/graph/pack-generator";
 import { MapEntities } from "@/model/map-entities";
+import { Development } from "@/model/society/development-generator";
 import { Notes } from "@/model/story/notes";
 import { convertTemperature, getCellPopulation, getFriendlyHeight, getFriendlyPrecipitation } from "@/model/units";
 import { goodBadge } from "@/renderers/draw-goods";
@@ -50,7 +51,7 @@ export function handleMouseMove(event: MouseEvent | TouchEvent): void {
   const gridCellId = Grid.findCell(point[0], point[1]);
 
   const targetId = (event.target as Element | null)?.id ?? "";
-  const stateKey = `${cellId}|${gridCellId}|${targetId}`;
+  const stateKey = `${cellId}|${gridCellId}|${targetId}|${Pack.revision}|${Layers.revision ?? 0}|${isDevelopmentOverlayShown() ? 1 : 0}`;
   if (stateKey === lastHoverStateKey) return;
   lastHoverStateKey = stateKey;
 
@@ -308,15 +309,33 @@ function getGoodsTip(target: SVGElement, cellId: number): string | undefined {
   if (icon) {
     const good = Goods.get(Number(icon.dataset.i));
     if (!good) return undefined;
-    const units = Output.ofCell(Number(icon.dataset.cell))[good.i] || 0; // 0 where the land is not developed enough
+    const depositCell = Number(icon.dataset.cell);
+    if (Output.isDepositDormant(good, depositCell)) {
+      const current = Development.ofCell(Output.getWorkingCell(depositCell));
+      return t("Dormant deposit: {{- good}} (requires Dev {{required}}+, current: {{current}})", {
+        good: badgeOf(good, escapeHtml(good.name)),
+        required: good.discoveryThreshold,
+        current
+      });
+    }
+    const units = Output.ofCell(depositCell)[good.i] || 0;
     return t("Deposit production: {{- production}}", { production: badgeOf(good, `${units}`) });
   }
 
   if (target.closest("#goodsCells")) {
-    const production = listGoods(Object.entries(Output.ofCell(cellId)))
+    const produced = Output.ofCell(cellId);
+    const production = listGoods(Object.entries(produced))
       .map(({ badge }) => badge)
       .join(" ");
-    return t("Cell rural production: {{- production}}", { production });
+    const hasFood = Object.entries(produced).some(
+      ([id, units]) =>
+        units > 0 && (Goods.get(+id)?.tags?.includes("food") || (Goods.get(+id)?.demandCoverage?.food ?? 0) > 0)
+    );
+    const farming = hasFood ? Output.getRuralFarmingMethod(cellId) : null;
+    const baseTip = t("Cell rural production: {{- production}}", { production });
+    return farming && farming.multiplier > 1
+      ? `${baseTip} · ${t("Farming")}: ${farming.name} ×${farming.multiplier}`
+      : baseTip;
   }
 
   if (target.closest("#goodsBurgs")) {

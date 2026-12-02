@@ -33,6 +33,17 @@ export const DEFAULT_ERAS: readonly Era[] = [
 export const DEFAULT_DEVELOPMENT = 33; // a culture's level when none is set: Commercial Revolution
 export const WILDLANDS_DEVELOPMENT = 3; // foragers
 
+export const PRODUCTION_METHOD_TIERS = {
+  subsistence: 6,
+  ironTools: 21,
+  watermill: 33,
+  coalDiscovery: 36,
+  blastFurnace: 40,
+  manufactory: 45,
+  oilDiscovery: 55,
+  mechanized: 70
+} as const;
+
 /** How a way of life adds to its culture's development */
 export const CULTURE_TYPE_DEVELOPMENT: Record<CultureType, number> = {
   Generic: 0,

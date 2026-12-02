@@ -1,6 +1,9 @@
 import { DEAL_KINDS } from "@/model/economy/deals";
+import { Pack } from "@/model/graph/pack-generator";
 import { rn } from "@/utils/number-utils";
 import { Goods } from "./goods-generator";
+import { Markets } from "./markets-generator";
+import { Routes } from "./routes-generator";
 import { TradeDiplomacy } from "./trade-diplomacy";
 import { TradeRoutes } from "./trade-routes";
 
@@ -12,6 +15,11 @@ export class TradeTrafficModule {
   private network: unknown = null; // and the route links they followed
   private routeCount = 0;
   private diplomacyRev = -1;
+  private packRevision = -1;
+  private marketsRev = -1;
+  private routesRev = -1;
+  private marketsSource: unknown = null;
+  private statesSource: unknown = null;
   private links = new Map<number, TrafficLink>(); // by link key
   private transitRevenueByState: number[] = [];
   private cellTransitRevenue = new Map<number, number>();
@@ -81,13 +89,23 @@ export class TradeTrafficModule {
       this.source === pack.deals &&
       this.network === cells.routes &&
       this.routeCount === routes.length &&
-      this.diplomacyRev === TradeDiplomacy.revision
+      this.diplomacyRev === TradeDiplomacy.revision &&
+      this.packRevision === Pack.revision &&
+      this.marketsRev === Markets.revision &&
+      this.routesRev === Routes.revision &&
+      this.marketsSource === pack.markets &&
+      this.statesSource === pack.states
     )
       return;
     this.source = pack.deals;
     this.network = cells.routes;
     this.routeCount = routes.length;
     this.diplomacyRev = TradeDiplomacy.revision;
+    this.packRevision = Pack.revision;
+    this.marketsRev = Markets.revision;
+    this.routesRev = Routes.revision;
+    this.marketsSource = pack.markets;
+    this.statesSource = pack.states;
     this.links.clear();
     this.transitRevenueByState = [];
     this.cellTransitRevenue.clear();

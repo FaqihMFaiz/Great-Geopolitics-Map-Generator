@@ -284,6 +284,7 @@ function onUnitChange(event: Event): void {
     case "urbanizationInput":
       units.population.urbanization.rate = +value;
       Pins.set("urbanization", +value);
+      refreshEditors();
       break;
 
     case "urbanDensityInput":

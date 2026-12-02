@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Accounts } from "@/model/economy/accounts";
 
 const { csvDownloadMock, pdfDownloadMock } = vi.hoisted(() => ({
   csvDownloadMock: vi.fn(),
@@ -180,8 +181,9 @@ import { Deals } from "@/model/economy/deals";
 import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
 import { noFinance } from "@/model/political/states-generator";
+import { tip } from "@/ui/tooltips";
 import { rn } from "@/utils/number-utils";
-import { StateOverview } from "./state-overview";
+import { StateOverview, type StateOverviewTab } from "./state-overview";
 
 describe("StateOverview", () => {
   beforeEach(() => {
@@ -749,5 +751,251 @@ describe("StateOverview", () => {
 
     // Updated live population: rural 55 * 1000 (55K) + urban 50 * 1000 * 0.2 (10K) = 65K
     expect(rowText()).toContain("65K");
+  });
+
+  it("renders social strata breakdown, Gini, staple affordability, and active methods in Economic tab", () => {
+    const spy = vi.spyOn(Accounts, "ofState").mockReturnValueOnce({
+      people: 100,
+      urbanPeople: 20,
+      rural: 300,
+      manufacturing: 220,
+      trade: 80,
+      product: 600,
+      wealth: 6,
+      prosperity: 0.58,
+      living: { urban: null, rural: null },
+      levels: { urban: [], rural: [] },
+      taxes: 95,
+      burgWealth: [12, 8],
+      strata: {
+        gini: 0.44,
+        eliteToPeasantRatio: 5.5,
+        stapleAffordability: 0.82,
+        bankingLiquidity: 112,
+        strata: {
+          peasants: { id: "peasants", people: 78, income: 260, wage: 3.33, living: 0.48, foodBurden: 0.25 },
+          artisans: { id: "artisans", people: 14, income: 150, wage: 10.71, living: 0.65, foodBurden: 0.12 },
+          merchants: { id: "merchants", people: 4.4, income: 112, wage: 25.45, living: 0.8, foodBurden: 0.05 },
+          elites: { id: "elites", people: 3.6, income: 78, wage: 21.67, living: 0.85, foodBurden: 0.04 }
+        }
+      }
+    } as any);
+    const stateBurg = pack.burgs.find(b => b.i && b.state === 1)!;
+    stateBurg.methods = { 1: "Watermill Loom" };
+
+    StateOverview.open(1, "economic");
+    spy.mockRestore();
+    delete stateBurg.methods;
+
+    const text = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(text).toContain("Social Strata & Inequality");
+    expect(text).toContain("0.44");
+    expect(text).toContain("5.5x");
+    expect(text).toContain("82%");
+    expect(text).toContain("Rural Peasantry");
+    expect(text).toContain("Merchants & Burghers");
+    expect(text).toContain("Watermill Loom");
+  });
+
+  it("includes unit crew in state-level military totals on Main, Military, and Diplomacy tabs", () => {
+    options.map.military.units = [
+      { name: "Infantry", icon: "⚔️", power: 1, crew: 1 },
+      { name: "Cavalry", icon: "🐎", power: 2, crew: 1 },
+      { name: "Artillery", icon: "💣", power: 1, crew: 8 },
+      { name: "Fleet", icon: "⛵", power: 0, crew: 100 }
+    ] as any;
+    pack.states[1].military = [
+      {
+        i: 1,
+        a: 27,
+        s: 0,
+        n: 0,
+        name: "1st Field Army",
+        icon: "⚔️",
+        state: 1,
+        cell: 0,
+        x: 5,
+        y: 5,
+        bx: 5,
+        by: 5,
+        t: 0,
+        type: "melee",
+        u: { Infantry: 20, Cavalry: 5, Artillery: 2 }
+      }
+    ];
+    pack.states[2].military = [
+      {
+        i: 1,
+        a: 0.05,
+        s: 1,
+        n: 1,
+        name: "1st Fleet",
+        icon: "⛵",
+        state: 2,
+        cell: 4,
+        x: 10,
+        y: 10,
+        bx: 10,
+        by: 10,
+        t: 0,
+        type: "naval",
+        u: { Fleet: 0.05 }
+      }
+    ];
+
+    // State 1 crewed personnel = (20*1 + 5*1 + 2*8) * 1000 = 41K (vs 27K uncrewed)
+    StateOverview.open(1, "main");
+    const mainText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(mainText).toContain("41K");
+
+    document.querySelector<HTMLElement>('[data-tab="military"]')!.click();
+    const milText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(milText).toContain("41K");
+
+    // State 2 crewed fleet personnel = (0.05 * 100) * 1000 = 5K (vs 50 uncrewed)
+    document.querySelector<HTMLElement>('[data-tab="diplomacy"]')!.click();
+    const diploRowText =
+      document.querySelector('#stateOverviewBody table[data-sort-table="diplomacy-list"] tbody tr')?.textContent || "";
+    expect(diploRowText).toContain("5K");
+  });
+
+  it("renders scaled strata headcounts, farming tier, and social strata on Demographics tab too", () => {
+    const strataPayload = {
+      gini: 0.41,
+      eliteToPeasantRatio: 4.2,
+      stapleAffordability: 0.85,
+      bankingLiquidity: 90,
+      strata: {
+        peasants: { id: "peasants", people: 78, income: 260, wage: 3.33, living: 0.48, foodBurden: 0.25 },
+        artisans: { id: "artisans", people: 14, income: 150, wage: 10.71, living: 0.65, foodBurden: 0.12 },
+        merchants: { id: "merchants", people: 4.4, income: 112, wage: 25.45, living: 0.8, foodBurden: 0.05 },
+        elites: { id: "elites", people: 3.6, income: 78, wage: 21.67, living: 0.85, foodBurden: 0.04 }
+      }
+    };
+    const spy = vi.spyOn(Accounts, "ofState").mockReturnValue({
+      people: 100,
+      urbanPeople: 20,
+      rural: 300,
+      manufacturing: 220,
+      trade: 80,
+      product: 600,
+      wealth: 6,
+      prosperity: 0.58,
+      living: { urban: null, rural: null },
+      levels: { urban: [], rural: [] },
+      taxes: 95,
+      burgWealth: [12, 8],
+      strata: strataPayload
+    } as any);
+
+    try {
+      StateOverview.open(1, "demographics");
+      const demoText = document.getElementById("stateOverviewBody")!.textContent || "";
+      expect(demoText).toContain("Social Strata & Inequality");
+      // 78 points * scale 1000 = 78K
+      expect(demoText).toContain("(78K)");
+      expect(demoText).toContain("Iron Tools Farming");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("exports CSV and PDF without HTML markup from every non-Regions tab and Burgs subtab", () => {
+    const cases: { tab: StateOverviewTab; csvName: string; pdfName: string; expectedText: string }[] = [
+      {
+        tab: "main",
+        csvName: "State Valoria Overview",
+        pdfName: "State - Valoria - Overview",
+        expectedText: "Kingdom of Valoria"
+      },
+      {
+        tab: "demographics",
+        csvName: "State Valoria Demographics",
+        pdfName: "State - Valoria - Demographics",
+        expectedText: "Valorian"
+      },
+      {
+        tab: "economic",
+        csvName: "State Valoria Economic",
+        pdfName: "State - Valoria - Economic",
+        expectedText: "Grain"
+      },
+      {
+        tab: "geographical",
+        csvName: "State Valoria Geography",
+        pdfName: "State - Valoria - Geography",
+        expectedText: "Valer River"
+      },
+      {
+        tab: "diplomacy",
+        csvName: "State Valoria Diplomacy",
+        pdfName: "State - Valoria - Diplomacy",
+        expectedText: "Duchy of Oakhaven"
+      },
+      {
+        tab: "military",
+        csvName: "State Valoria Military",
+        pdfName: "State - Valoria - Military",
+        expectedText: "1st Royal Guard"
+      }
+    ];
+
+    const assertNoHtml = (cells: unknown[][]) => {
+      for (const row of cells) {
+        for (const cell of row) {
+          expect(String(cell)).not.toMatch(/<[^>]+>/);
+        }
+      }
+    };
+
+    for (const c of cases) {
+      csvDownloadMock.mockClear();
+      pdfDownloadMock.mockClear();
+      StateOverview.open(1, c.tab);
+
+      document.querySelector<HTMLElement>('[data-action="exportTabCsv"]')!.click();
+      expect(csvDownloadMock).toHaveBeenCalledTimes(1);
+      const [csvFile, csvHeaders, csvRows] = csvDownloadMock.mock.calls[0];
+      expect(csvFile).toBe(c.csvName);
+      expect(Array.isArray(csvHeaders) && csvHeaders.length).toBeGreaterThan(2);
+      expect(csvRows.length).toBeGreaterThan(0);
+      expect(JSON.stringify(csvRows)).toContain(c.expectedText);
+      assertNoHtml(csvRows);
+
+      document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
+      expect(pdfDownloadMock).toHaveBeenCalledTimes(1);
+      const [pdfFile, pdfReport] = pdfDownloadMock.mock.calls[0];
+      expect(pdfFile).toBe(c.pdfName);
+      expect(pdfReport.columns.length).toBeGreaterThan(2);
+      expect(pdfReport.rows.length).toBeGreaterThan(0);
+      expect(JSON.stringify(pdfReport.rows)).toContain(c.expectedText);
+      assertNoHtml(pdfReport.rows);
+    }
+
+    // Regions -> Burgs subtab supports both CSV and PDF
+    csvDownloadMock.mockClear();
+    pdfDownloadMock.mockClear();
+    StateOverview.open(1, "regions");
+    document.querySelector<HTMLElement>('[data-subtab="burgs"]')!.click();
+    document.querySelector<HTMLElement>('[data-action="exportRegionsCsv"]')!.click();
+    expect(csvDownloadMock).toHaveBeenCalledWith("Valoria Burgs", expect.any(Array), expect.any(Array));
+    document.querySelector<HTMLElement>('[data-action="exportRegionsPdf"]')!.click();
+    expect(pdfDownloadMock).toHaveBeenCalledWith(
+      "Burgs - Valoria",
+      expect.objectContaining({ title: expect.stringContaining("Kingdom of Valoria") })
+    );
+  });
+
+  it("warns instead of exporting Diplomacy CSV/PDF when no other states exist", () => {
+    vi.mocked(tip).mockClear();
+    pack.states = pack.states.slice(0, 2);
+    StateOverview.open(1, "diplomacy");
+
+    document.querySelector<HTMLElement>('[data-action="exportTabCsv"]')!.click();
+    document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
+
+    expect(csvDownloadMock).not.toHaveBeenCalled();
+    expect(pdfDownloadMock).not.toHaveBeenCalled();
+    expect(tip).toHaveBeenCalledTimes(2);
   });
 });

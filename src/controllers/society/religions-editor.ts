@@ -2,6 +2,7 @@ import { type D3DragEvent, drag, easeSinIn, select, transition } from "d3";
 import { Controllers } from "@/controllers";
 import { RELIGION_EXPANSION_LABELS, RELIGION_TYPE_LABELS } from "@/data/id-labels";
 import { Pack } from "@/model/graph/pack-generator";
+import { States } from "@/model/political/states-generator";
 import type { Religion } from "@/model/society/religions-generator";
 import { Religions } from "@/model/society/religions-generator";
 import { Tags } from "@/model/tags";
@@ -11,7 +12,7 @@ import { LegendBoxes } from "@/renderers/legend-boxes";
 import { Csv } from "@/services/io/csv";
 import type { LegendItem } from "@/types/legend";
 import { Dialog } from "@/ui/dialog/dialog";
-import { noteIcon } from "@/ui/dialog/dialog-helpers";
+import { noteIcon, refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { applyLineHighlighting } from "@/ui/dialog/highlighting";
 import { bindColumnSorting, sortDataByColumns } from "@/ui/dialog/sorting";
 import { dialogState } from "@/ui/dialog/state";
@@ -262,20 +263,7 @@ function refreshReligionsEditor(): void {
 }
 
 function religionsCollectStatistics(): void {
-  const { cells, religions, burgs } = pack;
-  religions.forEach(r => {
-    r.cells = r.area = r.rural = r.urban = 0;
-  });
-
-  for (const i of cells.i) {
-    if (cells.h[i] < 20) continue;
-    const religionId = cells.religion[i];
-    religions[religionId].cells! += 1;
-    religions[religionId].area! += cells.area[i];
-    religions[religionId].rural! += cells.pop[i];
-    const burgId = cells.burg[i];
-    if (burgId) religions[religionId].urban! += burgs[burgId].population!;
-  }
+  Religions.collectStatistics();
 }
 
 // add line for each religion
@@ -706,7 +694,9 @@ function changePopulation(this: HTMLElement): void {
       return;
     }
     Layers.draw("population");
+    States.collectStatistics();
     refreshReligionsEditor();
+    refreshEditors();
   }
 }
 
@@ -839,6 +829,7 @@ function togglePercentageMode(): void {
 
 async function showHierarchy(): Promise<void> {
   if (options.app.mode) return;
+  religionsCollectStatistics();
 
   const getDescription = (religion: Religion) => {
     const { name, type, form, rural, urban } = religion;
@@ -1073,8 +1064,10 @@ async function uploadReligionsCsv(text: string): Promise<void> {
   );
   if (!updated) return;
 
-  Layers.draw("religions");
+  Layers.draw("religions", "population");
+  States.collectStatistics();
   refreshReligionsEditor();
+  refreshEditors();
 }
 
 export const ReligionsEditor = { open, showHierarchy };

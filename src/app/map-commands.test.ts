@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   draw: vi.fn(),
+  show: vi.fn(),
+  isOn: vi.fn(() => true),
   refresh: vi.fn(),
   regenerate: vi.fn(),
   produce: vi.fn(),
@@ -12,7 +14,9 @@ const mocks = vi.hoisted(() => ({
   syncPorts: vi.fn(),
   collectStatistics: vi.fn()
 }));
-vi.mock("@/renderers/layers", () => ({ Layers: { draw: mocks.draw, toggle: vi.fn() } }));
+vi.mock("@/renderers/layers", () => ({
+  Layers: { draw: mocks.draw, show: mocks.show, isOn: mocks.isOn, toggle: vi.fn() }
+}));
 vi.mock("@/ui/dialog/dialog-helpers", async importOriginal => ({
   ...(await importOriginal<typeof import("@/ui/dialog/dialog-helpers")>()),
   closeEntityDialogs: vi.fn(),
@@ -39,9 +43,11 @@ import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
 import { Production } from "@/model/economy/production-generator";
 import { Routes } from "@/model/economy/routes-generator";
+import { Options } from "@/model/options/options-model";
 import { Ice } from "@/model/physical/ice-generator";
 import { Rivers } from "@/model/physical/river-generator";
 import { Burgs } from "@/model/political/burgs-generator";
+import { Military } from "@/model/political/military-generator";
 import { States } from "@/model/political/states-generator";
 import { DIALOGS_MARKUP, dialogButton } from "@/ui/dialog/dialog-testing";
 import { isLinkable, MAP_COMMANDS, openEconomyRegeneration } from "./map-commands";
@@ -50,6 +56,7 @@ beforeEach(() => {
   document.body.innerHTML = DIALOGS_MARKUP;
   sessionStorage.clear();
   vi.clearAllMocks();
+  mocks.isOn.mockReturnValue(true);
   Object.assign(Rivers, { regenerate: mocks.regenerate });
   Object.assign(Routes, { sync: () => {} });
   Object.assign(Burgs, { syncPorts: mocks.syncPorts });
@@ -114,9 +121,14 @@ describe("shared regeneration commands", () => {
     beforeEach(() => {
       calls = [];
       const spy = (name: string) => () => void calls.push(name);
-      Object.assign(Goods, { regenerate: spy("deposits") });
+      Object.assign(Goods, {
+        regenerate: spy("deposits"),
+        generate: spy("goodsGenerate"),
+        restoreDefaults: spy("restoreDefaults")
+      });
       Object.assign(Markets, { regenerate: spy("markets"), expand: spy("territories") });
       Object.assign(Production, { regenerate: spy("production"), clear: spy("clear") });
+      Object.assign(Options, { save: () => {} });
     });
 
     it.each([
@@ -135,21 +147,31 @@ describe("shared regeneration commands", () => {
       expect(calls).toEqual([]);
     });
 
-    it("is what the Tools Economy button opens, production alone ticked", () => {
+    it("is what the Tools Economy button opens, deposits, markets, territories, and production ticked", () => {
       run("regenerateEconomy");
-      expect(ticks()).toEqual(["production"]);
+      expect(ticks()).toEqual(["deposits", "markets", "territories", "production"]);
       expect(
         MAP_COMMANDS.some(({ id }) => ["regenerateGoods", "regenerateMarkets", "regenerateProduction"].includes(id))
       ).toBe(false);
     });
 
     it("runs the ticked parts in order, whichever button opened it", () => {
-      run("regenerateEconomy");
+      openEconomyRegeneration(["production"]);
       part("deposits").checked = true;
       part("markets").click();
       dialogButton("Proceed").click();
       expect(calls).toEqual(["deposits", "markets", "production"]);
       expect(mocks.refresh).toHaveBeenCalledOnce();
+    });
+
+    it("uses Goods.regenerate on restore and shows hidden economy layers when regenerated", () => {
+      mocks.isOn.mockReturnValue(false);
+      run("regenerateEconomy");
+      part("restore").click();
+      dialogButton("Proceed").click();
+      expect(calls).toEqual(["restoreDefaults", "deposits", "markets", "production"]);
+      expect(mocks.show).toHaveBeenCalledWith("markets", "goods");
+      expect(mocks.draw).toHaveBeenCalledWith("trade", "burgIcons");
     });
 
     it("keeps the deals under new deposits or territories, and clears them when markets are replaced", () => {
@@ -196,6 +218,25 @@ describe("shared regeneration commands", () => {
     MAP_COMMANDS.find(command => command.id === "regenerateBurgs")!.run();
     dialogButton("Proceed").click();
     expect(order).toEqual(["burgs", "statistics", "markets", "production"]);
+  });
+
+  it("randomizes military regeneration from Tools and shows hidden military layer", () => {
+    const spy = vi.fn();
+    Object.assign(Military, { regenerate: spy });
+    mocks.isOn.mockReturnValue(false);
+    MAP_COMMANDS.find(command => command.id === "regenerateMilitary")!.run();
+    dialogButton("Proceed").click();
+    expect(spy).toHaveBeenCalledWith(true);
+    expect(mocks.show).toHaveBeenCalledWith("military");
+    expect(mocks.draw).not.toHaveBeenCalled();
+
+    mocks.show.mockClear();
+    mocks.draw.mockClear();
+    mocks.isOn.mockReturnValue(true);
+    MAP_COMMANDS.find(command => command.id === "regenerateMilitary")!.run();
+    dialogButton("Proceed").click();
+    expect(spy).toHaveBeenLastCalledWith(true);
+    expect(mocks.draw).toHaveBeenCalledWith("military");
   });
 
   it("offers every built-in layers preset as a command", () => {

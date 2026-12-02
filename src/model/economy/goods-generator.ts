@@ -2,10 +2,11 @@ import Alea from "alea";
 import { color, shuffler } from "d3";
 import { CULTURE_TYPES } from "@/data/culture-types";
 import { type ENTITY_MULTIPLIERS, GOODS_DATA, GOODS_ICON_SET } from "@/data/goods";
+import { Pack } from "@/model/graph/pack-generator";
 import { Icons } from "@/model/icons";
 import { Options } from "@/model/options/options-model";
 import { Tags } from "@/model/tags";
-import type { Good } from "@/types/economy";
+import type { Good, ProductionMethod } from "@/types/economy";
 import { requireColor } from "@/utils/color-utils";
 import { rn } from "@/utils/number-utils";
 import { requireName } from "@/utils/validation-utils";
@@ -14,6 +15,8 @@ import { DEMAND_PRIORITY } from "./demand";
 type ProductionRules = Partial<{
   deposits: [number, number] | null;
   recipes: Record<number, number>[] | null;
+  productionMethods: ProductionMethod[] | null;
+  discoveryThreshold: number | null;
   biomeOutput: Partial<Record<number, number>> | null;
   multipliers: Good["multipliers"] | null;
   demandCoverage: Good["demandCoverage"] | null;
@@ -36,6 +39,7 @@ export class GoodsModule {
       this.placeDeposits(good, this.getDepositCount(good));
     }
     this.sync();
+    Pack.markChanged();
   }
 
   regenerate(): void {
@@ -50,6 +54,7 @@ export class GoodsModule {
     if (cells.good?.length !== cells.i.length) cells.good = new Uint16Array(cells.i.length);
     for (const cellId of cells.i) if (cells.good[cellId] === goodId) cells.good[cellId] = 0;
     this.placeDeposits(good, this.getDepositCount(good));
+    Pack.markChanged();
   }
 
   private getDepositCount(good: Good): number {
@@ -114,6 +119,51 @@ export class GoodsModule {
   restoreDefaults() {
     options.map.goods = structuredClone(this.defaultGoods);
     this.sync();
+  }
+
+  /** Fill missing productionMethods and discoveryThreshold on stock goods from defaults (preserves custom/edited goods) */
+  backfillDefaults(): boolean {
+    const goods = options.map?.goods;
+    if (!goods?.length) return false;
+    const defaultByName = new Map(this.defaultGoods.map(good => [good.name.trim().toLowerCase(), good]));
+    const defaultNameById = new Map(this.defaultGoods.map(good => [good.i, good.name.trim().toLowerCase()]));
+    const currentIdByName = new Map(goods.map(good => [good.name.trim().toLowerCase(), good.i]));
+
+    let changed = false;
+    for (const good of goods) {
+      const def = defaultByName.get(good.name.trim().toLowerCase());
+      if (!def) continue;
+
+      if (def.discoveryThreshold && good.discoveryThreshold === undefined) {
+        good.discoveryThreshold = def.discoveryThreshold;
+        changed = true;
+      }
+
+      if (def.productionMethods?.length && !good.productionMethods?.length) {
+        const resolved: ProductionMethod[] = [];
+        for (const method of def.productionMethods) {
+          const inputs: Record<number, number> = {};
+          let valid = true;
+          for (const [defInputId, amount] of Object.entries(method.inputs)) {
+            const inputName = defaultNameById.get(+defInputId);
+            const currentId = inputName ? currentIdByName.get(inputName) : undefined;
+            if (!currentId) {
+              valid = false;
+              break;
+            }
+            inputs[currentId] = amount;
+          }
+          if (valid && Object.keys(inputs).length) resolved.push({ ...method, inputs });
+        }
+        if (resolved.length) {
+          good.productionMethods = resolved;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) this.sync();
+    return changed;
   }
 
   /** Regeneration renumbers or drops entities: their multipliers follow the kept ones, the rest go */
@@ -216,6 +266,13 @@ export class GoodsModule {
     this.edit(goodId).development = development || undefined;
   }
 
+  /** Set the minimum cell development, 0–100, to extract deposits of this good; 0 for no discovery gate */
+  setDiscoveryThreshold(goodId: number, threshold: number): void {
+    if (!Number.isInteger(threshold) || threshold < 0 || threshold > 100)
+      throw new Error("The discovery threshold must be a whole number from 0 to 100");
+    this.edit(goodId).discoveryThreshold = threshold || undefined;
+  }
+
   /** The default good's carriage price by name, otherwise a tenth of the good's value */
   getDefaultCarriage(good: Pick<Good, "name" | "value">): number {
     return GOODS_DATA.find(({ name }) => name === good.name)?.carriage ?? rn(good.value / 10, 1);
@@ -267,6 +324,26 @@ export class GoodsModule {
           if (!Object.keys(recipe).length) throw new Error("Each recipe needs at least one ingredient");
           if (Object.values(recipe).some(amount => !amount)) throw new Error("Recipe amounts must be positive");
         }
+      } else if (key === "productionMethods") {
+        const methods = rules.productionMethods;
+        if (!Array.isArray(methods)) throw new Error("Production methods must be an array");
+        for (const method of methods) {
+          if (typeof method !== "object" || method === null || Array.isArray(method))
+            throw new Error("Each production method must be an object");
+          if (typeof method.name !== "string" || !method.name.trim())
+            throw new Error("Each production method needs a name");
+          if (!Number.isInteger(method.minDevelopment) || method.minDevelopment < 0 || method.minDevelopment > 100)
+            throw new Error("Method minDevelopment must be 0..100");
+          if (typeof method.outputMult !== "number" || !(method.outputMult > 0 && Number.isFinite(method.outputMult)))
+            throw new Error("Method outputMult must be positive");
+          if (method.riverBonus !== undefined) nonNegative(method.riverBonus, "Method riverBonus");
+          record(method.inputs, "A method input", id => Boolean(this.findGood(+id)));
+          if (!Object.keys(method.inputs).length) throw new Error("Each production method needs at least one input");
+          if (Object.values(method.inputs).some(amount => !amount)) throw new Error("Method inputs must be positive");
+        }
+      } else if (key === "discoveryThreshold") {
+        if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100)
+          throw new Error("Discovery threshold must be a whole number from 0 to 100");
       } else if (key === "biomeOutput") record(value, "The biome output", isId);
       else if (key === "demandCoverage")
         record(value, "The demand coverage", id => (DEMAND_PRIORITY as readonly string[]).includes(id));
@@ -316,9 +393,14 @@ export class GoodsModule {
     for (const cell of cells.i) if (cells.good[cell] === goodId) cells.good[cell] = 0;
     options.map.goods = options.map.goods.filter(good => good.i !== goodId);
     for (const good of options.map.goods) {
-      if (!good.recipes) continue;
-      good.recipes = good.recipes.filter(recipe => !(goodId in recipe));
-      if (!good.recipes.length) delete good.recipes;
+      if (good.recipes) {
+        good.recipes = good.recipes.filter(recipe => !(goodId in recipe));
+        if (!good.recipes.length) delete good.recipes;
+      }
+      if (good.productionMethods) {
+        good.productionMethods = good.productionMethods.filter(method => !(goodId in method.inputs));
+        if (!good.productionMethods.length) delete good.productionMethods;
+      }
     }
     pack.deals = pack.deals.filter(([, , dealGood]) => dealGood !== goodId);
     const others = ([id]: [number, number]) => id !== goodId;
@@ -339,19 +421,27 @@ export class GoodsModule {
   }
 
   private readonly defaultGoods = GOODS_DATA.map((good, index): Good => {
-    let recipes: Good["recipes"];
-    if ("recipes" in good && good.recipes) {
-      recipes = good.recipes.map(recipe => {
-        const entries = Object.entries(recipe).map(([key, value]) => {
-          const i = GOODS_DATA.findIndex(g => g.name === key);
-          if (i === -1) throw new Error(`Unknown ingredient ${key} in good ${good.name}`);
-          return [i + 1, value];
-        });
-        return Object.fromEntries(entries);
+    const resolveNamedMap = (map: Record<string, number>) => {
+      const entries = Object.entries(map).map(([key, value]) => {
+        const i = GOODS_DATA.findIndex(g => g.name === key);
+        if (i === -1) throw new Error(`Unknown ingredient ${key} in good ${good.name}`);
+        return [i + 1, value];
       });
-    }
+      return Object.fromEntries(entries);
+    };
 
-    return { i: index + 1, ...good, ...(recipes && { recipes }) };
+    const recipes = good.recipes?.map(resolveNamedMap);
+    const productionMethods = good.productionMethods?.map(method => ({
+      ...method,
+      inputs: resolveNamedMap(method.inputs)
+    }));
+
+    return {
+      i: index + 1,
+      ...good,
+      ...(recipes && { recipes }),
+      ...(productionMethods && { productionMethods })
+    };
   });
 }
 

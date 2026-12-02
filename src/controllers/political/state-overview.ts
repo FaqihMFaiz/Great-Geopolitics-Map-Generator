@@ -1,4 +1,5 @@
 import { Controllers } from "@/controllers";
+import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import { RELATIONS } from "@/data/diplomacy";
 import {
   ECONOMIC_DOCTRINES,
@@ -12,10 +13,12 @@ import { Accounts, type ProvinceGoodProduction, type StateAccounts, type StateTr
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { Corruption } from "@/model/economy/corruption";
 import { DEAL_KINDS, Deals } from "@/model/economy/deals";
+import { SOCIAL_STRATA_IDS } from "@/model/economy/demand";
 import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
 import { PROSPERITY_LEVELS, Prosperity } from "@/model/economy/prosperity";
+import { SocialStrata } from "@/model/economy/social-strata";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Icons } from "@/model/icons";
@@ -34,14 +37,11 @@ import {
   getAreaUnit,
   getDistance,
   getHeight,
-  getMoneyUnit,
   getPeople
 } from "@/model/units";
 import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
-import { Csv } from "@/services/io/csv";
-import { downloadTablePdf, type PdfColumn, type PdfTableReport } from "@/services/io/pdf";
-import type { Market } from "@/types/economy";
+import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
 import { Dialog } from "@/ui/dialog/dialog";
 import { dialogState } from "@/ui/dialog/state";
 import { budgetBackground, EconomyTerms, prosperityColor, tone } from "@/ui/economy-view";
@@ -51,6 +51,16 @@ import { t } from "@/utils/i18n";
 import { ensureEl, findEl } from "@/utils/node-utils";
 import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
+import {
+  collectProvinceGoodSummary,
+  exportRegionsCsv,
+  exportRegionsPdf,
+  exportStateTabCsv,
+  exportStateTabPdf,
+  getProvinceMetrics,
+  kinshipLabel,
+  REGIONS_SUBTABS
+} from "./state-overview-export";
 
 const dialogId = "stateOverview" as const;
 
@@ -74,14 +84,6 @@ const TABS: TabDef[] = [
   { id: "geographical", label: () => t("Geographical") },
   { id: "diplomacy", label: () => t("Diplomacy") },
   { id: "military", label: () => t("Military") }
-];
-
-const REGIONS_SUBTABS: { id: RegionsSubtab; label: () => string }[] = [
-  { id: "general", label: () => t("General") },
-  { id: "economy", label: () => t("Economics") },
-  { id: "goods", label: () => t("Goods") },
-  { id: "trade", label: () => t("Trade") },
-  { id: "burgs", label: () => t("Burgs") }
 ];
 
 const RELATION_PRIORITY: Record<string, number> = {
@@ -632,13 +634,20 @@ function onClick(event: MouseEvent): void {
     if (Number.isFinite(x) && Number.isFinite(y)) zoomTo(x, y, scale, 1200);
     return;
   }
+  if (action === "exportTabCsv") {
+    exportStateTabCsv(lastDossier, activeTab, activeRegionsSubtab);
+    return;
+  }
+  if (action === "exportTabPdf") {
+    exportStateTabPdf(lastDossier, activeTab, activeRegionsSubtab);
+    return;
+  }
   if (action === "exportRegionsCsv") {
     exportRegionsCsv(lastDossier, activeRegionsSubtab);
     return;
   }
   if (action === "exportRegionsPdf") {
-    const mode = activeRegionsSubtab === "burgs" ? "general" : activeRegionsSubtab;
-    exportRegionsPdf(lastDossier, mode);
+    exportRegionsPdf(lastDossier, activeRegionsSubtab);
     return;
   }
 }
@@ -1083,6 +1092,23 @@ function collectStateDossier(stateId: number): StateDossier | null {
   const stateGoods = aggregateStateGoods(stateId, stateProvinces, trade);
   const markets = (pack.markets ?? []).filter(m => Markets.getState(m) === stateId);
 
+  const unitCrewMap = new Map((options.map.military?.units ?? []).map(u => [u.name, u.crew || 1]));
+  const getStatePersonnel = (regiments: Regiment[] | undefined): number => {
+    let points = 0;
+    for (const reg of regiments ?? []) {
+      const entries = Object.entries(reg.u ?? {});
+      if (!entries.length) {
+        points += reg.a || 0;
+        continue;
+      }
+      for (const [uName, count] of entries) {
+        if (!count) continue;
+        points += count * (unitCrewMap.get(uName) ?? 1);
+      }
+    }
+    return Military.getTroops(points);
+  };
+
   // Diplomacy
   const diplomacyRows: StateDiplomacyRow[] = [];
   const relationCounts = new Map<string, number>();
@@ -1096,7 +1122,7 @@ function collectStateDossier(stateId: number): StateDossier | null {
         ? Math.round(stateRuralPop[other.i] + stateUrbanPop[other.i])
         : getPeople(other.rural || 0, other.urban || 0);
     const otherAcc = Accounts.ofState(other.i);
-    const otherTroops = (other.military ?? []).reduce((sum, reg) => sum + Military.getTroops(reg.a), 0);
+    const otherTroops = getStatePersonnel(other.military);
     const sameUnion = TradeDiplomacy.sameCustomsUnion(stateId, other.i);
     const pact = TradeDiplomacy.getTradePact(stateId, other.i);
     const tradeStatus =
@@ -1133,13 +1159,12 @@ function collectStateDossier(stateId: number): StateDossier | null {
   const regimentsRaw = state.military ?? [];
   const unitIconMap = new Map((options.map.military?.units ?? []).map(u => [u.name, u.icon || ""]));
   const unitAgg = new Map<string, { troops: number; regiments: number }>();
-  let totalTroops = 0;
+  const totalTroops = getStatePersonnel(regimentsRaw);
   let landRegiments = 0;
   let navalRegiments = 0;
 
   const regimentRows: RegimentRow[] = regimentsRaw.map(reg => {
     const troops = Military.getTroops(reg.a);
-    totalTroops += troops;
     if (reg.n) navalRegiments++;
     else landRegiments++;
 
@@ -1338,53 +1363,6 @@ function aggregateStateGoods(stateId: number, provinces: Province[], trade: Stat
   );
 }
 
-function collectProvinceGoodSummary(
-  province: Province,
-  cellGoodsMap: Map<number, Map<number, number>>
-): ProvinceGoodSummary {
-  const accounts = Accounts.ofProvince(province.i);
-  const details = Accounts.getProvinceGoods(province.i) ?? [];
-  const detailById = new Map(details.map(item => [item.goodId, item]));
-  const deposits = cellGoodsMap.get(province.i);
-  const seen = new Set<number>();
-
-  for (const item of details) if (item.value > 0 || item.units > 0) seen.add(item.goodId);
-  accounts?.output.forEach((value, gId) => {
-    if (value > 0) seen.add(gId);
-  });
-  deposits?.forEach((count, gId) => {
-    if (count > 0) seen.add(gId);
-  });
-
-  const items = Array.from(seen)
-    .map(goodId => {
-      const good = Goods.get(goodId);
-      const detail = detailById.get(goodId);
-      return {
-        goodId,
-        name: good?.name ?? `#${goodId}`,
-        icon: good?.icon ?? "",
-        unit: good?.unit ?? "",
-        units: detail?.units || 0,
-        value: detail?.value ?? (accounts?.output?.[goodId] || 0),
-        ruralUnits: detail?.ruralUnits || 0,
-        ruralValue: detail?.ruralValue || 0,
-        urbanUnits: detail?.urbanUnits || 0,
-        urbanValue: detail?.urbanValue || 0,
-        depositCells: deposits?.get(goodId) || 0
-      };
-    })
-    .sort((a, b) => b.value - a.value || b.units - a.units || b.depositCells - a.depositCells);
-
-  return {
-    items,
-    ruralGoodsCount: items.filter(i => i.ruralUnits > 0 || i.ruralValue > 0).length,
-    craftedGoodsCount: items.filter(i => i.urbanUnits > 0 || i.urbanValue > 0).length,
-    totalValue: items.reduce((s, i) => s + i.value, 0),
-    totalUnits: items.reduce((s, i) => s + i.units, 0)
-  };
-}
-
 function renderGoodIcon(goodId: number): string {
   const good = Goods.get(goodId);
   if (!good?.icon) return "";
@@ -1426,7 +1404,7 @@ function renderBanner(d: StateDossier): string {
       </div>
       <button type="button" id="stateOverviewDock" data-action="toggleDock" aria-pressed="${isDocked}" class="${isDocked ? "pressed" : ""}" data-tip="${isDocked ? t("Switch to floating window") : t("Dock to right side of map")}">${isDocked ? t("Float") : t("Dock")}</button>
       <button type="button" data-action="openStatesEditor" class="icon-flag" data-tip="${t("Open States Editor")}">${t("States Editor")}</button>
-      <button type="button" data-action="refresh" class="icon-cw" data-tip="${t("Refresh")}"></button>
+      <button type="button" id="stateOverviewRefresh" data-action="refresh" class="icon-cw" data-tip="${t("Refresh")}"></button>
     </div>`;
 }
 
@@ -1535,6 +1513,13 @@ function renderKpiCard(label: string, value: string, note = "", tipText = ""): s
   </div>`;
 }
 
+function renderExportButtons(csvAction = "exportTabCsv", pdfAction = "exportTabPdf"): string {
+  return `<div class="so-export-group">
+    <button type="button" data-action="${csvAction}" class="icon-download" data-tip="${t("Export this tab as CSV")}">${t("CSV")}</button>
+    <button type="button" data-action="${pdfAction}" class="icon-doc" data-tip="${t("Export this tab as PDF report")}">${t("PDF Report")}</button>
+  </div>`;
+}
+
 function renderSearchToolbar(scope: string, placeholder: string, extraHtml = ""): string {
   const value = searchQueries[scope] ?? "";
   return `<div class="so-toolbar">
@@ -1630,6 +1615,7 @@ function renderMainTab(d: StateDossier): string {
       <button type="button" data-action="openDiplomacyEditor">${t("Diplomacy Editor")}</button>
       <button type="button" data-action="openMilitaryOverview">${t("Military Overview")}</button>
       <button type="button" data-action="openEconomyOverview">${t("Economy Overview")}</button>
+      ${renderExportButtons()}
     </div>`;
 }
 
@@ -1709,8 +1695,9 @@ function renderDemographicsTab(d: StateDossier): string {
     </div>
 
     ${chartsHtml}
+    ${d.accounts?.strata ? renderSocialStrataPanel(d.stateId, d.accounts.strata, d.avgDevelopment) : ""}
 
-    ${renderSearchToolbar("demographics", t("Search cultures or religions..."))}
+    ${renderSearchToolbar("demographics", t("Search cultures or religions..."), renderExportButtons())}
 
     <div class="so-section" data-filter-group="demographics" data-filter-id="demographics-cultures">
       <div class="so-section-head">
@@ -1941,6 +1928,7 @@ function renderEconomicTab(d: StateDossier): string {
           </div>`
         : `<div class="so-notice">${EconomyTerms.noData()}</div>`
     }
+    ${accounts?.strata ? renderSocialStrataPanel(stateId, accounts.strata, d.avgDevelopment) : ""}
 
     <div class="so-panel">
       <div class="so-section-head">
@@ -2021,7 +2009,7 @@ function renderEconomicTab(d: StateDossier): string {
       ${tariffsSummary.length ? `<div class="so-tags" style="margin-top:0.5em"><b>${t("Tariff Rules")}:</b> ${tariffsSummary.join("")}</div>` : ""}
     </div>
 
-    ${renderSearchToolbar("economic", t("Filter goods, trade partners, or markets..."))}
+    ${renderSearchToolbar("economic", t("Filter goods, trade partners, or markets..."), renderExportButtons())}
 
     <div class="so-section" data-filter-group="economic" data-filter-id="economic-goods">
       <div class="so-section-head">
@@ -2179,17 +2167,81 @@ function renderEconomicTab(d: StateDossier): string {
     }`;
 }
 
+function renderSocialStrataPanel(stateId: number, strata: StrataSummary, avgDevelopment?: number | null): string {
+  const labels: Record<SocialStratumId, string> = {
+    peasants: t("Rural Peasantry"),
+    artisans: t("Urban Laborers & Artisans"),
+    merchants: t("Merchants & Burghers"),
+    elites: t("Elites & Nobility")
+  };
+  const headcounts = SOCIAL_STRATA_IDS.map(id => SocialStrata.getStratumHeadcount(id, strata.strata[id]));
+  const totalPop = Math.max(
+    1,
+    headcounts.reduce((sum, count) => sum + count, 0)
+  );
+  const totalIncome = Math.max(
+    1,
+    SOCIAL_STRATA_IDS.reduce((sum, id) => sum + strata.strata[id].income, 0)
+  );
+  const activeMethods = new Map<string, number>();
+  for (const burg of pack.burgs) {
+    if (!burg.i || burg.removed || burg.state !== stateId || !burg.methods) continue;
+    for (const [goodId, methodName] of Object.entries(burg.methods)) {
+      const key = `${Goods.get(+goodId)?.name ?? goodId}: ${methodName}`;
+      activeMethods.set(key, (activeMethods.get(key) ?? 0) + 1);
+    }
+  }
+  const farmingTier =
+    avgDevelopment == null || avgDevelopment <= 0
+      ? null
+      : avgDevelopment >= PRODUCTION_METHOD_TIERS.mechanized
+        ? t("Mechanized Farming")
+        : avgDevelopment >= PRODUCTION_METHOD_TIERS.ironTools
+          ? t("Iron Tools Farming")
+          : t("Subsistence Farming");
+  const methodBadges = [
+    ...(farmingTier ? [`<span class="so-badge accent">${escapeHtml(farmingTier)}</span>`] : []),
+    ...[...activeMethods]
+      .slice(0, 10)
+      .map(([label, count]) => `<span class="so-badge">${escapeHtml(label)}${count > 1 ? ` ×${count}` : ""}</span>`)
+  ];
+  const affordabilityTone =
+    strata.stapleAffordability >= 0.75 ? "positive" : strata.stapleAffordability < 0.45 ? "negative" : "";
+
+  return /* html */ `
+    <div class="so-panel">
+      <div class="so-section-head">
+        <h4>${t("Social Strata & Inequality")}</h4>
+        <span class="so-badge accent">${t("Gini")}: ${rn(strata.gini, 2)} · ${t("Elite : Peasant")}: ${rn(strata.eliteToPeasantRatio, 1)}x</span>
+      </div>
+      <div class="so-policy-grid">
+        <div>
+          ${SOCIAL_STRATA_IDS.map((id, idx) => {
+            const s = strata.strata[id];
+            const pop = headcounts[idx];
+            const popShare = rn((pop / totalPop) * 100, 1);
+            const incShare = rn((s.income / totalIncome) * 100, 1);
+            return `<div class="so-kv" data-tip="${t("Population: {{pop}} ({{popShare}}%), Daily wage: {{wage}}, Food burden: {{burden}}%", { pop: si(pop), popShare, wage: formatPrice(s.wage), burden: rn(s.foodBurden * 100) })}"><span>${labels[id]} <span class="so-muted">(${si(pop)})</span></span><b>${incShare}% (${formatPrice(s.income)})</b></div>`;
+          }).join("")}
+        </div>
+        <div>
+          <div class="so-kv"><span>${t("Income Inequality (Gini)")}</span><b>${rn(strata.gini, 2)}</b></div>
+          <div class="so-kv"><span>${t("Elite : Peasant Wage")}</span><b>${rn(strata.eliteToPeasantRatio, 1)}x</b></div>
+          <div class="so-kv"><span>${t("Staple Affordability")}</span><b class="${affordabilityTone}">${rn(strata.stapleAffordability * 100)}%</b></div>
+          <div class="so-kv"><span>${t("Banking Liquidity")}</span><b>${formatPrice(strata.bankingLiquidity)}</b></div>
+        </div>
+      </div>
+      ${methodBadges.length ? `<div class="so-tags" style="margin-top: 0.45em">${methodBadges.join("")}</div>` : ""}
+    </div>`;
+}
+
 function renderRegionsTab(d: StateDossier): string {
   const subtabsHtml = REGIONS_SUBTABS.map(
     st =>
       `<button type="button" class="so-subtab ${activeRegionsSubtab === st.id ? "active" : ""}" data-subtab="${st.id}">${st.label()}</button>`
   ).join("");
 
-  const exportButtons =
-    activeRegionsSubtab === "burgs"
-      ? `<button type="button" data-action="exportRegionsCsv" class="icon-download">${t("Export Burgs CSV")}</button>`
-      : `<button type="button" data-action="exportRegionsCsv" class="icon-download">${t("CSV")}</button>
-         <button type="button" data-action="exportRegionsPdf" class="icon-doc">${t("PDF Report")}</button>`;
+  const exportButtons = renderExportButtons("exportRegionsCsv", "exportRegionsPdf");
 
   const placeholder =
     activeRegionsSubtab === "burgs"
@@ -2202,20 +2254,10 @@ function renderRegionsTab(d: StateDossier): string {
   return /* html */ `
     <div class="so-subtabs-bar">
       <div class="so-subtabs">${subtabsHtml}</div>
-      <div class="so-export-group">${exportButtons}</div>
+      ${exportButtons}
     </div>
     ${renderSearchToolbar("regions", placeholder)}
     ${content}`;
-}
-
-function getProvinceMetrics(d: StateDossier, p: Province): { area: number; population: number; burgsCount: number } {
-  const stat = d.provinceStats.get(p.i);
-  if (stat) return { area: stat.area, population: stat.totalPop, burgsCount: stat.burgsCount };
-  return {
-    area: getArea(p.area || 0),
-    population: getPeople(p.rural || 0, p.urban || 0),
-    burgsCount: p.burgs?.length || 0
-  };
 }
 
 function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "burgs">): string {
@@ -2517,7 +2559,7 @@ function renderGeographicalTab(d: StateDossier): string {
 
     <div class="so-two-col">${biomeChart}${terrainProfile}</div>
 
-    ${renderSearchToolbar("geographical", t("Filter biomes or rivers..."))}
+    ${renderSearchToolbar("geographical", t("Filter biomes or rivers..."), renderExportButtons())}
 
     <div class="so-section" data-filter-group="geographical" data-filter-id="geo-biomes">
       <div class="so-section-head">
@@ -2561,13 +2603,6 @@ function renderGeographicalTab(d: StateDossier): string {
     </div>`;
 }
 
-function kinshipLabel(tier: -1 | 0 | 1 | 2): string {
-  if (tier === 0) return t("Same culture");
-  if (tier === 1) return t("Close kin");
-  if (tier === 2) return t("Same clade");
-  return t("Unrelated");
-}
-
 function renderDiplomacyTab(d: StateDossier): string {
   const relOrder = Object.keys(RELATIONS).filter(r => d.diplomacy.counts.has(r));
   const pillsHtml = [
@@ -2606,7 +2641,7 @@ function renderDiplomacyTab(d: StateDossier): string {
 
   return /* html */ `
     <div class="so-rel-bar">${pillsHtml}</div>
-    ${renderSearchToolbar("diplomacy", t("Filter states, relations, or trade pacts..."), `<button type="button" data-action="openTradeDiplomacy" data-tab="pacts">${t("Trade Diplomacy")}</button> <button type="button" data-action="openDiplomacyEditor">${t("Diplomacy Editor")}</button>`)}
+    ${renderSearchToolbar("diplomacy", t("Filter states, relations, or trade pacts..."), `<div class="so-export-group"><button type="button" data-action="openTradeDiplomacy" data-tab="pacts">${t("Trade Diplomacy")}</button><button type="button" data-action="openDiplomacyEditor">${t("Diplomacy Editor")}</button></div>${renderExportButtons()}`)}
     <div class="so-section" data-filter-group="diplomacy" data-filter-id="diplomacy-list">
       <div class="so-section-head">
         <h4>${t("Diplomatic Relations")}</h4>
@@ -2685,7 +2720,7 @@ function renderMilitaryTab(d: StateDossier): string {
 
     ${unitChart}
 
-    ${renderSearchToolbar("military", t("Filter units, regiments, or stationed locations..."), `<button type="button" data-action="openMilitaryOverview">${t("Military Overview")}</button>`)}
+    ${renderSearchToolbar("military", t("Filter units, regiments, or stationed locations..."), `<button type="button" data-action="openMilitaryOverview">${t("Military Overview")}</button>${renderExportButtons()}`)}
 
     <div class="so-section" data-filter-group="military" data-filter-id="military-units">
       <div class="so-section-head">
@@ -2728,266 +2763,6 @@ function renderMilitaryTab(d: StateDossier): string {
     </div>`;
 }
 
-// --- Exports from Regions Tab ---
-
-function exportRegionsCsv(d: StateDossier, subtab: RegionsSubtab): void {
-  const stateName = d.state.name;
-  if (subtab === "burgs") {
-    if (!d.burgs.length) {
-      tip(t("No burgs to export"), false, "warn");
-      return;
-    }
-    const headers = [
-      "Id",
-      "Burg",
-      "Province",
-      "Tier",
-      "Population",
-      "Market",
-      "Industry",
-      "Product",
-      "Trade Sales",
-      "Trade Purchases",
-      "Prosperity %"
-    ];
-    const rows = d.burgs.map(b => [
-      b.id,
-      b.name,
-      b.provinceName,
-      b.group,
-      b.population,
-      b.marketName,
-      b.craftedGoods.map(g => `${g.name} (${rn(g.units, 1)})`).join("; "),
-      rn(b.product, 2),
-      rn(b.tradeSales, 2),
-      rn(b.tradePurchases, 2),
-      b.prosperity !== null ? rn(b.prosperity * 100, 1) : ""
-    ]);
-    Csv.download(`${stateName} Burgs`, headers, rows);
-    return;
-  }
-
-  if (!d.provinces.length) {
-    tip(t("No provinces to export"), false, "warn");
-    return;
-  }
-  if (subtab === "economy") {
-    const headers = [
-      "Id",
-      "Province",
-      "Population",
-      "GDP",
-      "Wealth",
-      "Rural",
-      "Craft",
-      "Margin",
-      "Taxes",
-      "Prosperity %",
-      "Stability %"
-    ];
-    const rows = d.provinces.map(p => {
-      const acc = Accounts.ofProvince(p.i);
-      const tx = acc ? acc.taxes.salesTax + acc.taxes.tariffs + acc.taxes.pollTax + acc.taxes.marketFees : null;
-      const stab = Stability.getProvince(p.i)?.stability ?? null;
-      return [
-        p.i,
-        p.name,
-        getProvinceMetrics(d, p).population,
-        acc ? rn(acc.product, 2) : "",
-        acc ? rn(acc.wealth, 2) : "",
-        acc ? rn(acc.rural, 2) : "",
-        acc ? rn(acc.manufacturing, 2) : "",
-        acc ? rn(acc.trade, 2) : "",
-        tx !== null ? rn(tx, 2) : "",
-        acc?.prosperity != null ? rn(acc.prosperity * 100, 1) : "",
-        stab !== null ? rn(stab * 100, 1) : ""
-      ];
-    });
-    Csv.download(`Provinces ${stateName} Economics`, headers, rows);
-    return;
-  }
-
-  if (subtab === "goods") {
-    const headers = ["Id", "Province", "Burgs", "Goods", "Units", "Output Value", "All Goods"];
-    const rows = d.provinces.map(p => {
-      const summary = collectProvinceGoodSummary(p, d.provinceCellGoods);
-      return [
-        p.i,
-        p.name,
-        getProvinceMetrics(d, p).burgsCount,
-        summary.items.length,
-        rn(summary.totalUnits, 2),
-        rn(summary.totalValue, 2),
-        summary.items.map(i => `${i.name}: ${rn(i.units, 1)} (${rn(i.value, 2)})`).join("; ")
-      ];
-    });
-    Csv.download(`Provinces ${stateName} Goods`, headers, rows);
-    return;
-  }
-
-  if (subtab === "trade") {
-    const headers = ["Id", "Province", "Exports", "Imports", "Balance", "Margin", "Partners"];
-    const rows = d.provinces.map(p => {
-      const acc = Accounts.ofProvince(p.i);
-      const tr = Accounts.getProvinceTrade(p.i);
-      const partners = tr
-        ? Array.from(tr.partners.entries())
-            .map(
-              ([id, r]) =>
-                `${id ? pack.provinces[id]?.name || `#${id}` : t("Wildlands")} (+${rn(r.exports, 2)}/-${rn(r.imports, 2)})`
-            )
-            .join("; ")
-        : "";
-      return [
-        p.i,
-        p.name,
-        tr ? rn(tr.exports, 2) : "",
-        tr ? rn(tr.imports, 2) : "",
-        tr ? rn(tr.exports - tr.imports, 2) : "",
-        acc ? rn(acc.trade, 2) : "",
-        partners
-      ];
-    });
-    Csv.download(`Provinces ${stateName} Trade`, headers, rows);
-    return;
-  }
-
-  const areaUnit = getAreaUnit();
-  const headers = ["Id", "Province", "Form", "Capital", `Area ${areaUnit}`, "Population", "Burgs"];
-  const rows = d.provinces.map(p => {
-    const m = getProvinceMetrics(d, p);
-    return [
-      p.i,
-      p.name,
-      p.formName || "",
-      p.burg ? pack.burgs?.[p.burg]?.name || "" : "",
-      rn(m.area),
-      m.population,
-      m.burgsCount
-    ];
-  });
-  Csv.download(`Provinces ${stateName}`, headers, rows);
-}
-
-function exportRegionsPdf(d: StateDossier, mode: "general" | "economy" | "goods" | "trade"): void {
-  if (!d.provinces.length) {
-    tip(t("No provinces to export"), false, "warn");
-    return;
-  }
-  const modeLabel = REGIONS_SUBTABS.find(s => s.id === mode)?.label() ?? t("General");
-  const unit = getAreaUnit();
-  const money = getMoneyUnit();
-  const fmtSigned = (v: number) => `${v > 0 ? "+" : v < 0 ? "-" : ""}${rn(Math.abs(v), 2)}`;
-  const fmtPct = (v: number | null | undefined) => (v == null ? "-" : `${rn(v * 100)}%`);
-
-  let columns: PdfColumn[];
-  let rows: string[][];
-  if (mode === "economy") {
-    columns = [
-      { label: t("Province"), weight: 2 },
-      { label: t("Population"), weight: 1.1, align: "right" },
-      { label: t("GDP"), weight: 1.1, align: "right" },
-      { label: t("Wealth"), weight: 1, align: "right" },
-      { label: t("Rural"), weight: 1, align: "right" },
-      { label: t("Craft"), weight: 1, align: "right" },
-      { label: t("Margin"), weight: 1, align: "right" },
-      { label: t("Prosperity"), weight: 1, align: "right" },
-      { label: t("Stability"), weight: 1, align: "right" }
-    ];
-    rows = d.provinces.map(p => {
-      const acc = Accounts.ofProvince(p.i);
-      const stab = Stability.getProvince(p.i)?.stability ?? null;
-      return [
-        p.name,
-        si(getProvinceMetrics(d, p).population),
-        acc ? si(acc.product) : "-",
-        acc ? String(rn(acc.wealth, 2)) : "-",
-        acc ? si(acc.rural) : "-",
-        acc ? si(acc.manufacturing) : "-",
-        acc ? si(acc.trade) : "-",
-        fmtPct(acc?.prosperity),
-        fmtPct(stab)
-      ];
-    });
-  } else if (mode === "goods") {
-    columns = [
-      { label: t("Province"), weight: 1.8 },
-      { label: t("Burgs"), weight: 0.7, align: "right" },
-      { label: t("Goods"), weight: 0.7, align: "right" },
-      { label: t("Output"), weight: 1.1, align: "right" },
-      { label: t("All Goods"), weight: 4.5 }
-    ];
-    rows = d.provinces.map(p => {
-      const summary = collectProvinceGoodSummary(p, d.provinceCellGoods);
-      return [
-        p.name,
-        String(getProvinceMetrics(d, p).burgsCount),
-        String(summary.items.length),
-        summary.totalValue > 0 ? si(summary.totalValue) : "-",
-        summary.items.map(i => `${i.name} ${rn(i.units, 1)} (${si(i.value)})`).join(", ") || "-"
-      ];
-    });
-  } else if (mode === "trade") {
-    columns = [
-      { label: t("Province"), weight: 1.8 },
-      { label: t("Exports"), weight: 1.1, align: "right" },
-      { label: t("Imports"), weight: 1.1, align: "right" },
-      { label: t("Balance"), weight: 1.2, align: "right" },
-      { label: t("Partners"), weight: 3.5 }
-    ];
-    rows = d.provinces.map(p => {
-      const tr = Accounts.getProvinceTrade(p.i);
-      const partners = tr?.partners.size
-        ? Array.from(tr.partners.entries())
-            .slice(0, 4)
-            .map(
-              ([id, r]) =>
-                `${id ? pack.provinces[id]?.name || `#${id}` : t("Wildlands")} (+${si(r.exports)}/-${si(r.imports)})`
-            )
-            .join(", ")
-        : "-";
-      return [
-        p.name,
-        tr ? si(tr.exports) : "-",
-        tr ? si(tr.imports) : "-",
-        tr ? fmtSigned(tr.exports - tr.imports) : "-",
-        partners
-      ];
-    });
-  } else {
-    columns = [
-      { label: t("Province"), weight: 2 },
-      { label: t("Form"), weight: 1.5 },
-      { label: t("Capital"), weight: 1.6 },
-      { label: t("Burgs"), weight: 0.8, align: "right" },
-      { label: `${t("Area")} (${unit})`, weight: 1.2, align: "right" },
-      { label: t("Population"), weight: 1.3, align: "right" },
-      { label: t("Prosperity"), weight: 1, align: "right" }
-    ];
-    rows = d.provinces.map(p => {
-      const m = getProvinceMetrics(d, p);
-      return [
-        p.name,
-        p.formName || "-",
-        p.burg ? pack.burgs?.[p.burg]?.name || "-" : "-",
-        String(m.burgsCount),
-        si(m.area),
-        si(m.population),
-        fmtPct(Accounts.ofProvince(p.i)?.prosperity)
-      ];
-    });
-  }
-
-  const report: PdfTableReport = {
-    title: `${t("Provinces Report")}: ${d.state.fullName || d.state.name} — ${modeLabel}`,
-    subtitle: `${t("Map")}: ${options.map.lore.name || t("Fantasy Map")} | ${t("Currency")}: ${money}`,
-    summary: `${t("Provinces")}: ${d.provinces.length} | ${t("Population")}: ${si(d.totalPop)}`,
-    columns,
-    rows
-  };
-  downloadTablePdf(`Provinces - ${d.state.name} - ${modeLabel}`, report);
-}
-
 // --- Scoped CSS ---
 
 function renderStyle(): string {
@@ -3022,7 +2797,8 @@ function renderStyle(): string {
     #${dialogId} .so-card-label { font-size: 0.78em; text-transform: uppercase; color: var(--ui-text-muted, #666); }
     #${dialogId} .so-card-value { font-size: 1.15em; font-weight: bold; margin: 0.1em 0; }
     #${dialogId} .so-card-note { font-size: 0.8em; color: var(--ui-text-muted, #666); }
-    #${dialogId} .so-actions-bar { display: flex; flex-wrap: wrap; gap: 0.4em; }
+    #${dialogId} .so-actions-bar { display: flex; flex-wrap: wrap; gap: 0.4em; align-items: center; }
+    #${dialogId} .so-actions-bar .so-export-group { margin-left: auto; }
     #${dialogId} .so-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5em; }
     #${dialogId} .so-search-wrap { display: inline-flex; align-items: center; gap: 0.4em; font-size: 0.92em; }
     #${dialogId} .so-search { width: min(26em, 60vw); padding: 0.3em 0.55em; }

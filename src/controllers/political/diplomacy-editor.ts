@@ -1,6 +1,7 @@
 // Set relations to a state by clicking or dragging over other states on the map
 import { type D3DragEvent, drag, pointer, select } from "d3";
 import { getInverseRelation, RELATIONS } from "@/data/diplomacy";
+import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import { States } from "@/model/political/states-generator";
 import { Layers } from "@/renderers/layers";
@@ -179,12 +180,16 @@ function paintState(stroke: Stroke, id: number, relation: string): boolean {
   }
   subject.diplomacy![stateId] = relation;
   object.diplomacy![id] = inverse;
+  TradeDiplomacy.revision++;
+  Pack.markChanged();
   stroke.pairs.push([id, stateId]);
   return true;
 }
 
 function revert(stroke: Stroke): void {
   for (const [id, diplomacy] of stroke.diplomacy) pack.states[id].diplomacy = diplomacy;
+  TradeDiplomacy.revision++;
+  Pack.markChanged();
 }
 
 // the chronicle gets one record per painted pair whose relation differs from before the first stroke
@@ -205,6 +210,8 @@ function apply(): void {
   }
 
   strokes = [];
+  TradeDiplomacy.revision++;
+  Pack.markChanged();
   close();
 }
 

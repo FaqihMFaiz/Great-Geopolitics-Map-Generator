@@ -167,6 +167,7 @@ Burgs (settlements) data is stored as an array of objects with strict element or
 - `capital`: `number` - `1` if burg is a capital, `0` if not (each state has only 1 capital)
 - `port`: `number` - if burg is not a port, then `0`, otherwise feature id of the water body the burg trades by. For coastal burgs this is the adjacent sea/lake; for burgs on a navigable river it is the water body the river ultimately drains into (the ocean, or a closed lake for endorheic basins), so river burgs join that body's sea-route network
 - `production`: `[good: number, units: number][]` - units of each good made in the last production run, what its deposit yielded included. The burg's trades are its `pack.deals`. Economy debug mode keeps every step of the run in memory, never in the burg (see `EconomyDebug` in the economy domain doc)
+- `methods`: `Record<number, string>` - optional map of good id → active unlocked production method name from the last economy run (`Production`)
 - `product`: `number` - net product (gross sell revenue minus ingredient costs) from the last production run
 - `flying`: `number` - `1` for a skyburg. It may share a cell with ground burgs and other skyburgs, including over water, and never owns `pack.cells.burg[cell]`.
 - `skyPort`: `number` - air-route hub flag (`1`), not a burg id. Ground capitals and skyburgs can join the air network.
@@ -499,7 +500,9 @@ Goods (tradable resources and products) are stored in `options.map.goods: Good[]
 - `distribution`: `string` - JS expression evaluated per cell to decide where the raw good is placed (see [Goods spread functions](../wiki/Goods-spread-functions.md)). Optional
 - `biomeOutput`: `Record<biomeId, number>` - units produced per rural population point per production cycle, per biome. Optional
 - `recipes`: `Record<goodId, number>[]` - array of alternative recipes; each maps input good id → units consumed per 1 unit of output. Optional
+- `productionMethods`: `ProductionMethod[]` - optional array of development-tiered crafting methods (`{ name, minDevelopment, inputs, outputMult, riverBonus? }`) overriding static `recipes` as burg development unlocks higher tiers. Optional
 - `development`: `number` - the least cell development, 1–100, needed to produce the good, raw or made. Optional: absent is no tier
+- `discoveryThreshold`: `number` - optional minimum cell development, 1–100, required before deposits of this good become active (`Output.getDeposit`). Optional
 - `multipliers`: `object` - per-dimension production scalars, each an optional `Record<id, number>`: `cultureType`, `culture`, `state`, `religion`, `biome`, `zone`. Absent or `1` = no effect, `0` = fully suppressed; active factors combine multiplicatively. Only the map-independent `cultureType` is present in `GOODS_DATA`; the rest are set per map via the editor. Optional
 - `demandCoverage`: `Record<category, number>` - how much one unit of the good covers each demand category (`food`, `utilities`, `construction`, `military`, `luxury`). Optional
 - `note`: `string` - optional. The user's note (legend) about the good, as html. Removed with it

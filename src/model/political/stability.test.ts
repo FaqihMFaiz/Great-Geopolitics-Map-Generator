@@ -84,6 +84,35 @@ describe("Stability.get", () => {
     expect(Stability.get(1)).toBeNull();
     expect(Stability.get(0)).toBeNull();
   });
+
+  it("applies no affordability penalty at >= 70% and up to -0.2 at 0%", () => {
+    const spy = vi.spyOn(Accounts, "ofState");
+    vi.spyOn(Prosperity, "getRuralCell").mockReturnValue({ living: { prosperity: 0.25 } } as any);
+
+    spy.mockReturnValue({
+      prosperity: 0.25,
+      taxes: 0,
+      product: 100,
+      strata: { gini: 0.3, stapleAffordability: 0.7 }
+    } as any);
+    expect(Stability.get(1)!.parts.affordability).toBeCloseTo(0);
+
+    spy.mockReturnValue({
+      prosperity: 0.25,
+      taxes: 0,
+      product: 100,
+      strata: { gini: 0.3, stapleAffordability: 0.9 }
+    } as any);
+    expect(Stability.get(1)!.parts.affordability).toBeCloseTo(0);
+
+    spy.mockReturnValue({
+      prosperity: 0.25,
+      taxes: 0,
+      product: 100,
+      strata: { gini: 0.3, stapleAffordability: 0 }
+    } as any);
+    expect(Stability.get(1)!.parts.affordability).toBeCloseTo(-0.2);
+  });
 });
 
 describe("Military.getEquipped", () => {

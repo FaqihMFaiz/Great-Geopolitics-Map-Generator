@@ -7,6 +7,7 @@ import { Markets } from "@/model/economy/markets-generator";
 import type { ProductionCandidate, ProductionLogEntry } from "@/model/economy/production-generator";
 import { isDemandEntry, isTradeEntry, Production } from "@/model/economy/production-generator";
 import { Prosperity } from "@/model/economy/prosperity";
+import { SocialStrata } from "@/model/economy/social-strata";
 import type { SourceOption } from "@/model/economy/trade";
 import { Icons } from "@/model/icons";
 import { type Burg, Burgs } from "@/model/political/burgs-generator";
@@ -223,10 +224,16 @@ function getSummaryRows(burg: Burg): HistoryRow[] {
     ...production
       .filter(([goodId]) => !isLocal(goodId))
       .toSorted((a, b) => b[1] - a[1])
-      .map(([goodId, units]) => ({
-        ...getManufacturingRow(goodId, units),
-        goodTip: t("Manufacturing from {{- inputs}}", { inputs: recipeInputs(goodId) })
-      })),
+      .map(([goodId, units]) => {
+        const method = burg.methods?.[goodId];
+        const inputs = recipeInputs(goodId);
+        return {
+          ...getManufacturingRow(goodId, units),
+          goodTip: method
+            ? t("Method: {{- method}}. Manufacturing from {{- inputs}}", { method, inputs })
+            : t("Manufacturing from {{- inputs}}", { inputs })
+        };
+      }),
     ...dealRows(DEAL_KINDS.sale),
     ...dealRows(DEAL_KINDS.kept),
     ...dealRows(DEAL_KINDS.demand)
@@ -244,12 +251,13 @@ function getLogRow(entry: ProductionLogEntry): HistoryRow {
     return { ...getLocalRow(entry.goodId, entry.units), details: `${workers}${renderDecision(entry.candidates)}` };
 
   const inputs = entry.recipe.map(item => `${rn(item.units, 2)} ${goodDot(item.goodId)}`).join(` ${t("and")} `);
+  const methodNote = entry.methodName ? `${t("Method")}: ${escapeHtml(entry.methodName)}. ` : "";
   const modifier = entry.modifier ?? 1;
   const modifierNote = modifier !== 1 ? `. ${t("Production multiplier")}: x${rn(modifier, 2)}` : "";
   const specializationNote = entry.specialization ? `. ${t("Division of labor bonus")}: x${entry.specialization}` : "";
   return {
     ...getManufacturingRow(entry.goodId, entry.units),
-    details: `${workers}${t("Manufacturing from {{- inputs}}", { inputs })}${modifierNote}${specializationNote}${renderDecision(entry.candidates)}`
+    details: `${methodNote}${workers}${t("Manufacturing from {{- inputs}}", { inputs })}${modifierNote}${specializationNote}${renderDecision(entry.candidates)}`
   };
 }
 
@@ -625,6 +633,16 @@ function renderStats(burg: Burg): void {
   const { scale, urbanization } = options.map.units.population;
   const people = rn(population * scale * urbanization.rate);
   const development = pack.cells.development[burg.cell];
+  let marketMargin = market?.centerBurgId === burg.i ? market.rural?.margin || 0 : 0;
+  if (market?.centerBurgId === burg.i) {
+    for (const deal of pack.deals) {
+      if (deal[1] === market.i) marketMargin += Deals.getMargin(deal);
+    }
+  }
+  const strataShares = SocialStrata.getBurgShares(product, marketMargin);
+  const activeMethods = Object.entries(burg.methods ?? {})
+    .map(([goodId, method]) => `${goodDot(+goodId)} ${escapeHtml(method)}`)
+    .join(", ");
 
   ensureEl(`${dialogId}Stats`).innerHTML = /* html */ `
     <div>
@@ -636,8 +654,10 @@ function renderStats(burg: Burg): void {
       <span data-tip="${EconomyTerms.wealth()}"><b>${t("Wealth")}:</b> <span class="positive">${formatPrice(wealth)}</span></span>
     </div>
     <div data-tip="${t("Production: goods the burg made today, units a day")}"><b>${t("Production")}:</b> ${renderGoods(burg.production ?? []) || t("None")}</div>
+    ${activeMethods ? `<div data-tip="${t("Active development-tiered production methods used in this burg")}"><b>${t("Methods")}:</b> ${activeMethods}</div>` : ""}
     <div data-tip="${t("Consumption: goods the people bought or kept")}"><b>${t("Consumption")}:</b> ${renderGoods(consumption.flatMap((units, goodId) => (units ? [[goodId, units] as [number, number]] : []))) || t("None")}</div>
     ${living ? `<div class="oneLine" data-tip="${prosperityTip(living.prosperity)}"><b>${t("Prosperity")}:</b> ${renderProsperity(living.prosperity)}, ${renderProsperityParts(living)}</div>` : ""}
+    <div class="oneLine" data-tip="${t("Burg demand weights across urban social strata")}"><b>${t("Social Strata")}:</b> ${t("Artisans")} ${rn(strataShares.artisans * 100)}%, ${t("Merchants")} ${rn(strataShares.merchants * 100)}%, ${t("Elites")} ${rn(strataShares.elites * 100)}%</div>
     <div class="columns">
       <div>${renderBalance(burg)}</div>
       ${renderDemand(covered, targets)}

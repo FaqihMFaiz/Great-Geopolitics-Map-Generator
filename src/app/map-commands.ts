@@ -25,6 +25,7 @@ import { Rivers } from "@/model/physical/river-generator";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Emblems } from "@/model/political/emblems-generator";
 import { Military } from "@/model/political/military-generator";
+import { Provinces } from "@/model/political/provinces-generator";
 import { States } from "@/model/political/states-generator";
 import { Zones } from "@/model/political/zones-generator";
 import { Cultures } from "@/model/society/cultures-generator";
@@ -601,7 +602,7 @@ export const MAP_COMMANDS: MapCommand[] = [
     id: "regenerateEconomy",
     name: `${t("Regenerate")}: ${t("Economy")}`,
     aliases: "generate goods resources deposits markets production trade",
-    run: () => openEconomyRegeneration(["production"])
+    run: () => openEconomyRegeneration(["deposits", "markets", "production"])
   },
   {
     id: "regenerateIce",
@@ -894,35 +895,46 @@ export function openEconomyRegeneration(preset: EconomyPart[]): void {
   }
 }
 
+function drawRegenerated(primary: LayerId[], also: LayerId[] = []): void {
+  const anyPrimaryOn = primary.some(id => Layers.isOn(id));
+  const toShow = anyPrimaryOn ? [] : primary.filter(id => !Layers.isOn(id));
+  const toDraw = [...primary, ...also].filter(id => !toShow.includes(id));
+  if (toShow.length) Layers.show(...toShow);
+  if (toDraw.length) Layers.draw(...toDraw);
+}
+
 function regenerateStateLabels(): void {
   for (const state of pack.states) {
     if (!state.i || state.removed) continue;
     if (state.label) delete state.label; // cleanup custom label data to force recalculation of pathPoints
   }
-  Layers.draw("labels");
+  drawRegenerated(["labels"]);
 }
 
 function regenerateReliefIcons(): void {
   Relief.generate();
-  Layers.draw("relief");
+  drawRegenerated(["relief"]);
 }
 
 function regenerateRoutes(): void {
   Routes.regenerate();
-  Layers.draw("routes", "goods", "trade");
+  drawRegenerated(["routes"], ["goods", "trade"]);
 }
 
 function regenerateRivers(): void {
   Rivers.regenerate();
   Burgs.syncPorts();
   Routes.sync(); // its river edges follow the rivers
-  Layers.draw("rivers", "burgIcons");
+  drawRegenerated(["rivers"], ["burgIcons"]);
 }
 
 function regeneratePopulation(): void {
   Population.regenerate();
   States.collectStatistics();
-  Layers.draw("population", "goods");
+  Provinces.collectStatistics();
+  Cultures.collectStatistics();
+  Religions.collectStatistics();
+  drawRegenerated(["population"], ["goods"]);
 }
 
 function regenerateStates(): void {
@@ -962,48 +974,60 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
     Goods.restoreDefaults();
     Options.save();
     States.pruneTariffs({ goods: previousIds.filter(id => !Goods.get(id)) }); // a later good could reuse the id
-    Goods.generate();
+    Goods.regenerate();
   } else if (parts.has("deposits")) Goods.regenerate();
 
   const markets = parts.has("markets");
+  const territories = parts.has("territories");
   if (markets) Markets.regenerate();
-  else if (parts.has("territories")) Markets.expand();
+  else if (territories) Markets.expand();
 
   if (parts.has("production")) Production.regenerate();
   else if (restore || markets) Production.clear(); // the deals and stocks named what was replaced
-  Layers.draw("markets", "goods", "trade");
+
+  const economyLayers: LayerId[] = ["markets", "goods", "trade"];
+  const plazaLayers: LayerId[] = markets || territories ? ["burgIcons"] : [];
+  if (economyLayers.some(id => Layers.isOn(id))) {
+    Layers.draw("markets", "goods", "trade", ...plazaLayers);
+    return;
+  }
+  const primary: LayerId[] = [];
+  if (markets || territories) primary.push("markets");
+  if (restore || parts.has("deposits") || !primary.length) primary.push("goods");
+  const secondary: LayerId[] = [...economyLayers.filter(id => !primary.includes(id)), ...plazaLayers];
+  drawRegenerated(primary, secondary);
 }
 
 function regenerateEmblems(): void {
   Emblems.regenerate();
-  Layers.draw("emblems");
+  drawRegenerated(["emblems"]);
 }
 
 function regenerateReligions(): void {
   Religions.regenerate();
-  Layers.draw("religions", "goods");
+  drawRegenerated(["religions"], ["goods"]);
 }
 
 function regenerateCultures(): void {
   Cultures.regenerate();
-  Layers.draw("cultures", "goods");
+  drawRegenerated(["cultures"], ["goods"]);
 }
 
 function regenerateMilitary(): void {
-  Military.regenerate();
-  Layers.draw("military");
+  Military.regenerate(true);
+  drawRegenerated(["military"]);
 }
 
 function regenerateIce(): void {
   Ice.regenerate();
-  Layers.draw("ice");
+  drawRegenerated(["ice"]);
 }
 
 function regenerateZones(event?: MouseEvent): void {
   function applyZonesRegeneration(multiplier: number): void {
     Zones.regenerate(multiplier);
     refreshEditors();
-    Layers.draw("zones", "goods");
+    drawRegenerated(["zones"], ["goods"]);
   }
 
   if (!event || !isCtrlClick(event)) {

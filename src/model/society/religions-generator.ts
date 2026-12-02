@@ -1477,6 +1477,29 @@ class ReligionsModule {
     }
   }
 
+  /** Recalculate religion cell count, area, and rural/urban population from cells and burgs */
+  collectStatistics(): void {
+    const { cells, religions, burgs } = pack;
+    if (!religions?.length || !cells?.i) return;
+
+    for (const r of religions) {
+      if (!r) continue;
+      r.cells = r.area = r.rural = r.urban = 0;
+    }
+
+    for (const i of cells.i) {
+      if ((cells.h?.[i] ?? 20) < 20) continue;
+      const religionId = cells.religion?.[i] ?? 0;
+      const religion = religions[religionId];
+      if (!religion || religion.removed) continue;
+      religion.cells! += 1;
+      religion.area! += cells.area?.[i] ?? 0;
+      religion.rural! += cells.pop?.[i] ?? 0;
+      const burgId = cells.burg?.[i];
+      if (burgId && burgs?.[burgId] && !burgs[burgId].removed) religion.urban! += burgs[burgId].population ?? 0;
+    }
+  }
+
   private living(religionId: number): Religion {
     const religion = pack.religions[religionId];
     if (!religion || religion.removed) throw new Error(`Religion ${religionId} does not exist`);

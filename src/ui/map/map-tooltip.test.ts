@@ -6,9 +6,12 @@ vi.mock("@/renderers/layers", () => ({ Layers: { isOn: vi.fn(() => false) } }));
 vi.mock("@/ui/tooltips", () => ({ tip: vi.fn(), showMainTip: vi.fn(), loadingTip: { start: vi.fn(), end: vi.fn() } }));
 vi.mock("@/ui/map/highlight", () => ({ highlightEmblemElement: vi.fn() }));
 
+import { Goods } from "@/model/economy/goods-generator";
+import { Grid } from "@/model/graph/grid-generator";
+import { Pack } from "@/model/graph/pack-generator";
 import { Layers } from "@/renderers/layers";
 import { tip } from "@/ui/tooltips";
-import { showMapTooltip, showNotes } from "./map-tooltip";
+import { handleMouseMove, showMapTooltip, showNotes } from "./map-tooltip";
 
 beforeEach(() => {
   document.body.innerHTML = `
@@ -89,4 +92,89 @@ it.each([
 
   showMapTooltip([0, 0], { ...event, target: label }, 1, 1);
   expect(tip).toHaveBeenCalledWith(expected);
+});
+
+it("recomputes hover tooltip on the same cell after Pack.markChanged() or layer changes", () => {
+  vi.mocked(Layers.isOn).mockImplementation(layer => layer === "cultures");
+  vi.mocked(tip).mockClear();
+  (pack.cells as any).p = [
+    [0, 0],
+    [10, 10]
+  ];
+  vi.stubGlobal("grid", {
+    cells: {
+      temp: [10, 10],
+      prec: [5, 5]
+    }
+  });
+  vi.spyOn(Pack, "findCell").mockReturnValue(1);
+  vi.spyOn(Grid, "findCell").mockReturnValue(1);
+  const cell = document.getElementById("cell1")!;
+  const svg = document.getElementById("map")!;
+  svg.addEventListener("mousemove", handleMouseMove);
+  const dispatch = () => {
+    cell.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 10, clientY: 10 }));
+  };
+
+  try {
+    dispatch();
+    expect(tip).toHaveBeenCalledTimes(2);
+    expect(tip).toHaveBeenLastCalledWith("Culture: Quenian (Elfish)");
+
+    // Same cell & target without any revision change -> short-circuits
+    dispatch();
+    expect(tip).toHaveBeenCalledTimes(2);
+
+    // Mutate culture data and bump Pack revision -> must recompute for the same cell
+    pack.cultures[1].name = "Aldar";
+    Pack.markChanged();
+    dispatch();
+    expect(tip).toHaveBeenCalledTimes(4);
+    expect(tip).toHaveBeenLastCalledWith("Culture: Aldar (Elfish)");
+
+    // Layer revision bump -> must recompute even when Pack.revision is unchanged
+    (Layers as any).revision = ((Layers as any).revision ?? 0) + 1;
+    vi.mocked(Layers.isOn).mockImplementation(() => false);
+    dispatch();
+    expect(tip).toHaveBeenCalledTimes(5);
+    expect(tip).toHaveBeenLastCalledWith("");
+  } finally {
+    svg.removeEventListener("mousemove", handleMouseMove);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows dormant deposit tooltip with required and current development", () => {
+  options.map.goods = [
+    {
+      i: 1,
+      name: "Coal",
+      color: "#222",
+      icon: "goods-coal",
+      value: 6,
+      carriage: 1,
+      tags: [],
+      unit: "t",
+      discoveryThreshold: 36
+    } as any
+  ];
+  Goods.sync();
+  (globalThis as any).styles = {
+    goods: { groups: { goodsIcons: { attrs: { "stroke-width": 1 }, options: { size: 1 } } } }
+  };
+  pack.cells.development = Uint8Array.from([0, 20]);
+  vi.mocked(tip).mockClear();
+
+  const viewbox = document.getElementById("viewbox")!;
+  viewbox.insertAdjacentHTML(
+    "beforeend",
+    `<g id="goods"><g id="goodsIcons"><g id="coalPin" data-i="1" data-cell="1"><circle/></g></g></g>`
+  );
+  const circle = document.querySelector("#coalPin circle")!;
+  const event = new MouseEvent("mousemove", { bubbles: true });
+  circle.dispatchEvent(event);
+
+  showMapTooltip([0, 0], { ...event, target: circle }, 1, 1);
+  expect(tip).toHaveBeenLastCalledWith(expect.stringContaining("Dormant deposit:"));
+  expect(tip).toHaveBeenLastCalledWith(expect.stringContaining("requires Dev 36+, current: 20"));
 });

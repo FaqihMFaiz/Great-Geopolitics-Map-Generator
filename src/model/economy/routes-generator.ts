@@ -334,9 +334,19 @@ type RiverRun = {
 };
 
 class RoutesModule {
+  revision = 0;
   private riverEdges: Map<number, Map<number, RiverEdge>> = new Map();
   private riversById: Map<number, River> = new Map();
-  private riverGeometryCache: Map<number, { points: Point[]; anchorIndices: number[] }> = new Map();
+  private riverGeometryCache: Map<
+    number,
+    { points: Point[]; anchorIndices: number[]; cellsRef: number[] | undefined; pointsRef: Point[] | undefined }
+  > = new Map();
+
+  private markChanged(): void {
+    this.revision++;
+    this.indexCache = null;
+    Pack.markChanged();
+  }
 
   private buildRiverEdges() {
     this.riverEdges = new Map();
@@ -1507,11 +1517,11 @@ class RoutesModule {
 
   private getRiverGeometry(river: River): { points: Point[]; anchorIndices: number[] } {
     const cached = this.riverGeometryCache.get(river.i);
-    if (cached) return cached;
+    if (cached && cached.cellsRef === river.cells && cached.pointsRef === river.points) return cached;
 
     const geometry = Rivers.getCourse(river.cells, river.points);
 
-    this.riverGeometryCache.set(river.i, geometry);
+    this.riverGeometryCache.set(river.i, { ...geometry, cellsRef: river.cells, pointsRef: river.points });
     return geometry;
   }
 
@@ -1771,6 +1781,7 @@ class RoutesModule {
 
     pack.routes = this.createRoutesData(lockedRoutes, connections);
     pack.cells.routes = this.buildLinks(pack.routes);
+    this.markChanged();
   }
 
   // utility functions
@@ -1823,6 +1834,7 @@ class RoutesModule {
       cellRoutes[to.cell][from.cell] = route.i;
     }
 
+    this.markChanged();
     log.timeEnd("rebuildAirroutes");
   }
 
@@ -1846,6 +1858,7 @@ class RoutesModule {
     }
 
     pack.cells.routes = this.buildLinks(pack.routes);
+    this.markChanged();
 
     log.timeEnd("rebuildTradeRoutes");
   }
@@ -1883,6 +1896,7 @@ class RoutesModule {
       if (nextCellId) addConnection(currentCell, nextCellId, routeId);
     }
 
+    this.markChanged();
     return newRoute as Route;
   }
 
@@ -1891,18 +1905,25 @@ class RoutesModule {
     return routeId !== undefined;
   }
 
-  private indexCache: { ref: Route[]; len: number; map: Map<number, Route> } | null = null;
+  private indexCache: { ref: Route[]; len: number; rev: number; packRev: number; map: Map<number, Route> } | null =
+    null;
 
   private getRoutesIndex(): Map<number, Route> {
     const routes = pack.routes as Route[];
-    if (this.indexCache && this.indexCache.ref === routes && this.indexCache.len === routes.length) {
+    if (
+      this.indexCache &&
+      this.indexCache.ref === routes &&
+      this.indexCache.len === routes.length &&
+      this.indexCache.rev === this.revision &&
+      this.indexCache.packRev === Pack.revision
+    ) {
       return this.indexCache.map;
     }
     const map = new Map<number, Route>();
     for (const route of routes) {
       if (route && route.i !== undefined) map.set(route.i, route);
     }
-    this.indexCache = { ref: routes, len: routes.length, map };
+    this.indexCache = { ref: routes, len: routes.length, rev: this.revision, packRev: Pack.revision, map };
     return map;
   }
 
@@ -1979,12 +2000,14 @@ class RoutesModule {
       links[a] = { ...links[a], [b]: i };
       links[b] = { ...links[b], [a]: i };
     }
+    this.markChanged();
     return i;
   }
 
   /** Move a route to another route group, such as roads, trails or searoutes */
   setGroup(routeId: number, group: string): void {
     this.living(routeId).group = requireOneOf(group, Object.keys(styles.routes.groups), "The group");
+    this.markChanged();
   }
 
   /** Lock a route so regeneration keeps it, or unlock it */
@@ -2006,6 +2029,7 @@ class RoutesModule {
     const i = this.getNextId();
     pack.routes.push({ i, group, feature: pack.cells.f[routePoints[0][2]], points: routePoints, tags: [] } as Route);
     this.link(routePoints, i);
+    this.markChanged();
     return i;
   }
 
@@ -2026,6 +2050,7 @@ class RoutesModule {
       points: tail
     } as Route);
     this.link(tail, i);
+    this.markChanged();
     return i;
   }
 
@@ -2063,6 +2088,7 @@ class RoutesModule {
   /** Rebuild the cell links from the routes' points */
   relink(): void {
     pack.cells.routes = this.buildLinks(pack.routes);
+    this.markChanged();
   }
 
   /** Remove routes and their cell connections */
@@ -2172,6 +2198,8 @@ class RoutesModule {
     this.buildRiverEdges();
     pack.cells.routes = {};
     for (const route of pack.routes) this.link(route.points, route.i);
+    this.revision++;
+    this.indexCache = null;
   }
 
   getPath({ group, points }: { group: string; points: number[][] }): string {

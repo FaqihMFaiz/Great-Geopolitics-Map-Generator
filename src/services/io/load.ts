@@ -11,7 +11,11 @@ import { Options } from "@/model/options/options-model";
 import { Coastline } from "@/model/physical/coastline-generator";
 import { Features } from "@/model/physical/features-generator";
 import { HeightmapGenerator } from "@/model/physical/heightmap-generator";
+import { Provinces } from "@/model/political/provinces-generator";
+import { States } from "@/model/political/states-generator";
+import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
+import { Religions } from "@/model/society/religions-generator";
 import { Journeys } from "@/model/story/journeys/journeys-generator";
 import { Styles } from "@/model/styles/styles";
 import { applyVignetteOptions } from "@/renderers/draw-vignette";
@@ -407,6 +411,7 @@ async function parseLoadedData(data: string[], mapVersion: string | null): Promi
       ])
     );
 
+    Goods.backfillDefaults();
     Goods.sync();
     Markets.sync();
     Routes.sync();
@@ -422,6 +427,10 @@ async function parseLoadedData(data: string[], mapVersion: string | null): Promi
     }
 
     const repairs = MapRepair.repair();
+    States.collectStatistics();
+    Provinces.collectStatistics();
+    Cultures.collectStatistics();
+    Religions.collectStatistics();
 
     Layers.drawAll();
     Styles.writeAll();

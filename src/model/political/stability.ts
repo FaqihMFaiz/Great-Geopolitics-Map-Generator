@@ -14,7 +14,9 @@ export const STABILITY_PARTS = [
   "remoteness",
   "diversity",
   "corruption",
-  "burden"
+  "burden",
+  "inequality",
+  "affordability"
 ] as const;
 export type StabilityPart = (typeof STABILITY_PARTS)[number];
 type StateStability = { stability: number; parts: Record<StabilityPart, number> };
@@ -32,6 +34,11 @@ const CORRUPTION = 0.2; // taken at CORRUPTION_TOP percent or more
 const CORRUPTION_TOP = 40;
 const BURDEN = 0.15; // taken when taxes are BURDEN_TOP of the product or more
 const BURDEN_TOP = 0.5;
+const INEQUALITY = 0.15; // taken at peak Gini inequality above INEQUALITY_BASE
+const INEQUALITY_BASE = 0.35;
+const INEQUALITY_SPAN = 0.45;
+const AFFORDABILITY = 0.2; // taken when peasant/artisan wages cannot cover staple food
+const AFFORDABILITY_THRESHOLD = 0.7;
 
 class StabilityModule {
   private sources: unknown[] = []; // what the provinces are indexed on: their objects key the cache
@@ -70,11 +77,17 @@ class StabilityModule {
     const points = (state.rural || 0) + (state.urban || 0) * options.map.units.population.urbanization.rate;
     const troops = (state.military ?? []).reduce((sum, regiment) => sum + (regiment.a || 0), 0);
     const army = points ? Math.min(1, troops / points / ARMY_SHARE) : 0;
+    const strata = accounts.strata;
     const shared = {
       base: BASE,
       court: COURT * StateOrders.getProvision(state, "court"),
       army: ARMY * army * (2 * Military.getUpkeep(stateId) - 1),
-      burden: -BURDEN * Math.min(1, accounts.product > 0 ? accounts.taxes / accounts.product / BURDEN_TOP : 0)
+      burden: -BURDEN * Math.min(1, accounts.product > 0 ? accounts.taxes / accounts.product / BURDEN_TOP : 0),
+      inequality: strata ? -INEQUALITY * minmax((strata.gini - INEQUALITY_BASE) / INEQUALITY_SPAN, 0, 1) : 0,
+      affordability: strata
+        ? -AFFORDABILITY *
+          minmax((AFFORDABILITY_THRESHOLD - strata.stapleAffordability) / AFFORDABILITY_THRESHOLD, 0, 1)
+        : 0
     };
 
     return Corruption.getProvinces(stateId).map(province => {

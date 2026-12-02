@@ -6,6 +6,7 @@ import { Prosperity } from "@/model/economy/prosperity";
 import { Routes } from "@/model/economy/routes-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Burgs } from "@/model/political/burgs-generator";
+import { States } from "@/model/political/states-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
 import { convertTemperature, getHeight, getTemperatureLikeness } from "@/model/units";
@@ -16,7 +17,7 @@ import { speak } from "@/services/speech";
 import type { Market } from "@/types/economy";
 import { renderDevelopment } from "@/ui/development-view";
 import { Dialog } from "@/ui/dialog/dialog";
-import { closeEntityDialogs, noteButton } from "@/ui/dialog/dialog-helpers";
+import { closeEntityDialogs, noteButton, refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { EconomyTerms, prosperityTip, renderProsperity } from "@/ui/economy-view";
 import { applyDefaultViewboxEvents } from "@/ui/map/viewbox-events";
 import { zoomTo } from "@/ui/map/zoom";
@@ -444,7 +445,12 @@ function changePopulation(): void {
   const burg = pack.burgs[id];
 
   const people = ensureEl<HTMLInputElement>("burgPopulation").valueAsNumber;
-  if (Number.isFinite(people) && people >= 0) Burgs.setPopulation(id, people);
+  if (Number.isFinite(people) && people >= 0) {
+    Burgs.setPopulation(id, people);
+    States.collectStatistics();
+    Layers.draw("population");
+    refreshEditors();
+  }
   updateBurgPreview(burg);
 }
 

@@ -81,6 +81,7 @@ class PopulationModule {
       if (burg.port) burg.population *= 1.3;
       burg.population = rn(burg.population * gauss(2, 3, 0.6, 20, 3), 3);
     });
+    Pack.markChanged();
   }
 
   /** Land cells passing a test */

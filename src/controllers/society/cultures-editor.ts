@@ -7,6 +7,7 @@ import { Pack } from "@/model/graph/pack-generator";
 import { Options } from "@/model/options/options-model";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Emblems } from "@/model/political/emblems-generator";
+import { States } from "@/model/political/states-generator";
 import { type Culture, Cultures, type SubcultureOptions } from "@/model/society/cultures-generator";
 import { Development } from "@/model/society/development-generator";
 import { Names } from "@/model/society/names-generator";
@@ -20,7 +21,7 @@ import type { Emblem } from "@/types/emblems";
 import type { LegendItem } from "@/types/legend";
 import { eraLabel } from "@/ui/development-view";
 import { Dialog } from "@/ui/dialog/dialog";
-import { noteIcon } from "@/ui/dialog/dialog-helpers";
+import { noteIcon, refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { applyLineHighlighting } from "@/ui/dialog/highlighting";
 import { bindColumnSorting, sortDataByColumns } from "@/ui/dialog/sorting";
 import { dialogState } from "@/ui/dialog/state";
@@ -402,20 +403,7 @@ function refreshCulturesEditor(): void {
 }
 
 function culturesCollectStatistics(): void {
-  const { cells, cultures, burgs } = pack;
-  cultures.forEach(c => {
-    c.cells = c.area = c.rural = c.urban = 0;
-  });
-
-  for (const i of cells.i) {
-    if (cells.h[i] < 20) continue;
-    const cultureId = cells.culture[i];
-    cultures[cultureId].cells! += 1;
-    cultures[cultureId].area! += cells.area[i];
-    cultures[cultureId].rural! += cells.pop[i];
-    const burgId = cells.burg[i];
-    if (burgId) cultures[cultureId].urban! += burgs[burgId].population!;
-  }
+  Cultures.collectStatistics();
 }
 
 function culturesEditorAddLines(view: TableView<Culture>): void {
@@ -1029,7 +1017,9 @@ function changePopulation(this: HTMLElement): void {
             return false;
           }
           Layers.draw("population");
+          States.collectStatistics();
           refreshCulturesEditor();
+          refreshEditors();
         }
       },
       { label: t("Cancel") }
@@ -1189,6 +1179,7 @@ function togglePercentageMode(): void {
 
 async function showHierarchy(): Promise<void> {
   if (options.app.mode) return;
+  culturesCollectStatistics();
 
   const getDescription = (culture: Culture & { shadow?: boolean }) => {
     if (culture.shadow) return t("{{- ancestry}} ancestry", { ancestry: culture.name });
@@ -1489,8 +1480,10 @@ async function uploadCulturesCsv(text: string): Promise<void> {
   );
   if (!updated) return;
 
-  Layers.draw("cultures", "emblems");
+  Layers.draw("cultures", "emblems", "population");
+  States.collectStatistics();
   refreshCulturesEditor();
+  refreshEditors();
 }
 
 function updateLockStatus(this: HTMLElement): void {

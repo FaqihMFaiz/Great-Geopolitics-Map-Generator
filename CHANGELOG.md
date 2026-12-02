@@ -4,6 +4,16 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.2.1] — 2026-12-02 (Production Methods, Social Strata & Tab Exports)
+
+![Great Geopolitics Map Generator v0.2.1 — Social Strata, Staple Affordability & Tiered Production Methods](docs/images/v0.2.1-social-strata-and-production-methods.png)
+
+- **Development-Tiered Production Methods & Industrialization Arc:** Added development-unlocked crafting methods across core industries (`Handloom` → `Watermill Loom` with river bonus → `Steam Textile Mill`, `Charcoal Forge` → `Blast Furnace` → `Industrial Arsenal`, etc.) plus agrarian farming tiers (`Subsistence`, `Iron Tools`, `Mechanized`, scaled when regional markets stock `Tools` or `Coal`), recorded per burg (`burg.methods`) and editable in `GoodEditor` and `ProductionChains`.
+- **4-Class Social Strata & Calibrated Staple Affordability:** Modeled `Rural Peasantry`, `Urban Laborers & Artisans`, `Merchants & Burghers`, and `Elites & Nobility` across analytical demand curves (`STRATA_DEMAND_PROFILES`), class incomes, wages, weighted Gini inequality (`70%` class + `30%` burg wealth), and banking liquidity across State, Province, and Burg overviews; calibrated **Staple Affordability** using actual rural poll tax, market-door food pricing (market margin + sales tax averaged across stocked state markets), and subsistence-adjusted rural vs. cash urban wages, tied directly into **Stability** (`Inequality` above `0.35` Gini and `Affordability` below `70%`).
+- **Resource Discovery Thresholds & Dormant Deposits:** Added development discovery gating for late-era minerals (`Saltpeter` at Dev `21+`, `Coal` at Dev `36+`, `Oil` at Dev `55+`) with dimmed dormant deposit icons on the Goods layer, explicit dormant tooltips, editor fields, and non-destructive `Goods.backfillDefaults()` migration on pre-0.2.1 `.map` loads.
+- **Full-Tab State Overview CSV & PDF Exports:** Extended **CSV** and multi-page Landscape A4 **PDF Report** export to every tab of `StateOverview` (`Main`, `Demographics`, `Economic`, `Regions` including `Burgs` PDF, `Geographical`, `Diplomacy`, and `Military`).
+- **Regeneration, Population Sync & Cache Fixes:** Fixed `Tools → Regenerate` for Military (`Military.regenerate(true)`), Economy, and Ice; unified live cell/burg population and crewed military counts across `MilitaryOverview` and `StateOverview`; and resolved cache invalidation bugs across diplomacy/war edits, trade pacts/tariffs/export duties, market relocation, route edits, and hover tooltips.
+
 ## [v0.2] — 2026-11-30 (The Economy Update)
 
 ![Great Geopolitics Map Generator v0.2 — Infrastructure Impact & Economic Doctrine Policy](docs/images/v0.2-infrastructure-and-economic-policy.jpg)

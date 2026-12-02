@@ -1,8 +1,10 @@
 import { DEAL_KINDS } from "@/model/economy/deals";
 import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
+import { Routes } from "@/model/economy/routes-generator";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { TradeTraffic } from "@/model/economy/trade-traffic";
+import { Pack } from "@/model/graph/pack-generator";
 import { t } from "@/utils/i18n";
 import { rn } from "@/utils/number-utils";
 
@@ -42,6 +44,11 @@ class ChokepointsModule {
   private source: unknown = null;
   private network: unknown = null;
   private diplomacyRev = -1;
+  private packRevision = -1;
+  private marketsRev = -1;
+  private routesRev = -1;
+  private marketsSource: unknown = null;
+  private statesSource: unknown = null;
   private list: Chokepoint[] = [];
 
   getAll(limit = 20): Chokepoint[] {
@@ -57,11 +64,25 @@ class ChokepointsModule {
 
   private index(): void {
     const { cells } = pack;
-    if (this.source === pack.deals && this.network === cells.routes && this.diplomacyRev === TradeDiplomacy.revision)
+    if (
+      this.source === pack.deals &&
+      this.network === cells.routes &&
+      this.diplomacyRev === TradeDiplomacy.revision &&
+      this.packRevision === Pack.revision &&
+      this.marketsRev === Markets.revision &&
+      this.routesRev === Routes.revision &&
+      this.marketsSource === pack.markets &&
+      this.statesSource === pack.states
+    )
       return;
     this.source = pack.deals;
     this.network = cells.routes;
     this.diplomacyRev = TradeDiplomacy.revision;
+    this.packRevision = Pack.revision;
+    this.marketsRev = Markets.revision;
+    this.routesRev = Routes.revision;
+    this.marketsSource = pack.markets;
+    this.statesSource = pack.states;
     this.list = [];
 
     const links = TradeTraffic.getLinks();

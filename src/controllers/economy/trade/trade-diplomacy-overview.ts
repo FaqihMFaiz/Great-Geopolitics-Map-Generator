@@ -101,6 +101,10 @@ function bindEvents(): void {
     if (!actionEl) return;
     const action = actionEl.dataset.tdAction;
 
+    if (action === "refresh") {
+      render();
+      return;
+    }
     if (action === "regenEconomy") {
       App.openEconomyRegeneration(["production"]);
       return;
@@ -208,7 +212,10 @@ function render(): void {
         <button type="button" class="td-tab ${activeTab === "chokepoints" ? "active" : ""}" data-td-tab="chokepoints">${t("Strategic Chokepoints")}</button>
         <button type="button" class="td-tab ${activeTab === "dependency" ? "active" : ""}" data-td-tab="dependency">${t("Trade Dependency")}</button>
       </div>
-      <button type="button" class="icon-retweet" data-td-action="regenEconomy" data-tip="${t("Apply trade diplomacy and transit toll changes to the economy")}">${t("Regenerate Economy")}</button>
+      <div>
+        <button type="button" id="tradeDiplomacyRefresh" class="icon-cw" data-td-action="refresh" data-tip="${t("Refresh")}"></button>
+        <button type="button" class="icon-retweet" data-td-action="regenEconomy" data-tip="${t("Apply trade diplomacy and transit toll changes to the economy")}">${t("Regenerate Economy")}</button>
+      </div>
     </div>`;
 
   let contentHtml = "";

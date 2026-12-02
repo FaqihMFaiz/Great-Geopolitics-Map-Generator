@@ -2,11 +2,11 @@
   <img src="public/images/icons/icon_x512.png" alt="Great Geopolitics Map Generator" width="180" />
 </p>
 
-# Great Geopolitics Map Generator (`v0.2`)
+# Great Geopolitics Map Generator (`v0.2.1`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.2 Economy Update (`v0.2`)** builds atop our Imperial Parchment geopolitical foundation with **Economic Doctrines & Fiscal Policy**, **Customs Unions & Trade Diplomacy**, **Strategic Chokepoints & Transit Tolls**, **Infrastructure Economic Transformation**, and the **Trade Dependency & Economic Leverage Index**.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.2 Economy Update (`v0.2` / `v0.2.1`)** builds atop our Imperial Parchment geopolitical foundation with **Economic Doctrines & Fiscal Policy**, **Customs Unions & Trade Diplomacy**, **Strategic Chokepoints & Transit Tolls**, **Infrastructure Economic Transformation**, the **Trade Dependency & Economic Leverage Index**, **Development-Tiered Production Methods**, **4-Class Social Strata & Calibrated Staple Affordability**, **Resource Discovery Thresholds**, and **Full-Tab State Overview CSV/PDF Exports**.
 
 ![Cultures Editor with Parent Clades and Interactive Cultures Tree](docs/images/v0.1-cultures-tree-and-editor.jpg)
 
@@ -19,7 +19,7 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | Version | Milestone | Focus |
 | --- | --- | --- |
 | **v0.1** | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
-| **v0.2** *(Current)* | **Economy Update** | Economic Doctrines, Land Tax, Export Duties & Sector Subsidies; Customs Unions, Trade Pacts, Embargoes & Transit Tolls; Strategic Chokepoints; Infrastructure production/logistics scaling; and Trade Dependency & Economic Leverage Index |
+| **v0.2 / v0.2.1** *(Current)* | **Economy & Industrialization Update** | Economic Doctrines, Land Tax, Export Duties & Sector Subsidies; Customs Unions, Trade Pacts & Chokepoints; Infrastructure scaling; Trade Dependency Index; Development-Tiered Production Methods, 4-Class Social Strata & Staple Affordability, Dormant Resource Discovery, and State Overview CSV/PDF Exports |
 | **v0.3** | **States and Politics Update** | Internal politics, factions, governments, stability, succession, and statecraft mechanics |
 | **v0.4** | **Religions Update** | Expanded religious hierarchies, schisms, doctrines, syncretism, and confessional geopolitics |
 | **v0.5** | **Geography Update** | Terrain generation refinements, climate/biome depth, strategic chokepoints, and worldbuilding tools |
@@ -27,6 +27,16 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | **v0.7** | **Diplomacy and International Relations** | Treaties, alliances, spheres of influence, vassalage tiers, wars, and congresses |
 | **v0.8** | **Laws, Regions and Autonomy Update** | Constitutional laws, regional governance, decentralized autonomy, and administrative charters |
 | **v0.9** | **Modern Era Update** | Industrialization, modern borders, ideologies, demographic shifts, and contemporary geopolitics |
+
+## What's New in v0.2.1 — Production Methods, Social Strata & Tab Exports
+
+![Great Geopolitics Map Generator v0.2.1 — Social Strata, Staple Affordability & Tiered Production Methods](docs/images/v0.2.1-social-strata-and-production-methods.png)
+
+- **Development-Tiered Production Methods & Agrarian Tiers:** Core manufactured goods unlock higher-efficiency methods as burgs develop (e.g., `Handloom` → `Watermill Loom` with river bonus → `Steam Textile Mill`), while rural farming scales across `Subsistence`, `Iron Tools`, and `Mechanized` tiers when regional markets stock `Tools` or `Coal`.
+- **4-Class Social Strata & Calibrated Staple Affordability:** Analytical tracking of `Rural Peasantry`, `Urban Laborers & Artisans`, `Merchants & Burghers`, and `Elites & Nobility` across demand profiles, incomes, Gini inequality, banking liquidity, and calibrated staple food affordability (accounting for rural subsistence retention, actual rural poll tax, market margins, sales tax, and multi-market stocked pricing), integrated directly into **Stability**.
+- **Resource Discovery Thresholds & Dormant Deposits:** Late-era minerals (`Saltpeter` 21+, `Coal` 36+, `Oil` 55+) stay dormant below development thresholds with dimmed map markers and explicit hover tooltips, backfilled non-destructively on legacy saves.
+- **Full-Tab State Overview CSV & PDF Exports:** Every tab of `StateOverview` (`Main`, `Demographics`, `Economic`, `Regions` including `Burgs` PDF, `Geographical`, `Diplomacy`, and `Military`) exports directly to CSV and formatted Landscape A4 PDF reports.
+- **Regeneration, Sync & Cache Fixes:** Fixed `Tools → Regenerate` for Military, Economy, and Ice, unified live population and crewed military counts across `MilitaryOverview` and `StateOverview`, and fixed stale cache invalidation across diplomacy, trade pacts/tariffs, markets, routes, and hover tooltips.
 
 ## What's New in v0.2 — The Economy Update
 

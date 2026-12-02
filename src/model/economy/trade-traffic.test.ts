@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEAL_KINDS } from "@/model/economy/deals";
+import { States } from "@/model/political/states-generator";
 import { TradeTrafficModule } from "./trade-traffic";
 
 // a road 0–1–2–3 and a branch 1–4; burg 1 at cell 0 is the market center, burg 2 at cell 3, burg 3 at cell 4
@@ -91,5 +92,32 @@ describe("TradeTraffic", () => {
     pack.routes = [];
     pack.cells.routes = {};
     expect(traffic.get(0, 1)).toBeUndefined();
+  });
+
+  it("invalidates cached traffic when States.setRelation starts or ends a war", () => {
+    (pack as any).states = [
+      { i: 0, name: "Neutrals", diplomacy: [] },
+      { i: 1, name: "Alpha", diplomacy: ["x", "x", "Neutral", "Neutral"] },
+      { i: 2, name: "Beta", diplomacy: ["x", "Neutral", "x", "Neutral"] },
+      { i: 3, name: "Transit", diplomacy: ["x", "Neutral", "Neutral", "x"] }
+    ];
+    (pack.cells as any).c = [[1], [0, 2, 4], [1, 3], [2], [1], []];
+    (pack.cells as any).state = [1, 3, 3, 2, 1, 1];
+    (pack.burgs[1] as any).state = 1;
+    (pack.burgs[2] as any).state = 2;
+    (pack.burgs[3] as any).state = 1;
+    pack.deals = [[2, 1, 0, DEAL_KINDS.sale, 2, 5, 0, 0, 0]] as any;
+
+    const getChronicleSpy = vi.spyOn(States, "getChronicle").mockReturnValue([]);
+    expect(traffic.get(0, 1)?.goods.get(0)).toBe(2);
+
+    // War with transit state 3 blocks passage across cells 1-2 without changing pack.deals
+    States.setRelation(1, 3, "Enemy");
+    expect(traffic.get(0, 1)).toBeUndefined();
+
+    // Ending the war restores the route
+    States.setRelation(1, 3, "Neutral");
+    expect(traffic.get(0, 1)?.goods.get(0)).toBe(2);
+    getChronicleSpy.mockRestore();
   });
 });

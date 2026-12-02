@@ -1,5 +1,6 @@
 import { sum } from "d3";
 import { DEFAULT_CULTURE_TYPE } from "@/data/culture-types";
+import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import type { Zone } from "@/model/political/zones-generator";
 import { Development } from "@/model/society/development-generator";
@@ -7,6 +8,7 @@ import type { Good } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
 import { Goods } from "./goods-generator";
 import { Infrastructure } from "./infrastructure";
+import { Markets } from "./markets-generator";
 
 const RURAL_OUTPUT_FACTOR = 0.9;
 export const EMPTY_RURAL_OUTPUT = Object.freeze({}) as Record<number, number>;
@@ -58,13 +60,17 @@ class OutputModule {
 
     for (const { goodId, production } of biomes[pack.cells.biome[cellId]] || []) {
       const good = Goods.get(goodId);
-      if (good) add(goodId, pop * production * modifier(good) * ruralMult);
+      if (good)
+        add(goodId, pop * production * modifier(good) * ruralMult * this.getRuralMethodMultiplier(good, cellId));
     }
 
     const deposit = Goods.get(pack.cells.good[cellId]);
     if (deposit) {
-      produced[deposit.i] = rn((produced[deposit.i] || 0) + this.getDeposit(deposit, cellId), 2);
-      hasOutput = true;
+      const yieldAmount = this.getDeposit(deposit, cellId);
+      if (yieldAmount > 0) {
+        produced[deposit.i] = rn((produced[deposit.i] || 0) + yieldAmount, 2);
+        hasOutput = true;
+      }
     }
 
     return hasOutput ? produced : EMPTY_RURAL_OUTPUT;
@@ -80,11 +86,53 @@ class OutputModule {
     );
   }
 
+  /** True when a deposit's extraction is still gated behind its development discoveryThreshold */
+  isDepositDormant(good: Good | undefined, cellId: number): boolean {
+    if (!good?.discoveryThreshold) return false;
+    return Development.ofCell(this.getWorkingCell(cellId)) < good.discoveryThreshold;
+  }
+
   /** Units a day, capped by people; more on bigger maps, as their deposits are as few */
   getDeposit(good: Good, cellId: number): number {
+    if (this.isDepositDormant(good, cellId)) return 0;
     const pop = Math.min(this.getCellPopulation(cellId), DEPOSIT_MAX_POPULATION);
     const mapScale = pack.cells.i.length / DEPOSIT_MAP_CELLS;
     return pop * DEPOSIT_RICHNESS * mapScale * this.getModifiers(good, cellId) * this.getRuralPolicyMultiplier(cellId);
+  }
+
+  /** Active agrarian farming tier and yield multiplier for a rural cell, boosted when its market stocks Tools or Coal */
+  getRuralFarmingMethod(cellId: number): { name: string; multiplier: number; minDevelopment: number } {
+    const working = this.getWorkingCell(cellId);
+    const dev = Development.ofCell(working);
+    const market = Markets.get(pack.cells.market?.[working]);
+    const hasStock = (goodName: string) => {
+      if (!market?.goods) return false;
+      const g = options.map.goods?.find(item => item.name === goodName);
+      return Boolean(g && (market.goods[g.i]?.stock ?? 0) > 0);
+    };
+
+    if (dev >= PRODUCTION_METHOD_TIERS.mechanized) {
+      const boosted = hasStock("Coal") || hasStock("Tools");
+      return {
+        name: "Mechanized Farming",
+        multiplier: boosted ? 2.8 : 2.2,
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized
+      };
+    }
+    if (dev >= PRODUCTION_METHOD_TIERS.ironTools) {
+      return {
+        name: "Iron Tools Farming",
+        multiplier: hasStock("Tools") ? 1.6 : 1.35,
+        minDevelopment: PRODUCTION_METHOD_TIERS.ironTools
+      };
+    }
+    return { name: "Subsistence Farming", multiplier: 1, minDevelopment: 0 };
+  }
+
+  /** Agrarian crop yields scale across iron-plow and mechanized development tiers */
+  private getRuralMethodMultiplier(good: Good, cellId: number): number {
+    if (!good.biomeOutput || (!good.tags?.includes("food") && !(good.demandCoverage?.food ?? 0))) return 1;
+    return this.getRuralFarmingMethod(cellId).multiplier;
   }
 
   /** A land cell's people, or a water cell's from the land around it */

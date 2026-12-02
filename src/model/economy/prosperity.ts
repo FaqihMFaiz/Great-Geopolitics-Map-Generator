@@ -80,6 +80,11 @@ class ProsperityModule {
     return PROSPERITY_LEVELS[Math.min(PROSPERITY_LEVELS.length - 1, Math.max(0, Math.floor(prosperity * 10)))];
   }
 
+  /** Analytical per-stratum living standard adjusted by class wage relative to state mean */
+  scaleForStratum(baseProsperity: number, relativeIncomeRatio: number): number {
+    return Math.min(1, Math.max(0, baseProsperity * (0.45 + 0.55 * Math.min(2.2, Math.max(0, relativeIncomeRatio)))));
+  }
+
   private index(): void {
     if (isCurrent(this.source)) return;
     this.source = [pack.deals, Pack.revision];

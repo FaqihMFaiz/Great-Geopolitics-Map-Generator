@@ -1,5 +1,6 @@
 import { select, sum } from "d3";
 import { Controllers } from "@/controllers";
+import { States } from "@/model/political/states-generator";
 import type { Zone } from "@/model/political/zones-generator";
 import { Zones } from "@/model/political/zones-generator";
 import { Tags } from "@/model/tags";
@@ -11,7 +12,7 @@ import { fog, unfog } from "@/renderers/overlays/fogging";
 import { Csv } from "@/services/io/csv";
 import type { LegendItem } from "@/types/legend";
 import { Dialog } from "@/ui/dialog/dialog";
-import { noteIcon } from "@/ui/dialog/dialog-helpers";
+import { noteIcon, refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { applyLineHighlighting } from "@/ui/dialog/highlighting";
 import { dialogState } from "@/ui/dialog/state";
 import type { EditorColumn, TableView } from "@/ui/dialog/table";
@@ -529,7 +530,9 @@ function changePopulation(zone: Zone): void {
       return;
     }
     Layers.draw("population");
+    States.collectStatistics();
     zonesTable.refresh();
+    refreshEditors();
   }
 }
 
@@ -568,8 +571,10 @@ async function uploadZonesCsv(text: string): Promise<void> {
   );
   if (!updated) return;
 
-  Layers.draw("zones");
+  Layers.draw("zones", "population");
+  States.collectStatistics();
   zonesTable.refresh();
+  refreshEditors();
 }
 
 export const ZonesEditor = { open, exportCsv: downloadZonesData };

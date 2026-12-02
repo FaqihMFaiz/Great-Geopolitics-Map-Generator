@@ -5,7 +5,7 @@ import { Icons } from "@/model/icons";
 import { Options } from "@/model/options/options-model";
 import { Military } from "@/model/political/military-generator";
 import { getDefaultMilitaryUnits } from "@/model/political/military-units";
-import type { State } from "@/model/political/states-generator";
+import { type State, States } from "@/model/political/states-generator";
 import { goodBadge } from "@/renderers/draw-goods";
 import { drawRegiment } from "@/renderers/draw-military";
 import { Layers } from "@/renderers/layers";
@@ -13,6 +13,7 @@ import { Csv } from "@/services/io/csv";
 import type { Good } from "@/types/economy";
 import type { MilitaryUnit } from "@/types/military";
 import { Dialog } from "@/ui/dialog/dialog";
+import { refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { applyLineHighlighting } from "@/ui/dialog/highlighting";
 import { type LimitationItem, limitationTip, pickLimitation } from "@/ui/dialog/limitation-picker";
 import { bindColumnSorting, sortDataByColumns } from "@/ui/dialog/sorting";
@@ -59,6 +60,7 @@ function open(): void {
   Layers.show("states", "borders", "military");
 
   renderDialog();
+  States.collectStatistics();
   militaryTable.reset();
 
   Dialog.open("militaryOverview", {
@@ -246,7 +248,31 @@ function rebuildMilitaryColumns(): void {
   militaryTable.reset();
 }
 
+function getStatePopulationPoints(): { rural: Float64Array; urban: Float64Array } | null {
+  const { cells, states } = pack;
+  if (!cells?.pop || !cells?.state || !states?.length) return null;
+
+  const rural = new Float64Array(states.length);
+  const urban = new Float64Array(states.length);
+  const count = cells.i?.length ?? cells.state.length;
+
+  for (let c = 0; c < count; c++) {
+    if ((cells.h?.[c] ?? 20) < 20) continue;
+    const stateId = cells.state[c];
+    if (stateId > 0 && stateId < states.length) rural[stateId] += cells.pop[c] || 0;
+  }
+
+  for (const burg of pack.burgs ?? []) {
+    if (!burg?.i || burg.removed) continue;
+    const stateId = burg.state ?? cells.state[burg.cell] ?? 0;
+    if (stateId > 0 && stateId < states.length) urban[stateId] += burg.population || 0;
+  }
+
+  return { rural, urban };
+}
+
 function getMilitaryData(): MilitaryRow[] {
+  const livePop = getStatePopulationPoints();
   const rows = pack.states
     .filter(state => state.i && !state.removed)
     .map(state => {
@@ -256,7 +282,9 @@ function getMilitaryData(): MilitaryRow[] {
           (state.military || []).reduce((total, regiment) => total + (regiment.u[unit.name] || 0), 0)
         ])
       );
-      const points = (state.rural || 0) + (state.urban || 0) * options.map.units.population.urbanization.rate;
+      const ruralPoints = livePop ? livePop.rural[state.i] : state.rural || 0;
+      const urbanPoints = livePop ? livePop.urban[state.i] : state.urban || 0;
+      const points = ruralPoints + urbanPoints * options.map.units.population.urbanization.rate;
       const population = rn(points * options.map.units.population.scale);
       const total = options.map.military.units.reduce((sum, unit) => sum + (forces[unit.name] || 0) * unit.crew, 0);
       return {
@@ -274,6 +302,7 @@ function getMilitaryData(): MilitaryRow[] {
 }
 
 function refreshMilitaryOverview(): void {
+  States.collectStatistics();
   militaryTable.refresh();
 }
 
@@ -658,7 +687,7 @@ function militaryCustomize(): void {
       onConfirm: () => {
         Military.generate();
         Layers.draw("military");
-        refreshMilitaryOverview();
+        refreshEditors();
       }
     });
   }
@@ -707,7 +736,7 @@ function militaryRecalculate(): void {
     onConfirm: () => {
       Military.generate();
       Layers.draw("military");
-      refreshMilitaryOverview();
+      refreshEditors();
     }
   });
 }

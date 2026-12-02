@@ -5,7 +5,7 @@ import { Pack } from "@/model/graph/pack-generator";
 import { Icons } from "@/model/icons";
 import type { MilitaryUnit } from "@/types/military";
 import { nth } from "@/utils/language-utils";
-import { rn, si } from "@/utils/number-utils";
+import { minmax, rn, si } from "@/utils/number-utils";
 import { gauss, ra, rand } from "@/utils/probability-utils";
 import { findAllInQuadtree } from "@/utils/quadtree";
 import { requireName, requireOneOf } from "@/utils/validation-utils";
@@ -58,11 +58,11 @@ const FRONT_DEPTH = 2; // lines of cells behind the border a state at war deploy
 const REGIMENT_SIZE = 3; // regiment box height at the default style, map units; layout ignores the style
 
 class MilitaryModule {
-  regenerate(): void {
-    this.generate();
+  regenerate(randomize = false): void {
+    this.generate(randomize);
   }
 
-  generate() {
+  generate(randomize = false) {
     const { cells, states } = pack;
     const { p } = cells;
     const valid = states.filter(s => s.i && !s.removed); // valid states
@@ -205,7 +205,8 @@ class MilitaryModule {
     valid.forEach(s => {
       const draft = { modifiers: {} as Record<string, number>, platoons: [] as Platoon[] };
       drafts.set(s.i, draft);
-      s.alert = States.defineAlert(s);
+      const baseAlert = States.defineAlert(s);
+      s.alert = randomize ? minmax(rn(baseAlert * gauss(1, 0.25, 0.65, 1.45, 2), 2), 0.1, 5) : baseAlert;
       // apply overall state modifiers for unit types based on state features
       for (const unit of options.map.military.units) {
         let modifier =
@@ -214,6 +215,7 @@ class MilitaryModule {
           ] || 1;
         if (unit.type === "mounted" && s.formName?.includes("Horde")) modifier *= 2;
         else if (unit.type === "naval" && s.form === "Republic") modifier *= 1.2;
+        if (randomize) modifier *= gauss(1, 0.18, 0.7, 1.35, 2);
         draft.modifiers[unit.name] = modifier * s.alert;
       }
     });
@@ -382,7 +384,7 @@ class MilitaryModule {
     const mergeable = (n0: { s: number; u: string }, n1: { s: number; u: string }) => (!n0.s && !n1.s) || n0.u === n1.u; // check if regiments can be merged
     const createRegiments = (nodes: Platoon[], s: State): Regiment[] => {
       if (!nodes.length) return [];
-      nodes.sort((a, b) => a.a - b.a); // form regiments starting from cells with fewest troops
+      nodes.sort((a, b) => a.a - b.a + (randomize ? (Math.random() - 0.5) * 0.5 : 0)); // form regiments starting from cells with fewest troops
       const tree = quadtree(
         nodes,
         d => d.x,

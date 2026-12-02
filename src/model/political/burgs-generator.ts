@@ -65,6 +65,7 @@ export interface Burg {
   tradeRole?: "hub" | "waystation";
   tradeRoleManual?: boolean;
   production?: BurgProduction; // units of each good made in the last production run
+  methods?: Record<number, string>; // active production method name per good id
   product?: number; // gross product from the last production run
   treasury?: number; // cash balance from the last economy run
   adjustments?: { name: string; value: number }[]; // income a day besides trade; negative for debts or upkeep. The user's, kept on regeneration

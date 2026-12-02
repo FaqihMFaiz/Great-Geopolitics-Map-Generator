@@ -171,13 +171,33 @@ function closeProductionChains(): void {
   Dialog.destroy("productionChainsDialog");
 }
 
+function getAllMethodInputs(good: Good): Record<number, number>[] {
+  const recipes = [...(good.recipes ?? [])];
+  for (const method of good.productionMethods ?? []) {
+    const key = Object.entries(method.inputs)
+      .sort(([a], [b]) => +a - +b)
+      .map(([id, n]) => `${id}:${n}`)
+      .join(",");
+    const duplicate = recipes.some(
+      recipe =>
+        Object.entries(recipe)
+          .sort(([a], [b]) => +a - +b)
+          .map(([id, n]) => `${id}:${n}`)
+          .join(",") === key
+    );
+    if (!duplicate) recipes.push(method.inputs);
+  }
+  return recipes;
+}
+
 function getChainGoods(goods: Good[]): Good[] {
   const chainIds = new Set<number>();
 
   for (const good of goods) {
-    if (!good.recipes?.length) continue;
+    const allRecipes = getAllMethodInputs(good);
+    if (!allRecipes.length) continue;
     chainIds.add(good.i);
-    for (const recipe of good.recipes) {
+    for (const recipe of allRecipes) {
       for (const ingredientId of Object.keys(recipe)) chainIds.add(+ingredientId);
     }
   }
@@ -189,9 +209,10 @@ function getRawEdges(goods: Good[]): RawGraphEdge[] {
   const rawEdges: RawGraphEdge[] = [];
 
   for (const good of goods) {
-    if (!good.recipes?.length) continue;
-    for (let recipeIndex = 0; recipeIndex < good.recipes.length; recipeIndex++) {
-      for (const [ingredientId, amount] of Object.entries(good.recipes[recipeIndex])) {
+    const allRecipes = getAllMethodInputs(good);
+    if (!allRecipes.length) continue;
+    for (let recipeIndex = 0; recipeIndex < allRecipes.length; recipeIndex++) {
+      for (const [ingredientId, amount] of Object.entries(allRecipes[recipeIndex])) {
         rawEdges.push({
           from: +ingredientId,
           to: good.i,
@@ -213,7 +234,7 @@ function computeStages(goods: Good[]): Map<number, number> {
   const stageById = new Map<number, number>();
 
   for (const good of goods) {
-    if (!good.recipes?.length) stageById.set(good.i, 0);
+    if (!getAllMethodInputs(good).length) stageById.set(good.i, 0);
   }
 
   let changed = true;
@@ -221,9 +242,10 @@ function computeStages(goods: Good[]): Map<number, number> {
     changed = false;
 
     for (const good of goods) {
-      if (!good.recipes?.length) continue;
+      const allRecipes = getAllMethodInputs(good);
+      if (!allRecipes.length) continue;
 
-      const ingredientIds = [...new Set(good.recipes.flatMap(recipe => Object.keys(recipe).map(Number)))];
+      const ingredientIds = [...new Set(allRecipes.flatMap(recipe => Object.keys(recipe).map(Number)))];
       if (!ingredientIds.length) continue;
       if (!ingredientIds.every(id => stageById.has(id))) continue;
 
@@ -742,15 +764,27 @@ function renderEdge(displayEdge: DisplayEdge, positions: Map<number, Position>):
 }
 
 function renderNodeTooltip(node: GraphNode): string {
+  const discovery = node.good.discoveryThreshold
+    ? [t("Discovery threshold: Dev {{dev}}+", { dev: node.good.discoveryThreshold })]
+    : [];
+  const methods = (node.good.productionMethods ?? []).map(method => {
+    const inputs = Object.entries(method.inputs)
+      .map(([id, amount]) => `${Goods.get(+id)?.name ?? id} x${amount}`)
+      .join(" + ");
+    const riverNote = method.riverBonus ? `, ${t("River")} x${method.riverBonus}` : "";
+    return `${method.name} (${t("Dev {{dev}}+", { dev: method.minDevelopment })}, x${method.outputMult}${riverNote}): ${inputs}`;
+  });
   return [
     t("{{- good}} — base price: {{price}}", { good: node.good.name, price: node.good.value }),
+    ...discovery,
     ...(node.good.recipes ?? []).map(
       (recipe, index) =>
         `${t("Recipe {{number}}", { number: index + 1 })}: ` +
         Object.entries(recipe)
           .map(([id, amount]) => `${Goods.get(+id)?.name ?? id} x${amount}`)
           .join(" + ")
-    )
+    ),
+    ...methods
   ].join("\n");
 }
 

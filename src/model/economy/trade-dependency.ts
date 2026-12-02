@@ -2,6 +2,7 @@ import { Accounts } from "@/model/economy/accounts";
 import { DEAL_KINDS, Deals } from "@/model/economy/deals";
 import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
+import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import type { DemandCategory } from "@/types/economy";
 import { t } from "@/utils/i18n";
@@ -233,7 +234,7 @@ class TradeDependencyModule {
   }
 
   private ensureIndex(): void {
-    const stamp = [pack.deals, Pack.revision];
+    const stamp = [pack.deals, Pack.revision, TradeDiplomacy.revision, Markets.revision];
     if (stamp.every((v, i) => v === this.source[i])) return;
     this.source = stamp;
     this.stateCache.clear();

@@ -600,6 +600,39 @@ class ProvinceModule {
     this.getPoles();
   }
 
+  /** Recalculate province area, rural/urban population, and burgs list from cells and burgs */
+  collectStatistics(): void {
+    const { cells, provinces, burgs } = pack;
+    if (!provinces?.length || !cells?.i) return;
+
+    for (const p of provinces) {
+      if (!p?.i || p.removed) continue;
+      p.area = p.rural = p.urban = 0;
+      p.burgs = [];
+      if ((p.burg && !burgs?.[p.burg]) || burgs?.[p.burg]?.removed) p.burg = 0;
+    }
+
+    for (const i of cells.i) {
+      const p = cells.province?.[i];
+      if (!p || !provinces[p] || provinces[p].removed) continue;
+      provinces[p].area! += cells.area?.[i] ?? 0;
+      provinces[p].rural! += cells.pop?.[i] ?? 0;
+    }
+
+    for (const b of burgs ?? []) {
+      if (!b?.i || b.removed || b.flying) continue;
+      const p = cells.province?.[b.cell];
+      if (!p || !provinces[p] || provinces[p].removed) continue;
+      provinces[p].urban! += b.population ?? 0;
+      provinces[p].burgs!.push(b.i);
+    }
+
+    for (const p of provinces) {
+      if (!p?.i || p.removed) continue;
+      if (!p.burg && p.burgs!.length) p.burg = p.burgs![0];
+    }
+  }
+
   private living(provinceId: number): Province {
     const province = pack.provinces[provinceId];
     if (!provinceId || !province || province.removed) throw new Error(`Province ${provinceId} does not exist`);

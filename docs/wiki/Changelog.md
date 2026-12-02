@@ -1,3 +1,13 @@
+**[0.2.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2.1) - 2026-12-02**:
+
+![Great Geopolitics Map Generator v0.2.1 — Social Strata, Staple Affordability & Tiered Production Methods](../images/v0.2.1-social-strata-and-production-methods.png)
+
+- Development-Tiered Production Methods & Industrialization Arc: added development-unlocked crafting tiers across core industries (`Handloom` → `Watermill Loom` with river bonus → `Steam Textile Mill`, `Charcoal Forge` → `Blast Furnace` → `Industrial Arsenal`, etc.) and agrarian farming tiers (`Subsistence`, `Iron Tools`, `Mechanized`, boosted when markets stock `Tools` or `Coal`)
+- 4-Class Social Strata & Calibrated Staple Affordability: modeled `Rural Peasantry`, `Urban Laborers & Artisans`, `Merchants & Burghers`, and `Elites & Nobility` across demand profiles, wages, Gini inequality, and banking liquidity; calibrated staple affordability with subsistence-adjusted rural vs. cash urban food burden, actual rural poll tax, market-door pricing (`margin` + `salesTax`), stocked-food & multi-market averaging, and Stability penalties below `70%` affordability and above `0.35` Gini
+- Resource Discovery Thresholds & Dormant Deposits: gated late-era minerals (`Saltpeter` at Dev `21+`, `Coal` at Dev `36+`, `Oil` at Dev `55+`) with dimmed map markers, explicit dormant deposit hover tooltips, editor controls, and non-destructive backfill when loading pre-0.2.1 saves
+- Full-Tab State Overview CSV & PDF Exports: added direct CSV and multi-page Landscape A4 PDF export across all 7 State Information tabs (`Main`, `Demographics`, `Economic`, `Regions` including `Burgs` PDF, `Geographical`, `Diplomacy`, and `Military`)
+- Regeneration, Population Sync & Cache Fixes: fixed `Tools → Regenerate` behavior for Military, Economy, and Ice; unified live state population and crewed military totals between Military Overview and State Overview; fixed cache invalidation across diplomacy/war edits, trade pacts/tariffs/export duties, market relocation, route edits, and hover tooltips
+
 **[0.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.2) - 2026-11-30**:
 
 ![Great Geopolitics Map Generator v0.2 — Infrastructure Impact & Economic Doctrine Policy](../images/v0.2-infrastructure-and-economic-policy.jpg)

@@ -5,6 +5,7 @@ import { Markets } from "@/model/economy/markets-generator";
 import { Prosperity } from "@/model/economy/prosperity";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Burgs } from "@/model/political/burgs-generator";
+import { States } from "@/model/political/states-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
 import { convertTemperature, getHeight, getTemperatureLikeness } from "@/model/units";
@@ -13,7 +14,7 @@ import { Layers } from "@/renderers/layers";
 import { Csv } from "@/services/io/csv";
 import { developmentTip } from "@/ui/development-view";
 import { Dialog } from "@/ui/dialog/dialog";
-import { closeEntityDialogs } from "@/ui/dialog/dialog-helpers";
+import { closeEntityDialogs, refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { applyLineHighlighting } from "@/ui/dialog/highlighting";
 import { bindColumnSorting, sortDataByColumns } from "@/ui/dialog/sorting";
 import { dialogState } from "@/ui/dialog/state";
@@ -987,7 +988,9 @@ async function uploadBurgsCsv(text: string): Promise<void> {
   if (!updated) return;
 
   Layers.draw("burgIcons", "labels", "emblems", "population");
+  States.collectStatistics();
   refreshBurgsEditor();
+  refreshEditors();
 }
 
 export const BurgsOverview = { open, showChart: showBurgsChart, exportCsv: downloadBurgsData };

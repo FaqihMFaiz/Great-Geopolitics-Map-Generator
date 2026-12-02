@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEAL_KINDS, Deals } from "@/model/economy/deals";
 import { SAVINGS_RATE } from "@/model/economy/demand";
 import { Taxes } from "@/model/economy/taxes";
+import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import { noFinance, States } from "@/model/political/states-generator";
 import type { Deal, Market } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
 import { Goods } from "./goods-generator";
 import { MARKET_MARGIN, Markets, MarketsModule } from "./markets-generator";
+import { Routes } from "./routes-generator";
 import { IMPORT_CARRIAGE_FACTOR, PRICE_CURVE, Trade, TradeModule } from "./trade";
 import { TradeRoutes } from "./trade-routes";
 
@@ -198,7 +200,14 @@ describe("TradeModule", () => {
       // biome-ignore lint/complexity/useLiteralKeys: private access for testing
       tradeModule["routeCosts"] = rows;
       // biome-ignore lint/complexity/useLiteralKeys: private access for testing
-      tradeModule["routeCostsSource"] = [pack.cells.routes, pack.markets, Markets.revision, pack.burgs.length];
+      tradeModule["routeCostsSource"] = [
+        pack.cells.routes,
+        pack.markets,
+        Markets.revision,
+        pack.burgs.length,
+        Routes.revision,
+        Pack.revision
+      ];
       // biome-ignore lint/complexity/useLiteralKeys: private access for testing
       tradeModule["decima"] = Math.hypot(1000, 800) / 10;
     };
@@ -411,7 +420,14 @@ describe("TradeModule", () => {
       // biome-ignore lint/complexity/useLiteralKeys: private access for testing
       tradeModule["days"] = [undefined, row(), row(), row(), row()] as never;
       // biome-ignore lint/complexity/useLiteralKeys: private access for testing
-      tradeModule["routeCostsSource"] = [pack.cells.routes, pack.markets, Markets.revision, pack.burgs.length];
+      tradeModule["routeCostsSource"] = [
+        pack.cells.routes,
+        pack.markets,
+        Markets.revision,
+        pack.burgs.length,
+        Routes.revision,
+        Pack.revision
+      ];
       // biome-ignore lint/complexity/useLiteralKeys: private access for testing
       tradeModule["run"] = { books: [tradeModule["buildBook"](good)], positions: [undefined, 0, 1, 2, 3] } as never;
       // biome-ignore lint/complexity/useLiteralKeys: private access for testing

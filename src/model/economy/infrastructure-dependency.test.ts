@@ -5,6 +5,7 @@ import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
 import { Output } from "@/model/economy/output";
+import { Routes } from "@/model/economy/routes-generator";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TradeRoutesModule } from "@/model/economy/trade-routes";
 import { Pack } from "@/model/graph/pack-generator";
@@ -227,6 +228,38 @@ describe("Infrastructure", () => {
     expect(summary.craftBonusPct).toBe(24);
     expect(summary.roadCostReductionPct).toBe(30);
     expect(summary.portEfficiencyPct).toBe(40);
+  });
+
+  it("invalidates route group cache when routes are created or reclassified in place", () => {
+    const savedStyles = (globalThis as any).styles;
+    (globalThis as any).styles = { routes: { groups: { roads: {}, trails: {} } } };
+    try {
+      pack.cells.f = Uint16Array.from([0, 0, 0, 0, 0]);
+      pack.cells.routes = {};
+      pack.routes = [];
+      Pack.markChanged();
+
+      expect(Infrastructure.hasPavedRoad(1)).toBe(false);
+      expect(Infrastructure.getStateSummary(1).roadCells).toBe(0);
+
+      // Push a new trail via Routes.create() onto the same pack.routes array
+      const trailId = Routes.create(
+        [
+          [0, 0],
+          [10, 0]
+        ],
+        "trails"
+      );
+      expect(Infrastructure.hasPavedRoad(1)).toBe(false);
+      expect(Infrastructure.getStateSummary(1).trailCells).toBe(2);
+
+      // Reclassify that route in place from trails -> roads without replacing pack.routes
+      Routes.setGroup(trailId, "roads");
+      expect(Infrastructure.hasPavedRoad(1)).toBe(true);
+      expect(Infrastructure.getStateSummary(1).roadCells).toBe(2);
+    } finally {
+      (globalThis as any).styles = savedStyles;
+    }
   });
 });
 

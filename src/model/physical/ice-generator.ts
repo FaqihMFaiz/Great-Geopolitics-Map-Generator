@@ -34,15 +34,15 @@ export const getNextFreeId = (ids: number[]): number => {
 
 class IceModule {
   public regenerate(): void {
-    this.generate();
+    this.generate(true);
   }
 
   // Generate glaciers and icebergs based on temperature and height
-  public generate() {
+  public generate(regenerate = false) {
     this.clear();
     const { cells, features } = grid;
     const { temp, h } = cells;
-    Math.random = Alea(options.map.seed);
+    Math.random = Alea(regenerate ? Math.random() : options.map.seed);
 
     const ICEBERG_MAX_TEMP = 0;
     const GLACIER_MAX_TEMP = -8;

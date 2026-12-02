@@ -81,6 +81,7 @@ export class Layer<Id extends string = string> {
 }
 
 export class LayersRegistry<Id extends string = string> {
+  revision = 0;
   private active = new Set<Id>();
   private listeners = new Set<() => void>();
   private readonly defaultOrder: Id[]; // the registration order
@@ -171,12 +172,15 @@ export class LayersRegistry<Id extends string = string> {
 
   /** draw the listed layers that are ON, always in layer order */
   draw(...ids: Id[]): void {
+    let drew = false;
     for (const layer of this.layers) {
       if (!layer.params.draw || !ids.includes(layer.id) || !this.active.has(layer.id)) continue;
+      drew = true;
       const start = performance.now();
       layer.params.draw(layer);
       performance.measure(layer.id, { start, detail: "Layers" });
     }
+    if (drew) this.revision++;
   }
 
   drawAll(): void {
@@ -266,6 +270,7 @@ export class LayersRegistry<Id extends string = string> {
   }
 
   private emit(): void {
+    this.revision++;
     for (const listener of this.listeners) listener();
   }
 

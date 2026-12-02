@@ -2,6 +2,7 @@ import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
+import { Routes } from "./routes-generator";
 import { StateOrders } from "./state-orders";
 
 export type StateInfrastructureSummary = {
@@ -21,7 +22,7 @@ export type StateInfrastructureSummary = {
 class InfrastructureModule {
   private provSource: unknown[] = [];
   private byStateProv = new Map<number, Map<number, number>>();
-  private routeSource: unknown = null;
+  private routeSource: unknown[] = [];
   private routeGroupById: string[] = [];
 
   getStateLevel(stateId: number): number {
@@ -168,8 +169,9 @@ class InfrastructureModule {
   }
 
   private getRouteGroups(): string[] {
-    if (this.routeSource !== pack.routes) {
-      this.routeSource = pack.routes;
+    const stamp = [pack.routes, pack.routes?.length ?? 0, Routes.revision, Pack.revision];
+    if (stamp.some((v, i) => v !== this.routeSource[i])) {
+      this.routeSource = stamp;
       this.routeGroupById = [];
       for (const route of pack.routes ?? []) {
         if (route) this.routeGroupById[route.i] = route.group;

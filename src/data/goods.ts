@@ -1,3 +1,4 @@
+import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import type { Good } from "@/types/economy";
 import type { IconSet } from "@/types/icons";
 
@@ -14,7 +15,18 @@ export function clearEntityMultipliers(goods: Pick<Good, "multipliers">[]): void
   for (const good of goods) for (const dimension of ENTITY_MULTIPLIERS) delete good.multipliers?.[dimension];
 }
 
-type GoodData = Omit<Good, "i"> & { recipes?: Record<string, number>[] };
+type GoodMethodData = {
+  name: string;
+  minDevelopment: number;
+  inputs: Record<string, number>;
+  outputMult: number;
+  riverBonus?: number;
+};
+
+type GoodData = Omit<Good, "i" | "productionMethods"> & {
+  recipes?: Record<string, number>[];
+  productionMethods?: GoodMethodData[];
+};
 export const GOODS_DATA: GoodData[] = [
   {
     name: "Wood",
@@ -469,6 +481,7 @@ export const GOODS_DATA: GoodData[] = [
     deposits: [2, 4],
     distribution: "biome(1, 2) || (minHeight(50) && random(20))",
     development: 12,
+    discoveryThreshold: PRODUCTION_METHOD_TIERS.ironTools,
     unit: "barrel"
   },
   {
@@ -481,6 +494,7 @@ export const GOODS_DATA: GoodData[] = [
     deposits: [4, 6],
     distribution: "minHeight(40) || (minHeight(20) && elevation(25))",
     development: 9,
+    discoveryThreshold: PRODUCTION_METHOD_TIERS.coalDiscovery,
     unit: "wain",
     demandCoverage: { utilities: 0.55 },
     recipes: [{ Wood: 1.5 }]
@@ -495,6 +509,7 @@ export const GOODS_DATA: GoodData[] = [
     deposits: [2, 4],
     distribution: "biome(1, 2, 10) || (shore(-1) && minTemp(18) && random(15))",
     development: 9,
+    discoveryThreshold: PRODUCTION_METHOD_TIERS.oilDiscovery,
     unit: "barrel",
     demandCoverage: { utilities: 0.65 },
     recipes: [{ Olives: 1 }, { Blubber: 1 }]
@@ -610,6 +625,22 @@ export const GOODS_DATA: GoodData[] = [
     value: 6,
     carriage: 0.3,
     recipes: [{ Wool: 1 }, { Hemp: 1 }, { Silk: 0.25 }],
+    productionMethods: [
+      { name: "Handloom", minDevelopment: 6, inputs: { Wool: 1 }, outputMult: 1 },
+      {
+        name: "Watermill Loom",
+        minDevelopment: PRODUCTION_METHOD_TIERS.watermill,
+        inputs: { Wool: 1, Wood: 0.2 },
+        outputMult: 1.5,
+        riverBonus: 1.25
+      },
+      {
+        name: "Steam Textile Mill",
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized,
+        inputs: { Wool: 1, Coal: 0.35 },
+        outputMult: 2.6
+      }
+    ],
     development: 6,
     unit: "bolt",
     multipliers: { cultureType: { River: 1.5, Lake: 1.5 } }
@@ -624,6 +655,21 @@ export const GOODS_DATA: GoodData[] = [
     recipes: [
       { Cloth: 1, Dyes: 0.5 },
       { Cloth: 0.5, Furs: 1 }
+    ],
+    productionMethods: [
+      { name: "Tailor Guild", minDevelopment: 12, inputs: { Cloth: 1, Dyes: 0.5 }, outputMult: 1 },
+      {
+        name: "Garment Manufactory",
+        minDevelopment: PRODUCTION_METHOD_TIERS.manufactory,
+        inputs: { Cloth: 1, Dyes: 0.4, Tools: 0.1 },
+        outputMult: 1.75
+      },
+      {
+        name: "Mechanized Apparel Works",
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized,
+        inputs: { Cloth: 1, Coal: 0.3, Tools: 0.1 },
+        outputMult: 2.4
+      }
     ],
     development: 12,
     unit: "set",
@@ -676,6 +722,16 @@ export const GOODS_DATA: GoodData[] = [
     value: 4,
     carriage: 0.3,
     recipes: [{ Hemp: 1 }],
+    productionMethods: [
+      { name: "Hand Vat", minDevelopment: 21, inputs: { Hemp: 1 }, outputMult: 1 },
+      {
+        name: "Water Pulp Mill",
+        minDevelopment: PRODUCTION_METHOD_TIERS.watermill,
+        inputs: { Wood: 1 },
+        outputMult: 1.5,
+        riverBonus: 1.25
+      }
+    ],
     development: 21,
     unit: "ream",
     multipliers: { cultureType: { Nomadic: 0.25, Hunting: 0.5 } }
@@ -728,6 +784,20 @@ export const GOODS_DATA: GoodData[] = [
     value: 65,
     carriage: 2,
     recipes: [{ Wood: 4, Sails: 2, Ropes: 2, Tar: 2, Tools: 1.5 }],
+    productionMethods: [
+      {
+        name: "Timber Shipyard",
+        minDevelopment: 15,
+        inputs: { Wood: 4, Sails: 2, Ropes: 2, Tar: 2, Tools: 1.5 },
+        outputMult: 1
+      },
+      {
+        name: "Steam Dockyard",
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized,
+        inputs: { Iron: 3, Coal: 2, Wood: 1.5, Tools: 1.5 },
+        outputMult: 2.1
+      }
+    ],
     development: 15,
     unit: "boat",
     demandCoverage: { military: 1 },
@@ -800,6 +870,21 @@ export const GOODS_DATA: GoodData[] = [
       { Iron: 0.5, Coal: 1 },
       { Bronze: 0.5, Coal: 1 }
     ],
+    productionMethods: [
+      { name: "Charcoal Smithy", minDevelopment: 15, inputs: { Iron: 0.5, Wood: 1 }, outputMult: 1 },
+      {
+        name: "Blast Furnace Foundry",
+        minDevelopment: PRODUCTION_METHOD_TIERS.blastFurnace,
+        inputs: { Iron: 0.5, Coal: 1 },
+        outputMult: 1.75
+      },
+      {
+        name: "Mechanized Toolworks",
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized,
+        inputs: { Iron: 0.4, Coal: 0.8 },
+        outputMult: 2.5
+      }
+    ],
     development: 15,
     unit: "set",
     demandCoverage: { utilities: 0.6 },
@@ -815,6 +900,21 @@ export const GOODS_DATA: GoodData[] = [
     recipes: [
       { Iron: 0.5, Coal: 0.5, Leather: 0.5 },
       { Bronze: 0.25, Coal: 0.5, Leather: 0.5 }
+    ],
+    productionMethods: [
+      { name: "Charcoal Forge", minDevelopment: 12, inputs: { Iron: 0.5, Wood: 1, Leather: 0.5 }, outputMult: 1 },
+      {
+        name: "Blast Furnace Armory",
+        minDevelopment: PRODUCTION_METHOD_TIERS.blastFurnace,
+        inputs: { Iron: 0.5, Coal: 0.5, Leather: 0.5 },
+        outputMult: 1.7
+      },
+      {
+        name: "Industrial Arsenal",
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized,
+        inputs: { Iron: 0.4, Coal: 0.8, Tools: 0.2 },
+        outputMult: 2.6
+      }
     ],
     development: 12,
     unit: "set",
@@ -844,6 +944,15 @@ export const GOODS_DATA: GoodData[] = [
     recipes: [
       { Iron: 2, Coal: 1 },
       { Bronze: 1, Coal: 1 }
+    ],
+    productionMethods: [
+      { name: "Bronze Foundry", minDevelopment: 36, inputs: { Bronze: 1, Coal: 1 }, outputMult: 1 },
+      {
+        name: "Bessemer Cannon Works",
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized,
+        inputs: { Iron: 2, Coal: 1.5, Tools: 0.5 },
+        outputMult: 2.1
+      }
     ],
     development: 36,
     unit: "cannon",
@@ -900,6 +1009,15 @@ export const GOODS_DATA: GoodData[] = [
       { Cattle: 0.5, Vinegar: 0.25 },
       { Game: 0.5, Vinegar: 0.25 },
       { Fish: 0.5, Wood: 0.5 }
+    ],
+    productionMethods: [
+      { name: "Salting & Smoking", minDevelopment: 12, inputs: { Fish: 0.5, Salt: 0.5 }, outputMult: 1 },
+      {
+        name: "Cannery",
+        minDevelopment: PRODUCTION_METHOD_TIERS.mechanized,
+        inputs: { Cattle: 0.5, Coal: 0.2, Glass: 0.2 },
+        outputMult: 2.2
+      }
     ],
     development: 12,
     unit: "wain",

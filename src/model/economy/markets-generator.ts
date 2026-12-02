@@ -1,6 +1,7 @@
 import Alea from "alea";
 import { quadtree } from "d3";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
+import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import type { Market } from "@/types/economy";
 import { getColors, getRandomColor, requireFill } from "@/utils/color-utils";
@@ -48,6 +49,7 @@ export class MarketsModule {
 
     pack.markets = markets;
     pack.deals = [];
+    Pack.markChanged();
 
     return markets;
   }
@@ -176,6 +178,7 @@ export class MarketsModule {
     this.sync();
     const cellMarket = this.expandMarkets(pack.markets);
     this.markPlazas(pack.markets);
+    Pack.markChanged();
     return cellMarket;
   }
 
@@ -332,6 +335,7 @@ export class MarketsModule {
     this.revision++;
     pack.cells.market[burg.cell] = marketId;
     burg.plaza = 1;
+    Pack.markChanged();
 
     return market;
   }
@@ -353,6 +357,7 @@ export class MarketsModule {
     this.revision++;
     pack.cells.market[newCenter.cell] = marketId;
     newCenter.plaza = 1;
+    Pack.markChanged();
 
     return market;
   }
@@ -372,6 +377,8 @@ export class MarketsModule {
 
     pack.markets = pack.markets.filter(m => m.i !== marketId);
     this.sync();
+    this.revision++;
+    Pack.markChanged();
   }
 
   /** Share a market buys below and sells above its price, whole percents, raised by the license */

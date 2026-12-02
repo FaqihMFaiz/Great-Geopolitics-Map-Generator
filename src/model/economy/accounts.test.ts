@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Accounts } from "@/model/economy/accounts";
 import { DEAL_KINDS, Deals } from "@/model/economy/deals";
+import { Markets } from "@/model/economy/markets-generator";
 import { Output } from "@/model/economy/output";
+import { TradeDependency } from "@/model/economy/trade-dependency";
+import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import { Burgs } from "@/model/political/burgs-generator";
 import { noFinance, States } from "@/model/political/states-generator";
@@ -116,5 +119,74 @@ describe("StateEconomy summaries when the map changes without a new run", () => 
     const { scale } = options.map.units.population;
     Population.setArea([0], [], 40 * scale, 0);
     expect(Accounts.ofState(1)?.people).toBe(43);
+  });
+});
+
+describe("Accounts and TradeDependency cache invalidation", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    Object.assign(pack, {
+      states: [
+        { i: 0, name: "Neutrals", economy: noFinance() },
+        { i: 1, name: "Alpha", diplomacy: ["x", "x", "Neutral"], economy: { ...noFinance(), salesTax: 0.1 } },
+        { i: 2, name: "Beta", diplomacy: ["x", "Neutral", "x"], economy: noFinance() }
+      ],
+      burgs: [
+        { i: 0 },
+        { i: 1, name: "A-burg", state: 1, cell: 0, population: 10, product: 100, plaza: 1 },
+        { i: 2, name: "B-burg", state: 2, cell: 1, population: 10, product: 80, plaza: 1 },
+        { i: 3, name: "A2-burg", state: 1, cell: 0, population: 5, product: 0, plaza: 0 }
+      ],
+      cells: {
+        i: [0, 1],
+        state: [1, 2],
+        h: [30, 30],
+        area: [1, 1],
+        pop: [10, 10],
+        burg: [1, 2],
+        market: [1, 2],
+        province: [0, 0]
+      },
+      markets: [
+        { i: 1, centerBurgId: 1, color: "#f00", goods: {} },
+        { i: 2, centerBurgId: 2, color: "#00f", goods: {} }
+      ],
+      deals: [
+        // burg 1 (state 1, market 1) exports to foreign market 2 (centered at burg 2 in state 2)
+        [1, 2, 2, DEAL_KINDS.sale, 10, 10, 10, 0, 0, 5]
+      ] as any,
+      provinces: []
+    });
+    Markets.sync();
+    vi.spyOn(Output, "getRural").mockReturnValue([] as never);
+    vi.spyOn(Prosperity, "getRuralCell").mockReturnValue(null as never);
+    vi.spyOn(Prosperity, "getBurg").mockReturnValue(null as never);
+    Pack.markChanged();
+  });
+
+  it("invalidates Accounts and TradeDependency when markets relocate, export duties change, or trade pacts change", () => {
+    const initialTrade = Accounts.ofState(2)!.trade;
+    expect(initialTrade).toBeGreaterThan(0);
+    expect(Accounts.ofState(1)?.trade).toBe(0);
+    expect(TradeDependency.ofState(1)?.exportDependence).toBeGreaterThan(0);
+
+    // Changing export duty on state 1 must invalidate Accounts and update exportDuties
+    const beforeDuty = Accounts.ofState(1);
+    expect(Accounts.getBudget(1).exportDuties).toBe(0);
+    States.setExportDuty(1, 0.25);
+    const afterDuty = Accounts.ofState(1);
+    expect(afterDuty).not.toBe(beforeDuty);
+    expect(Accounts.getBudget(1).exportDuties).toBeGreaterThan(0);
+
+    // Signing a Free Trade pact zeros export duty and must invalidate Accounts again
+    TradeDiplomacy.setTradePact(1, 2, "freeTrade");
+    expect(Accounts.ofState(1)).not.toBe(afterDuty);
+    expect(Accounts.getBudget(1).exportDuties).toBe(0);
+
+    // Relocating market 2 to burg 3 (state 1) flips margin ownership and turns exports into domestic trade
+    Markets.relocateMarket(2, 3);
+    expect(Accounts.ofState(2)?.trade).toBe(0);
+    expect(Accounts.ofState(1)?.trade).toBe(initialTrade);
+    expect(TradeDependency.ofState(1)?.totalTrade).toBe(0);
   });
 });

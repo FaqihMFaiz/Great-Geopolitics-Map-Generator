@@ -2438,6 +2438,29 @@ class CulturesGenerator {
     for (const burg of pack.burgs) if (burg?.i && !burg.removed && burg.culture === cultureId) reshape(burg.coa);
   }
 
+  /** Recalculate culture cell count, area, and rural/urban population from cells and burgs */
+  collectStatistics(): void {
+    const { cells, cultures, burgs } = pack;
+    if (!cultures?.length || !cells?.i) return;
+
+    for (const c of cultures) {
+      if (!c) continue;
+      c.cells = c.area = c.rural = c.urban = 0;
+    }
+
+    for (const i of cells.i) {
+      if ((cells.h?.[i] ?? 20) < 20) continue;
+      const cultureId = cells.culture?.[i] ?? 0;
+      const culture = cultures[cultureId];
+      if (!culture || culture.removed) continue;
+      culture.cells! += 1;
+      culture.area! += cells.area?.[i] ?? 0;
+      culture.rural! += cells.pop?.[i] ?? 0;
+      const burgId = cells.burg?.[i];
+      if (burgId && burgs?.[burgId] && !burgs[burgId].removed) culture.urban! += burgs[burgId].population ?? 0;
+    }
+  }
+
   private living(cultureId: number): Culture {
     const culture = pack.cultures[cultureId];
     if (!culture || culture.removed) throw new Error(`Culture ${cultureId} does not exist`);

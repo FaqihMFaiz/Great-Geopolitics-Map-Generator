@@ -9,7 +9,7 @@ import { Tags } from "@/model/tags";
 import { getDecima, getDistance, getMoneyUnit } from "@/model/units";
 import { goodIconLines } from "@/renderers/draw-goods";
 import { Layers } from "@/renderers/layers";
-import type { DemandCategory, Good } from "@/types/economy";
+import type { DemandCategory, Good, ProductionMethod } from "@/types/economy";
 import { App } from "@/ui/app-commands";
 import { eraLabel } from "@/ui/development-view";
 import { Dialog } from "@/ui/dialog/dialog";
@@ -62,6 +62,10 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
       <button class="mEdit icon-pencil ge-edit ge-top" data-dim="${dim}" data-tip="${t("Edit {{dimension}} multipliers", { dimension: label })}"></button>`;
 
   const recipes: Record<number, number>[] = structuredClone(editedGood?.recipes ?? []); // Cancel drops them
+  const productionMethods: ProductionMethod[] = (editedGood?.productionMethods ?? []).map(method => ({
+    ...method,
+    inputs: { ...method.inputs }
+  }));
   let icon = editedGood?.icon || "goods-unknown";
 
   let dialog: HTMLElement;
@@ -91,6 +95,7 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
           const value = +ensureEl<HTMLInputElement>("newGoodValue").value;
           const carriage = +ensureEl<HTMLInputElement>("newGoodCarriage").value;
           const development = +ensureEl<HTMLInputElement>("newGoodDevelopment").value;
+          const discoveryThreshold = +ensureEl<HTMLInputElement>("newGoodDiscovery").value;
           const deposits: [number, number] = [
             +ensureEl<HTMLInputElement>("newGoodDepositsMin").value,
             +ensureEl<HTMLInputElement>("newGoodDepositsMax").value
@@ -105,6 +110,8 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
             errors.push(t("Carriage price must be a valid non-negative number"));
           if (!Number.isInteger(development) || development < 0 || development > 100)
             errors.push(t("Development must be a whole number from 0 to 100"));
+          if (!Number.isInteger(discoveryThreshold) || discoveryThreshold < 0 || discoveryThreshold > 100)
+            errors.push(t("Discovery threshold must be a whole number from 0 to 100"));
           if (deposits.some(count => !Number.isFinite(count) || count < 0) || deposits[0] > deposits[1])
             errors.push(t("Deposits must be a range of non-negative numbers, the minimum first"));
 
@@ -131,6 +138,27 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
             }
 
             if (!Object.keys(recipe).length) errors.push(t("Each recipe must have at least one ingredient"));
+          }
+
+          for (const method of productionMethods) {
+            method.name = method.name.trim();
+            if (!method.name) errors.push(t("Each production method needs a name"));
+            if (!Number.isInteger(method.minDevelopment) || method.minDevelopment < 0 || method.minDevelopment > 100)
+              errors.push(t("Method development must be a whole number from 0 to 100"));
+            if (!Number.isFinite(method.outputMult) || method.outputMult <= 0)
+              errors.push(t("Method output multiplier must be positive"));
+            if (method.riverBonus !== undefined && (!Number.isFinite(method.riverBonus) || method.riverBonus <= 0))
+              errors.push(t("Method river bonus must be positive"));
+            if (!Object.keys(method.inputs).length)
+              errors.push(t("Each production method must have at least one ingredient"));
+            for (const [ingredientId, ingredientAmount] of Object.entries(method.inputs)) {
+              const id = Number(ingredientId);
+              const good = Goods.get(id);
+              if (!good) errors.push(t("Method references unknown good id: {{- id}}", { id }));
+              const amount = Number(ingredientAmount);
+              if (Number.isNaN(amount) || !Number.isFinite(amount) || amount <= 0)
+                errors.push(t("Invalid method amount for good {{- good}}", { good: good?.name }));
+            }
           }
 
           ensureEl("newGoodError").textContent = errors.join(". ");
@@ -162,13 +190,15 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
             Goods.setPrice(id, value);
             Goods.setCarriage(id, carriage);
             Goods.setDevelopment(id, development);
+            Goods.setDiscoveryThreshold(id, discoveryThreshold);
             Goods.setUnit(id, unit);
             Goods.setProduction(id, {
               deposits: distribution ? deposits : null, // nothing to place otherwise
               demandCoverage: demandCoverageState,
               multipliers: buildFinalMultipliers() ?? null,
               biomeOutput: Object.keys(biomeOutputState).length ? biomeOutputState : null,
-              recipes: recipes.length ? recipes : null
+              recipes: recipes.length ? recipes : null,
+              productionMethods: productionMethods.length ? productionMethods : null
             });
             editedGood.distribution = distribution || undefined; // code the user typed, checked above; never an operation
 
@@ -194,13 +224,15 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
               value,
               carriage,
               development: development || undefined,
+              discoveryThreshold: discoveryThreshold || undefined,
               deposits: distribution ? deposits : undefined, // nothing to place otherwise
               unit,
               demandCoverage: demandCoverageState,
               multipliers: buildFinalMultipliers(),
               distribution: distribution || undefined,
               biomeOutput: Object.keys(biomeOutputState).length ? biomeOutputState : undefined,
-              recipes: recipes.length ? recipes : undefined
+              recipes: recipes.length ? recipes : undefined,
+              productionMethods: productionMethods.length ? productionMethods : undefined
             };
             Options.set(({ map }) => map.goods.push(good));
             Goods.regeneratePlacement(good.i);
@@ -309,6 +341,10 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
             ${t("on the map")}
           </span>
           <span></span>
+
+          <label for="newGoodDiscovery" data-tip="${t("Cell development required to discover and extract deposits, 0–100; 0 for always known")}">${t("Discovery Dev")}</label>
+          <span class="ge-inline"><input id="newGoodDiscovery" class="ge-num" type="number" min="0" max="100" step="1" value="${editedGood?.discoveryThreshold ?? 0}" /> <span id="newGoodDiscoveryEra">${escapeHtml(eraLabel(editedGood?.discoveryThreshold ?? 0))}</span></span>
+          <span></span>
         </div>
         <div id="newGoodRawNote" class="ge-note"></div>
       </div>
@@ -320,6 +356,14 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
         </div>
         <div id="newGoodRecipeList" class="ge-recipe-list"></div>
         <div id="newGoodRecipeNote" class="ge-note"></div>
+      </div>
+
+      <div>
+        <div class="ge-section-title">
+          <span data-tip="${t("Development-tiered manufacturing methods that upgrade output")}">${t("Production Methods")}</span>
+          <button id="newGoodAddMethod" class="icon-plus" data-tip="${t("Add")}"></button>
+        </div>
+        <div id="newGoodMethodList" class="ge-recipe-list"></div>
       </div>
 
       <div>
@@ -343,6 +387,7 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
     dialog = ensureEl("goodEditor");
 
     const recipeList = ensureEl("newGoodRecipeList");
+    const methodList = ensureEl("newGoodMethodList");
 
     const defaultGoodId = options.map.goods[0]?.i ?? 0;
     const sortedGoods = [...options.map.goods].sort((a, b) => a.name.localeCompare(b.name));
@@ -458,6 +503,105 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
     };
     renderRecipes();
 
+    const renderMethods = () => {
+      methodList.innerHTML = productionMethods
+        .map(
+          (method, methodIndex) => /*html*/ `
+          <div class="ge-recipe" data-method-index="${methodIndex}">
+            <div class="ge-recipe-head" style="gap: 0.35em; flex-wrap: wrap">
+              <input class="methodNameInput ge-field" style="flex: 1 1 8em" data-method-index="${methodIndex}" value="${escapeHtml(method.name)}" placeholder="${t("Method name")}" />
+              <label style="font-weight:normal">${t("Dev")}<input class="methodDevInput ge-num" style="width:3.4em;margin-left:2px" data-method-index="${methodIndex}" type="number" min="0" max="100" step="1" value="${method.minDevelopment}" /></label>
+              <label style="font-weight:normal">${t("Out")}×<input class="methodOutInput ge-num" style="width:3.8em;margin-left:2px" data-method-index="${methodIndex}" type="number" min="0.1" step="0.1" value="${method.outputMult}" /></label>
+              <label style="font-weight:normal">${t("River")}×<input class="methodRiverInput ge-num" style="width:3.8em;margin-left:2px" data-method-index="${methodIndex}" type="number" min="0.1" step="0.05" value="${method.riverBonus ?? ""}" placeholder="1" /></label>
+              <div class="ge-recipe-actions">
+                <span class="methodAddIngredient icon-plus pointer" data-method-index="${methodIndex}" data-tip="${t("Add")}"></span>
+                <span class="methodRemove icon-trash-empty pointer" data-method-index="${methodIndex}" data-tip="${t("Remove")}"></span>
+              </div>
+            </div>
+            <div class="ge-recipe-ings">
+              ${Object.entries(method.inputs)
+                .map(
+                  ([ingredientId, amount], ingredientIndex) => /*html*/ `
+                    <div class="ge-recipe-ing">
+                      <select class="methodGoodSelect" data-method-index="${methodIndex}" data-ingredient-index="${ingredientIndex}">${sortedGoods.map(good => `<option value="${good.i}" ${good.i === Number(ingredientId) ? "selected" : ""}>${escapeHtml(good.name)}</option>`).join("")}</select>
+                      <input class="methodAmountInput" data-method-index="${methodIndex}" data-ingredient-index="${ingredientIndex}" type="number" min="0.1" step="0.1" value="${amount}" />
+                      <span class="methodRemoveIngredient icon-trash-empty pointer" data-method-index="${methodIndex}" data-ingredient-index="${ingredientIndex}" data-tip="${t("Remove")}"></span>
+                    </div>`
+                )
+                .join("")}
+            </div>
+          </div>`
+        )
+        .join("");
+
+      methodList.querySelectorAll<HTMLInputElement>(".methodNameInput").forEach(input => {
+        input.oninput = () => {
+          productionMethods[+input.dataset.methodIndex!].name = input.value;
+        };
+      });
+      methodList.querySelectorAll<HTMLInputElement>(".methodDevInput").forEach(input => {
+        input.onchange = () => {
+          productionMethods[+input.dataset.methodIndex!].minDevelopment = +input.value;
+        };
+      });
+      methodList.querySelectorAll<HTMLInputElement>(".methodOutInput").forEach(input => {
+        input.onchange = () => {
+          productionMethods[+input.dataset.methodIndex!].outputMult = +input.value;
+        };
+      });
+      methodList.querySelectorAll<HTMLInputElement>(".methodRiverInput").forEach(input => {
+        input.onchange = () => {
+          const val = input.value.trim();
+          productionMethods[+input.dataset.methodIndex!].riverBonus = val ? +val : undefined;
+        };
+      });
+      methodList.querySelectorAll<HTMLSelectElement>(".methodGoodSelect").forEach(select => {
+        select.onchange = () => {
+          const m = productionMethods[+select.dataset.methodIndex!];
+          const oldId = Number(Object.keys(m.inputs)[+select.dataset.ingredientIndex!]);
+          const amt = m.inputs[oldId];
+          delete m.inputs[oldId];
+          m.inputs[+select.value] = amt;
+          renderMethods();
+        };
+      });
+      methodList.querySelectorAll<HTMLInputElement>(".methodAmountInput").forEach(input => {
+        input.onchange = () => {
+          const m = productionMethods[+input.dataset.methodIndex!];
+          const id = Number(Object.keys(m.inputs)[+input.dataset.ingredientIndex!]);
+          m.inputs[id] = +input.value;
+        };
+      });
+      methodList.querySelectorAll<HTMLElement>(".methodAddIngredient").forEach(btn => {
+        btn.onclick = event => {
+          event.preventDefault();
+          const m = productionMethods[+btn.dataset.methodIndex!];
+          const next = sortedGoods.find(good => !(good.i in m.inputs) && good.i !== editedGood?.i);
+          if (!next) return;
+          m.inputs[next.i] = 1;
+          renderMethods();
+        };
+      });
+      methodList.querySelectorAll<HTMLElement>(".methodRemoveIngredient").forEach(btn => {
+        btn.onclick = event => {
+          event.preventDefault();
+          const m = productionMethods[+btn.dataset.methodIndex!];
+          if (Object.keys(m.inputs).length <= 1) return;
+          const id = Number(Object.keys(m.inputs)[+btn.dataset.ingredientIndex!]);
+          delete m.inputs[id];
+          renderMethods();
+        };
+      });
+      methodList.querySelectorAll<HTMLElement>(".methodRemove").forEach(btn => {
+        btn.onclick = event => {
+          event.preventDefault();
+          productionMethods.splice(+btn.dataset.methodIndex!, 1);
+          renderMethods();
+        };
+      });
+    };
+    renderMethods();
+
     dialog.querySelectorAll<HTMLButtonElement>(".mEdit").forEach(btn => {
       btn.addEventListener("click", () => {
         const dim = btn.dataset.dim as MultiplierDimKey;
@@ -494,6 +638,17 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
       renderRecipes();
     });
 
+    ensureEl("newGoodAddMethod").addEventListener("click", event => {
+      event.preventDefault();
+      productionMethods.push({
+        name: t("Tier {{n}}", { n: productionMethods.length + 1 }),
+        minDevelopment: 25,
+        inputs: { [defaultGoodId]: 1 },
+        outputMult: 1.5
+      });
+      renderMethods();
+    });
+
     ensureEl("newGoodDistributionEditor").addEventListener("click", () => {
       const distEl = ensureEl("newGoodDistribution");
       Controllers.DistributionEditor.open((dist: string) => {
@@ -522,6 +677,11 @@ function open(editedGood?: Good, onUpdate?: () => void): void {
     const developmentInput = ensureEl<HTMLInputElement>("newGoodDevelopment");
     developmentInput.oninput = () => {
       ensureEl("newGoodEra").textContent = eraLabel(+developmentInput.value);
+    };
+
+    const discoveryInput = ensureEl<HTMLInputElement>("newGoodDiscovery");
+    discoveryInput.oninput = () => {
+      ensureEl("newGoodDiscoveryEra").textContent = eraLabel(+discoveryInput.value);
     };
   }
 }

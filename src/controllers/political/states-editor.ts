@@ -22,7 +22,7 @@ import { speak } from "@/services/speech";
 import type { LegendItem } from "@/types/legend";
 import { developmentTip } from "@/ui/development-view";
 import { Dialog } from "@/ui/dialog/dialog";
-import { closeEntityDialogs, noteIcon } from "@/ui/dialog/dialog-helpers";
+import { closeEntityDialogs, noteIcon, refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { applyLineHighlighting } from "@/ui/dialog/highlighting";
 import { bindColumnSorting, sortDataByColumns } from "@/ui/dialog/sorting";
 import { dialogState } from "@/ui/dialog/state";
@@ -998,6 +998,7 @@ function changePopulation(stateId: number): void {
     }
     Layers.draw("population");
     refreshStatesEditor();
+    refreshEditors();
   }
 }
 
@@ -1646,6 +1647,7 @@ async function uploadStatesCsv(text: string): Promise<void> {
 
   Layers.draw("states", "borders", "burgIcons", "labels", "provinces", "military", "emblems", "population");
   refreshStatesEditor();
+  refreshEditors();
 }
 
 function updateLockStatus(stateId: number, classList: DOMTokenList): void {

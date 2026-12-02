@@ -4,6 +4,34 @@ import type { CultureType } from "@/data/culture-types";
 
 export type DemandCategory = "food" | "utilities" | "construction" | "military" | "luxury";
 
+export type ProductionMethod = {
+  name: string;
+  minDevelopment: number; // 0..100 required at the cell or burg
+  inputs: Record<number, number>; // ingredient goodId -> units per base output
+  outputMult: number; // output multiplier (1 = baseline)
+  riverBonus?: number; // extra output multiplier on river cells (e.g. watermills)
+};
+
+export type SocialStratumId = "peasants" | "artisans" | "merchants" | "elites";
+
+export type StratumAccount = {
+  id: SocialStratumId;
+  people: number;
+  headcount?: number; // real-world people scaled by population units
+  income: number;
+  wage: number;
+  living: number;
+  foodBurden: number;
+};
+
+export type StrataSummary = {
+  gini: number;
+  eliteToPeasantRatio: number;
+  stapleAffordability: number;
+  bankingLiquidity: number;
+  strata: Record<SocialStratumId, StratumAccount>;
+};
+
 export interface Good {
   i: number;
 
@@ -12,7 +40,9 @@ export interface Good {
   distribution?: string;
   biomeOutput?: Partial<Record<number, number>>;
   recipes?: Record<number, number>[];
+  productionMethods?: ProductionMethod[]; // development-tiered manufacturing/extraction methods
   development?: number; // the least technological development, 0–100, a cell needs to produce it
+  discoveryThreshold?: number; // minimum cell development required to extract deposits of this good
 
   // multipliers; absent or 1 = no effect; 0 = fully suppressed
   multipliers?: {

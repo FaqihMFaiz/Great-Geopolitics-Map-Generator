@@ -14,7 +14,7 @@ The FMG economy is **one frozen cycle: a typical day**, not a simulation over ti
 | Development: each cell's technology, read by the run                           | `Development` ([development-generator.ts](../../src/model/society/development-generator.ts))                                                                   | `pack.cells.development`                                                                 |
 | Route network, which carriage travels                                          | `Routes` ([routes-generator.ts](../../src/model/economy/routes-generator.ts))                                                                                  | `pack.routes`, `pack.cells.routes`                                                       |
 | Markets: regions, centers and margin rates                                     | `Markets` ([markets-generator.ts](../../src/model/economy/markets-generator.ts))                                                                               | `pack.markets`, `pack.cells.market`, `burg.plaza`                                        |
-| The run: workers, what burgs make and buy                                      | `Production` ([production-generator.ts](../../src/model/economy/production-generator.ts))                                                                      | `burg.production`, `burg.product`, `burg.pollTaxPaid`, `burg.treasury`, `market.feePaid` |
+| The run: workers, what burgs make and buy | `Production` ([production-generator.ts](../../src/model/economy/production-generator.ts)) | `burg.production`, `burg.methods`, `burg.product`, `burg.pollTaxPaid`, `burg.treasury`, `market.feePaid` |
 | Trading: prices, stock, quotes, carriage, rural spending, writing the deal log | `Trade` ([trade.ts](../../src/model/economy/trade.ts))                                                                                                         | `market.goods`, `market.rural`, `pack.deals`                                             |
 | Reading the deal log: margins and values                                       | `Deals` ([deals.ts](../../src/model/economy/deals.ts))                                                                                                         | nothing: reads `pack.deals`                                                              |
 | Travel cost over routes                                                        | `TradeRoutes` ([trade-routes.ts](../../src/model/economy/trade-routes.ts))                                                                                     | nothing: measured per run                                                                |
@@ -24,6 +24,7 @@ The FMG economy is **one frozen cycle: a typical day**, not a simulation over ti
 | Corruption by province                                                         | `Corruption` ([corruption.ts](../../src/model/economy/corruption.ts))                                                                                          | nothing: derived from cells and provinces                                                |
 | Prosperity: how well people live                                               | `Prosperity` ([prosperity.ts](../../src/model/economy/prosperity.ts))                                                                                          | `pack.cells.prosperity`, the rest on demand                                              |
 | State, province and world accounts                                             | `Accounts` ([accounts.ts](../../src/model/economy/accounts.ts))                                                                                                | nothing: summed on demand                                                                |
+| Social strata, inequality and staple affordability                             | `SocialStrata` ([social-strata.ts](../../src/model/economy/social-strata.ts))                                                                                | nothing: derived on demand into state & province accounts                                |
 | Stability                                                                      | `Stability` ([stability.ts](../../src/model/political/stability.ts))                                                                                           | nothing: worked out on demand                                                            |
 | Army upkeep and equipment                                                      | `Military` ([military-generator.ts](../../src/model/political/military-generator.ts))                                                                          | nothing: worked out on demand                                                            |
 | Trade animation and traffic                                                    | `TradeAnimation` ([trade-animation.ts](../../src/renderers/trade-animation.ts)), `TradeTraffic` ([trade-traffic.ts](../../src/model/economy/trade-traffic.ts)) | nothing: read-only views of the deals                                                    |
@@ -80,13 +81,15 @@ The catalogue (`GOODS_DATA`, [data/goods.ts](../../src/data/goods.ts)) is map da
 - **`biomeOutput`**: units per rural population point, by biome.
 - **`deposits` and `distribution`**: how many deposits the map gets, a `[min, max]` range whatever the map size, and where they may land (see [Goods spread functions](../wiki/Goods-spread-functions.md)). Deposits form loose clusters (`DEPOSIT_CLUSTERING`); a cell holds at most one.
 - **`recipes`**: alternative input sets, each making one unit.
+- **`productionMethods`**: development-tiered recipes (`{ name, minDevelopment, inputs, outputMult, riverBonus? }`) unlocked progressively as cell/burg development rises; `Production` selects the highest unlocked method per good/burg and records active names in `burg.methods`. Rural food goods also scale across `Subsistence`, `Iron Tools`, and `Mechanized` farming tiers via `Output.getRuralFarmingMethod` when local development rises and regional markets stock `Tools` or `Coal`.
+- **`discoveryThreshold`**: minimum cell development (`1–100`) needed to extract a deposit (`Output.getDeposit()`); dormant deposits render dimmed on the Goods layer until unlocked and are non-destructively backfilled via `Goods.backfillDefaults()` on pre-0.2.1 saves.
 - **`demandCoverage`**: how much of each need one unit covers, kept low enough that price, not coverage, decides what people buy. The cheapest coverage of each need must stay well below what townspeople earn. Pure ingredients cover no need, so only the trades that use them buy them.
 - **`carriage`**: the price of carrying one unit one decima. Bulky cheap goods stay local; dear goods pay more for guards and insurance, but still travel.
 - **`multipliers`**: production factors by culture type, culture, state, religion, biome and zone, multiplied together (`getModifiers`), on rural output, deposits and manufacture. For a burg the culture type is its own, so ways of life favor some trades and lack others.
 
 ### Needs and wants
 
-Five categories in priority order: 🍖 food, 🛠️ utilities, 🧱 construction, 🛡️ military, 💎 luxury. A burg's **needs** are its population × a per-category factor (`DEMAND_TARGET_FACTORS`) a day. **Wants** are what it buys beyond them from what its income leaves after savings (`SAVINGS_RATE`), split by `WANT_SHARES`. Staples are capped by `WANT_LIMITS`; luxury grows with **affluence**, the days of needs a person earns (`getAffluence`, `WEALTH_WANTS`), so a rich burg spends on luxury, not on more bread. Rural people's needs come from their own fields; they buy only wants.
+Five categories in priority order: 🍖 food, 🛠️ utilities, 🧱 construction, 🛡️ military, 💎 luxury. A burg's **needs** are its population × a per-category factor (`DEMAND_TARGET_FACTORS`) a day. **Wants** are what it buys beyond them from what its income leaves after savings (`SAVINGS_RATE`), split by `WANT_SHARES`. Four analytical **social strata demand profiles** (`STRATA_DEMAND_PROFILES` in [demand.ts](../../src/model/economy/demand.ts)) shift `WANT_SHARES` and savings dynamically (`blendStrataWantShares`) with each burg's artisan/merchant/elite income mix (`SocialStrata.getBurgWeights`): peasants and artisans lean heavily toward food and utilities, while merchants and elites drive construction, military, and luxury demand. Staples are capped by `WANT_LIMITS`; luxury grows with **affluence**, the days of needs a person earns (`getAffluence`, `WEALTH_WANTS`), so a rich burg spends on luxury, not on more bread. Rural people's needs come from their own fields; they buy only wants.
 
 Buyers **spread their spending** over every good covering a need, cheaper coverage getting more (`getVarietyShares`, `VARIETY`). A purchase has a minimum size (`MIN_PURCHASE`, `getLotShares`), so a village buys a few goods and a city many. Affluence adds a bonus for goods a burg has had none of (`getShares`, `NOVELTY`). A burg earning less than the needs due so far buys its needs cheapest first. A good nobody stocks turns its share away and gets dearer (`signalShortage`). Demand does not steer production directly: burgs make what pays, and prices carry the signal.
 
@@ -248,6 +251,13 @@ Living = needs met × (`NEEDS_SHARE` + `COMFORT_SHARE` × comfort score + `VARIE
 
 **Province accounts** (`Accounts.ofProvince`) sum a province the same way. Taxes count where the state's own taxpayer is or, for a foreigner, at the market where they were paid. A state's provinces and its lands outside any province sum to its accounts, adjustments aside.
 
+**Social strata, inequality & staple affordability** (`SocialStrata`, [social-strata.ts](../../src/model/economy/social-strata.ts)): `summarizeState` and `summarizeProvince` analytically partition population, wages, living standards (`Prosperity.scaleForStratum`), and food burdens across `Rural Peasantry`, `Urban Laborers & Artisans`, `Merchants & Burghers`, and `Elites & Nobility`, reporting:
+
+- **Weighted inequality**: combines analytical class Gini (`70%`) and spatial burg-wealth Gini (`30%`), plus `eliteToPeasantRatio` and `bankingLiquidity`.
+- **Actual rural fiscal drag**: deducts land rent and actual rural poll tax paid (`market.rural.pollTax` / `Taxes.getPollTax()`) from peasant cash income without artificial percentage caps.
+- **Market-door staple pricing (`getStateStapleCosts`)**: averages `DEMAND_TARGET_FACTORS.food` × cheapest available food cost across the state's markets at door prices (`price × (1 + marketMargin) × (1 + salesTax)`), preferring stocked food (`stock > 0.01`) so unstocked cheap goods cannot mask shortages.
+- **Staple affordability (`0–1`)**: scores rural peasants on cash wage + post-tax retained field subsistence (`baseCost × 1.5 × ruralRetention`) and urban artisans on cash wage alone (`100%` when food takes ≤ 25% of real wage, falling linearly to `0%` at ≥ 100%), blended with ≥ 25% urban weight when burgs exist.
+
 ## What state spending does
 
 Each expense works after the run, measured by what was spent against the need of a state of that size. All are worked out on demand.
@@ -271,8 +281,10 @@ Each expense works after the run, measured by what was spent against the need of
 | Army             | ±0.15 × the army's size × (2 × upkeep − 1) |
 | Remoteness       | −0.15 × its remoteness                     |
 | Minorities       | −0.2 × its diversity                       |
-| Corruption       | −0.2 at 40% curbed corruption or more      |
-| Tax burden       | −0.15 at taxes of half the product or more |
+| Corruption       | −0.2 at 40% curbed corruption or more             |
+| Tax burden       | −0.15 at taxes of half the product or more        |
+| Inequality       | −0.15 above Gini 0.35 (full at 0.80 Gini)         |
+| Affordability    | −0.20 scaling linearly below 70% staple affordability |
 
 Rebel zones rise in a state and province by the square of their instability, as a tax revolt where the tax burden is the largest loss. Battle morale follows each side's stability.
 

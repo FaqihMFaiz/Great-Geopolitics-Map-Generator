@@ -1,12 +1,15 @@
 import { sum } from "d3";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import { noExpenses } from "@/data/expenses";
+import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { Development } from "@/model/society/development-generator";
 import type { DealKind, Good, Market, Transaction } from "@/types/economy";
 import { log } from "@/utils/logger";
 import { rn } from "@/utils/number-utils";
 import { DEAL_KINDS } from "./deals";
 import {
+  blendStrataWantShares,
   DEMAND_PRIORITY,
   getDemandTargets,
   getNeedsCost,
@@ -14,7 +17,6 @@ import {
   NOVELTY,
   SAVINGS_RATE,
   WANT_LIMITS,
-  WANT_SHARES,
   WEALTH_WANTS
 } from "./demand";
 import { EconomyDebug } from "./economy-debug";
@@ -23,6 +25,7 @@ import { Infrastructure } from "./infrastructure";
 import { Markets } from "./markets-generator";
 import { Output } from "./output";
 import { Prosperity } from "./prosperity";
+import { SocialStrata } from "./social-strata";
 import { StateOrders } from "./state-orders";
 import { Taxes } from "./taxes";
 import { MIN_LOCAL_STOCK, type Outlet, type SourceOption, type SourceQuote, Trade, type TradeTerms } from "./trade";
@@ -64,6 +67,7 @@ type BurgDay = {
   activeGoalGoodId: number | null;
   sources: QuoteCache<SourceQuote | null>; // cheapest other market, null when none
   modifiers: number[]; // by good: getModifiers at the burg's cell
+  methods: Record<number, string>; // chosen production method name per good id
 };
 
 type ProductionIndex = {
@@ -84,9 +88,18 @@ type PlannedAction = {
   good: Good;
   ingredients: Ingredient[];
   maxYield: number;
+  methodName?: string;
+  outputMult?: number;
 };
 
-type Recipe = { good: Good; ingredients: Ingredient[] };
+type Recipe = {
+  good: Good;
+  ingredients: Ingredient[];
+  methodName?: string;
+  minDevelopment?: number;
+  outputMult?: number;
+  riverBonus?: number;
+};
 type Ingredient = { goodId: number; amount: number };
 
 type PlanningStock = { inventory: number[]; market: number[] };
@@ -135,6 +148,7 @@ type ManufacturingEntry = {
   goodId: number;
   units: number;
   workers: number;
+  methodName?: string;
   recipe: ProductionRecipeEntry[]; // empty for the burg's deposit
   modifier?: number; // omitted when 1
   specialization?: number; // division of labor factor, omitted when 1
@@ -160,6 +174,7 @@ export class ProductionModule {
     for (const market of pack.markets) market.goods = {};
     this.produce();
     Taxes.collect();
+    Pack.markChanged();
   }
 
   /** Forgets the run when what it names is gone; adjustments stay */
@@ -175,6 +190,7 @@ export class ProductionModule {
       if (!burg.i || burg.removed) continue;
       burg.product = 0;
       burg.production = [];
+      delete burg.methods;
       burg.pollTaxPaid = 0;
       burg.treasury = sum(burg.adjustments ?? [], line => line.value);
     }
@@ -185,6 +201,7 @@ export class ProductionModule {
       }
     pack.cells.prosperity = new Uint8Array(pack.cells.i.length);
     Taxes.collect();
+    Pack.markChanged();
   }
 
   produce() {
@@ -261,9 +278,10 @@ export class ProductionModule {
 
     // unrounded mid-run so sub-cent margins add up; a center with no market has them too; no -0
     for (const burg of sortedBurgs) burg.treasury = rn(burg.treasury || 0, 2) || 0;
-    for (const { burg, produced, revenue, ingredientCosts, log } of days) {
+    for (const { burg, produced, methods, revenue, ingredientCosts, log } of days) {
       burg.product = rn(revenue - ingredientCosts, 2);
       burg.production = produced.flatMap((units, goodId) => (units ? [[goodId, rn(units, 2)]] : []));
+      burg.methods = Object.keys(methods).length ? methods : undefined;
       if (log) EconomyDebug.set(burg.i!, log);
     }
   }
@@ -330,7 +348,8 @@ export class ProductionModule {
       workersByGood: [],
       activeGoalGoodId: null,
       sources: { turn: 0, quotes: [] },
-      modifiers: []
+      modifiers: [],
+      methods: {}
     };
   }
 
@@ -372,8 +391,8 @@ export class ProductionModule {
     decision: ProductionDecision,
     workerFraction: number
   ): number {
-    const { good, ingredients, maxYield } = decision.action;
-    const modifier = this.getBurgModifiers(day, good);
+    const { good, ingredients, maxYield, methodName, outputMult = 1 } = decision.action;
+    const modifier = this.getBurgModifiers(day, good) * outputMult;
     const specialization = this.getSpecialization(index, day, good.i);
     const output = modifier * specialization; // units a worker makes
     let actualYield = Math.min(workerFraction, maxYield);
@@ -415,6 +434,7 @@ export class ProductionModule {
     if (!ingredients.length) day.depositLeft -= produced;
     day.inventory[good.i] = (day.inventory[good.i] || 0) + produced;
     day.produced[good.i] = (day.produced[good.i] || 0) + produced;
+    if (methodName) day.methods[good.i] = methodName;
     day.workersByGood[good.i] = (day.workersByGood[good.i] || 0) + actualYield;
     index.marketWorkers[day.market.i] ??= [];
     const marketWorkers = index.marketWorkers[day.market.i];
@@ -429,6 +449,7 @@ export class ProductionModule {
         recipe,
         candidates: decision.candidates
       };
+      if (methodName) entry.methodName = methodName;
       if (modifier !== 1) entry.modifier = modifier;
       if (specialization !== 1) entry.specialization = rn(specialization, 2);
       day.log.push(entry);
@@ -781,10 +802,16 @@ export class ProductionModule {
 
     const targets = getDemandTargets(burg.population || 0);
     const affluence = Math.max(1, this.getAffluence(index, day));
+    const wantShares = blendStrataWantShares(
+      SocialStrata.getBurgWeights(
+        Math.max(0, day.revenue - day.ingredientCosts),
+        day.market.centerBurgId === burg.i ? (burg.treasury || 0) * 0.25 : 0
+      )
+    );
     let left = budget;
     DEMAND_PRIORITY.forEach((category, categoryIndex) => {
       // wealth wants take what the capped wants leave
-      let money = WEALTH_WANTS.includes(category) ? left : budget * WANT_SHARES[category];
+      let money = WEALTH_WANTS.includes(category) ? left : budget * wantShares[category];
       const limit = WANT_LIMITS[category] * (WEALTH_WANTS.includes(category) ? Math.sqrt(affluence) : 1);
       const cap = () => targets[categoryIndex] * (1 + limit) - day.covered[categoryIndex];
       if (money <= 0.01 || cap() <= 0.001) return;
@@ -865,9 +892,28 @@ export class ProductionModule {
     return day.modifiers[good.i] * (this.isWorkingDeposit(day, good) ? DEPOSIT_OUTPUT : 1);
   }
 
-  /** Working its deposit of the good while that lasts, otherwise the good's recipes */
+  private getMethodMult(day: BurgDay, recipe: Recipe): number {
+    if (!recipe.outputMult) return 1;
+    const river = recipe.riverBonus && pack.cells.r?.[day.burg.cell] ? recipe.riverBonus : 1;
+    return recipe.outputMult * river;
+  }
+
+  private getMaxMethodMult(index: ProductionIndex, day: BurgDay, good: Good): number {
+    const recipes = this.getRecipes(index, day, good);
+    if (!recipes?.length) return 1;
+    let max = 1;
+    for (const r of recipes) max = Math.max(max, this.getMethodMult(day, r));
+    return max;
+  }
+
+  /** Working its deposit of the good while that lasts, otherwise the development-unlocked methods & recipes */
   private getRecipes(index: ProductionIndex, day: BurgDay, good: Good): Recipe[] | undefined {
-    return this.isWorkingDeposit(day, good) ? [{ good, ingredients: [] }] : index.recipesByOutput[good.i];
+    if (this.isWorkingDeposit(day, good)) return [{ good, ingredients: [] }];
+    const list = index.recipesByOutput[good.i];
+    if (!list?.length) return undefined;
+    if (!list.some(r => r.minDevelopment)) return list;
+    const dev = Development.ofCell(day.burg.cell);
+    return list.filter(r => !r.minDevelopment || dev >= r.minDevelopment);
   }
 
   private getSpecialization(index: ProductionIndex, day: BurgDay, goodId: number): number {
@@ -936,22 +982,27 @@ export class ProductionModule {
       marketCostTotal += this.getLotCost(quote, ingredient.goodId, fromMarket);
     }
 
-    const modifier = this.getWorkerOutput(index, day, recipe.good);
-    const sellValue =
-      actualUnits === units ? saleValue : this.getSaleValue(index, day, recipe.good, modifier, actualUnits);
+    const methodMult = this.getMethodMult(day, recipe);
+    const modifier = this.getWorkerOutput(index, day, recipe.good) * methodMult;
+    const effectiveSaleValue =
+      actualUnits === units && methodMult === 1
+        ? saleValue
+        : this.getSaleValue(index, day, recipe.good, modifier, actualUnits);
     const ingredientCost = marketCostTotal / actualUnits;
-    const score = sellValue - ingredientCost;
+    const score = effectiveSaleValue - ingredientCost;
 
     return {
       action: {
         good: recipe.good,
         ingredients: recipe.ingredients,
-        maxYield: Math.min(maxYield, Math.max(units, 0.01)) // a step making an input makes only what the chain lacks
+        maxYield: Math.min(maxYield, Math.max(units, 0.01)), // a step making an input makes only what the chain lacks
+        methodName: recipe.methodName,
+        outputMult: methodMult
       },
       candidate: {
         goodId: recipe.good.i,
         units: actualUnits,
-        sellPrice: sellValue,
+        sellPrice: effectiveSaleValue,
         ingredientCost,
         modifier: modifier,
         score,
@@ -1035,13 +1086,15 @@ export class ProductionModule {
 
     const modifier = this.getWorkerOutput(index, day, good);
     const sellValuePerUnit = saleValue ?? this.getSaleValue(index, day, good, modifier, targetUnits);
-    const totalProjectedGain = sellValuePerUnit * targetUnits;
 
     let bestPlan: GoalActionPlan | null = null;
     let bestStock: PlanningStock | null = null;
 
     for (const recipe of recipeList)
       for (const recipeStock of this.getRecipeStocks(index, day, recipe, stock, quotes)) {
+        const methodMult = this.getMethodMult(day, recipe);
+        const recipeSellValue =
+          methodMult === 1 ? sellValuePerUnit : this.getSaleValue(index, day, good, modifier * methodMult, targetUnits);
         const immediate = this.buildImmediateManufactureCandidate(
           index,
           day,
@@ -1050,7 +1103,7 @@ export class ProductionModule {
           good.i,
           recipeStock,
           quotes,
-          sellValuePerUnit
+          recipeSellValue
         );
         if (immediate) {
           const perUnitNetGain = immediate.candidate.score;
@@ -1114,7 +1167,7 @@ export class ProductionModule {
 
         if (!feasible || !nextActionPlan || workersNeeded > workersLeft + 0.001) continue;
 
-        const projectedGain = totalProjectedGain - marketCost;
+        const projectedGain = recipeSellValue * targetUnits - marketCost;
         const normalizedGain = projectedGain / workersNeeded;
         const action = nextActionPlan.action;
         const candidate: ProductionCandidate = {
@@ -1199,7 +1252,7 @@ export class ProductionModule {
   ): ProductionDecision | null {
     const good = day.activeGoalGoodId === null ? undefined : Goods.get(day.activeGoalGoodId);
     if (!good || runnerUp === Infinity) return null;
-    const modifier = this.getWorkerOutput(index, day, good);
+    const modifier = this.getWorkerOutput(index, day, good) * this.getMaxMethodMult(index, day, good);
     const step = this.getStep(index, day, good, modifier, fraction);
     const saleValue = this.getSaleValue(index, day, good, modifier, step);
     if (saleValue <= runnerUp + 0.001) return null;
@@ -1217,7 +1270,7 @@ export class ProductionModule {
   ): RankedGoal[] {
     const goals: RankedGoal[] = [];
     for (const good of day.goals) {
-      const modifier = this.getWorkerOutput(index, day, good);
+      const modifier = this.getWorkerOutput(index, day, good) * this.getMaxMethodMult(index, day, good);
       const step = this.getStep(index, day, good, modifier, fraction);
       const saleValue = this.getSaleValue(index, day, good, modifier, step);
       if (good.i === activeGoalGoodId) goals.push({ good, bound: Infinity, step, saleValue });
@@ -1235,14 +1288,37 @@ export class ProductionModule {
 
   private buildRecipesArray(goods: Good[]): Recipe[] {
     const recipes: Recipe[] = [];
+    const signature = (entries: Ingredient[]) =>
+      entries
+        .toSorted((a, b) => a.goodId - b.goodId)
+        .map(e => `${e.goodId}:${e.amount}`)
+        .join(",");
+
     for (const good of goods) {
-      if (!good.recipes?.length) continue;
-      for (const recipe of good.recipes) {
-        const entries = Object.entries(recipe).map(([goodId, amount]) => ({
+      const coveredBaseline = new Set<string>();
+      for (const method of good.productionMethods ?? []) {
+        const entries = Object.entries(method.inputs).map(([goodId, amount]) => ({
           goodId: +goodId,
           amount
         }));
         if (!entries.length) continue;
+        recipes.push({
+          good,
+          ingredients: entries,
+          methodName: method.name,
+          minDevelopment: method.minDevelopment,
+          outputMult: method.outputMult,
+          riverBonus: method.riverBonus
+        });
+        if (method.outputMult === 1 && !method.riverBonus) coveredBaseline.add(signature(entries));
+      }
+
+      for (const recipe of good.recipes ?? []) {
+        const entries = Object.entries(recipe).map(([goodId, amount]) => ({
+          goodId: +goodId,
+          amount
+        }));
+        if (!entries.length || coveredBaseline.has(signature(entries))) continue;
         recipes.push({ good, ingredients: entries });
       }
     }

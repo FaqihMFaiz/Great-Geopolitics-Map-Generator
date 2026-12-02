@@ -60,6 +60,7 @@ interface ResourceIcon {
   color: string;
   stroke: string;
   icon: string;
+  dormant: boolean;
 }
 
 /** a burg's output of the shown goods: a pie by value, its area grows with the total */
@@ -264,7 +265,8 @@ function buildResourceIcons(shown: Set<number>): void {
       goodId,
       color: good.color,
       stroke: Goods.getStroke(good.color),
-      icon: good.icon
+      icon: good.icon,
+      dormant: Output.isDepositDormant(good, cellId)
     });
   }
 }
@@ -289,11 +291,13 @@ function renderResourceIcons(bounds: Box): string {
   const lines = goodIconLines();
   const markup: string[] = [];
 
-  for (const { cellId, x, y, goodId, color, stroke, icon } of resourceIcons) {
+  for (const { cellId, x, y, goodId, color, stroke, icon, dormant } of resourceIcons) {
     if (!boundsIntersect({ x0: x - half, y0: y - half, x1: x + half, y1: y + half }, bounds)) continue;
+    const groupAttrs = dormant ? ` opacity="0.35" data-dormant="1"` : "";
+    const circleDash = dormant ? ` stroke-dasharray="1.5,1"` : "";
     markup.push(
-      `<g data-i="${goodId}" data-cell="${cellId}">${
-        drawCircle ? `<circle cx="${x}" cy="${y}" r="${half}" fill="${color}" stroke="${stroke}" />` : ""
+      `<g data-i="${goodId}" data-cell="${cellId}"${groupAttrs}>${
+        drawCircle ? `<circle cx="${x}" cy="${y}" r="${half}" fill="${color}" stroke="${stroke}"${circleDash} />` : ""
       }<use href="${Icons.href(icon)}" x="${rn(x - half, 2)}" y="${rn(y - half, 2)}" width="${iconSize}" height="${iconSize}"${lines}/></g>`
     );
   }

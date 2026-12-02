@@ -1,13 +1,16 @@
 import { sum } from "d3";
 import { EXPENSES } from "@/data/expenses";
 import { Pack } from "@/model/graph/pack-generator";
+import type { StrataSummary } from "@/types/economy";
 import { Corruption } from "./corruption";
 import { DEAL_KINDS, Deals } from "./deals";
 import { Goods } from "./goods-generator";
 import { Markets } from "./markets-generator";
 import { EMPTY_RURAL_OUTPUT, Output } from "./output";
 import { type Living, PROSPERITY_LEVELS, Prosperity } from "./prosperity";
+import { SocialStrata } from "./social-strata";
 import { Taxes } from "./taxes";
+import { TradeDiplomacy } from "./trade-diplomacy";
 
 type Group = "urban" | "rural";
 
@@ -31,6 +34,7 @@ type PeopleAccounts = {
 export type StateAccounts = PeopleAccounts & {
   taxes: number; // taxes and fees it collected, adjustments aside
   burgWealth: number[]; // each burg's product per person
+  strata?: StrataSummary;
 };
 
 type ProvinceTaxes = { salesTax: number; tariffs: number; pollTax: number; marketFees: number };
@@ -40,6 +44,7 @@ export type ProvinceAccounts = PeopleAccounts & {
   taxes: ProvinceTaxes; // raised there for its state: by its people, and by foreigners at its markets
   spent: number; // state orders delivered to its burgs: its seat's, and the court's and the army's at the capital
   pocketed: number; // what officials took of the spending meant for it
+  strata?: StrataSummary;
 };
 
 export type StateTrade = {
@@ -187,7 +192,7 @@ class AccountsModule {
 
   /** True when the named cache no longer describes the last run and the map */
   private isStale(name: string, ...map: unknown[]): boolean {
-    const sources = [pack.deals, Pack.revision, ...map];
+    const sources = [pack.deals, Pack.revision, TradeDiplomacy.revision, Markets.revision, ...map];
     if (sources.every((source, k) => source === this.sources[name]?.[k])) return false;
     this.sources[name] = sources;
     return true;
@@ -304,9 +309,11 @@ class AccountsModule {
     for (const [stateId, accounts] of this.states) {
       accounts.taxes = sum(taxes, byState => byState[stateId] || 0);
       living.close(accounts);
+      if (accounts.people > 0) accounts.strata = SocialStrata.summarizeState(stateId, accounts);
     }
     world.taxes = sum(taxes.flat());
     living.close(world);
+    if (world.people > 0) world.strata = SocialStrata.summarizeState(0, world);
   }
 
   private indexProvinces(): void {
@@ -468,7 +475,18 @@ class AccountsModule {
     }
 
     this.addPocketed();
-    for (const accounts of this.provinces.values()) living.close(accounts);
+    for (const [provinceId, accounts] of this.provinces) {
+      living.close(accounts);
+      if (accounts.people > 0) {
+        const stateId = provinces[provinceId]?.state || 0;
+        accounts.strata = SocialStrata.summarizeProvince(
+          stateId,
+          { ...accounts, burgWealth: [] },
+          accounts.pocketed,
+          accounts.taxes.pollTax
+        );
+      }
+    }
   }
 
   /** What officials pocketed of the spending meant for each province */

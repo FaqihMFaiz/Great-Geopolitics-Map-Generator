@@ -1,7 +1,7 @@
 {
   "name": "great-geopolitics-map-generator",
   "productName": "Great Geopolitics Map Generator",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Great Geopolitics Map Generator — a fork of Baazgar's Fantasy Map Generator (itself a fork of Azgaar's Fantasy Map Generator) for procedurally generating, editing, and visualizing geopolitical fantasy maps.",
   "homepage": "https://github.com/FaqihMFaiz/Fantasy-Map-Generator#readme",
   "bugs": {

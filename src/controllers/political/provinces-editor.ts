@@ -22,7 +22,7 @@ import { downloadTablePdf, type PdfColumn, type PdfTableReport } from "@/service
 import { speak } from "@/services/speech";
 import { developmentTip } from "@/ui/development-view";
 import { Dialog } from "@/ui/dialog/dialog";
-import { closeEntityDialogs, noteIcon } from "@/ui/dialog/dialog-helpers";
+import { closeEntityDialogs, noteIcon, refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { applyLineHighlighting } from "@/ui/dialog/highlighting";
 import { bindColumnSorting, sortDataByColumns } from "@/ui/dialog/sorting";
 import { dialogState } from "@/ui/dialog/state";
@@ -953,24 +953,16 @@ function regenerateProvinceNames(): void {
 }
 
 function collectStatistics(): void {
-  const { cells, provinces, burgs } = pack;
+  const { cells } = pack;
   provinceCellGoods = new Map();
   provinceGoodsCache.clear();
   developmentDirty = true;
 
-  provinces.forEach(p => {
-    if (!p.i || p.removed) return;
-    p.area = p.rural = p.urban = 0;
-    p.burgs = [];
-    if ((p.burg && !burgs[p.burg]) || burgs[p.burg]?.removed) p.burg = 0;
-  });
+  Provinces.collectStatistics();
 
   for (const i of cells.i) {
     const p = cells.province[i];
     if (!p) continue;
-
-    provinces[p].area! += cells.area[i];
-    provinces[p].rural! += cells.pop[i];
 
     const goodId = cells.good?.[i] || 0;
     if (goodId) {
@@ -982,20 +974,6 @@ function collectStatistics(): void {
       counts.set(goodId, (counts.get(goodId) || 0) + 1);
     }
   }
-
-  // burg-driven so co-located burgs are all counted (cells.burg only holds the primary)
-  for (const b of burgs) {
-    if (!b.i || b.removed || b.flying) continue;
-    const p = cells.province[b.cell];
-    if (!p) continue;
-    provinces[p].urban! += b.population ?? 0;
-    provinces[p].burgs!.push(b.i);
-  }
-
-  provinces.forEach(p => {
-    if (!p.i || p.removed) return;
-    if (!p.burg && p.burgs!.length) p.burg = p.burgs![0];
-  });
 }
 
 function updateFilter(): void {
@@ -1325,6 +1303,7 @@ function changePopulation(province: number): void {
     }
     Layers.draw("population");
     refreshProvincesEditor();
+    refreshEditors();
   }
 }
 
@@ -2566,6 +2545,7 @@ async function uploadProvincesCsv(text: string): Promise<void> {
 
   Layers.draw("states", "provinces", "borders", "burgIcons", "labels", "emblems", "population");
   refreshProvincesEditor();
+  refreshEditors();
 }
 
 export const ProvincesEditor = { open, showChart };

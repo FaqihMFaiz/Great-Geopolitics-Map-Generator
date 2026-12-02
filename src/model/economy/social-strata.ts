@@ -1,0 +1,279 @@
+import {
+  blendStrataWantShares,
+  DEMAND_TARGET_FACTORS,
+  getNeedsCost,
+  SOCIAL_STRATA_IDS,
+  STRATA_DEMAND_PROFILES,
+  type StratumDemandProfile
+} from "@/model/economy/demand";
+import { Markets } from "@/model/economy/markets-generator";
+import { Taxes } from "@/model/economy/taxes";
+import type { SocialStratumId, StrataSummary, StratumAccount } from "@/types/economy";
+import { minmax, rn } from "@/utils/number-utils";
+
+export { blendStrataWantShares, SOCIAL_STRATA_IDS, STRATA_DEMAND_PROFILES, type StratumDemandProfile };
+
+export type StrataAccountInputs = {
+  people: number;
+  urbanPeople: number;
+  rural: number;
+  manufacturing: number;
+  trade: number;
+  prosperity: number | null;
+  burgWealth: number[];
+};
+
+/** Population-weighted analytical Gini across buckets of `{ people, wage }` */
+export function computeWeightedGini(buckets: { people: number; wage: number }[]): number {
+  const valid = buckets.filter(b => b.people > 0 && b.wage >= 0).sort((a, b) => a.wage - b.wage);
+  const totalPop = valid.reduce((sum, b) => sum + b.people, 0);
+  const totalIncome = valid.reduce((sum, b) => sum + b.people * b.wage, 0);
+  if (totalPop <= 0 || totalIncome <= 0 || valid.length < 2) return 0;
+
+  let prevIncShare = 0;
+  let giniArea = 0;
+  for (const bucket of valid) {
+    const popShare = bucket.people / totalPop;
+    const incShare = (bucket.people * bucket.wage) / totalIncome;
+    const nextIncShare = prevIncShare + incShare;
+    giniArea += popShare * (prevIncShare + nextIncShare) * 0.5;
+    prevIncShare = nextIncShare;
+  }
+  return minmax(1 - 2 * giniArea, 0, 1);
+}
+
+class SocialStrataModule {
+  /** Weights of urban strata at one burg based on its craft product vs market center margins */
+  getBurgWeights(manufacturing: number, marketMargin: number): Record<SocialStratumId, number> {
+    const craft = Math.max(0, manufacturing);
+    const margin = Math.max(0, marketMargin);
+    return {
+      peasants: 0,
+      artisans: craft * 0.68,
+      merchants: margin * 0.8 + craft * 0.22,
+      elites: margin * 0.2 + craft * 0.1
+    };
+  }
+
+  /** Normalized 0..1 shares of urban strata at a burg */
+  getBurgShares(manufacturing: number, marketMargin: number): Record<SocialStratumId, number> {
+    const weights = this.getBurgWeights(manufacturing, marketMargin);
+    const total = weights.artisans + weights.merchants + weights.elites;
+    if (total <= 0) return { peasants: 0, artisans: 0.68, merchants: 0.22, elites: 0.1 };
+    return {
+      peasants: 0,
+      artisans: weights.artisans / total,
+      merchants: weights.merchants / total,
+      elites: weights.elites / total
+    };
+  }
+
+  /** Real-world headcount for a stratum (falls back to scaling `stratum.people` when pre-0.2.1 mocks omit `headcount`) */
+  getStratumHeadcount(id: SocialStratumId, stratum: StratumAccount): number {
+    if (typeof stratum.headcount === "number") return stratum.headcount;
+    const popUnits = options?.map?.units?.population;
+    const scale = popUnits?.scale ?? 1000;
+    const urbanRate = popUnits?.urbanization?.rate ?? 1;
+    return Math.round(stratum.people * scale * (id === "artisans" || id === "merchants" ? urbanRate : 1));
+  }
+
+  /** Analytical 4-stratum income breakdown, inequality (Gini), liquidity, and staple affordability */
+  summarizeState(stateId: number, accounts: StrataAccountInputs): StrataSummary {
+    return this.summarizeEntity(stateId, accounts);
+  }
+
+  /** Province-level 4-stratum breakdown using province pocketed/poll-tax overrides */
+  summarizeProvince(stateId: number, accounts: StrataAccountInputs, pocketed = 0, pollTaxPaid = 0): StrataSummary {
+    return this.summarizeEntity(stateId, accounts, { pocketed, pollTaxPaid });
+  }
+
+  private summarizeEntity(
+    stateId: number,
+    accounts: StrataAccountInputs,
+    overrides?: { pocketed?: number; pollTaxPaid?: number }
+  ): StrataSummary {
+    const ruralPopRaw = Math.max(0, accounts.people - accounts.urbanPeople);
+    const urbanPop = Math.max(0, accounts.urbanPeople);
+    const totalPop = ruralPopRaw + urbanPop;
+
+    const eliteRuralShare = ruralPopRaw > 0 ? 0.02 : 0;
+    const peasantPeople = ruralPopRaw * (1 - eliteRuralShare);
+    const artisanPeople = urbanPop * 0.72;
+    const merchantPeople = urbanPop * 0.22;
+    const elitePeople = urbanPop * 0.06 + ruralPopRaw * eliteRuralShare;
+
+    const state = pack.states?.[stateId];
+    const landTaxRate = state?.economy?.landTax || 0;
+    const landRentRate = stateId ? 0.08 + landTaxRate * 0.5 : 0;
+    const landRent = accounts.rural * Math.min(0.45, landRentRate);
+    let rawRuralPollTax = 0;
+    if (overrides?.pollTaxPaid !== undefined) {
+      rawRuralPollTax = totalPop > 0 ? overrides.pollTaxPaid * (ruralPopRaw / totalPop) : 0;
+    } else if (stateId) {
+      rawRuralPollTax = this.getRuralPollTaxPaid(stateId);
+      if (rawRuralPollTax === 0) {
+        const totalPaid = Taxes.getPollTax().paid[stateId] || 0;
+        rawRuralPollTax = totalPaid > 0 && totalPop > 0 ? totalPaid * (ruralPopRaw / totalPop) : 0;
+        if (rawRuralPollTax === 0 && (state?.economy?.pollTax || 0) > 0 && !pack.deals?.length) {
+          rawRuralPollTax = ruralPopRaw * state!.economy.pollTax;
+        }
+      }
+    }
+    const ruralPollTaxPaid = Math.min(Math.max(0, accounts.rural - landRent), rawRuralPollTax);
+    const pocketed = overrides?.pocketed ?? (state?.economy?.pocketed || 0);
+
+    const peasantIncome = Math.max(0, accounts.rural - landRent - ruralPollTaxPaid);
+    const artisanIncome = Math.max(0, accounts.manufacturing * 0.68);
+    const merchantIncome = Math.max(0, accounts.trade * 0.8 + accounts.manufacturing * 0.22);
+    const eliteIncome = Math.max(0, landRent + pocketed + accounts.trade * 0.2 + accounts.manufacturing * 0.1);
+
+    const wageOf = (inc: number, ppl: number) => (ppl > 0 ? inc / ppl : 0);
+    const peasantWage = wageOf(peasantIncome, peasantPeople);
+    const artisanWage = wageOf(artisanIncome, artisanPeople);
+    const merchantWage = wageOf(merchantIncome, merchantPeople);
+    const eliteWage = wageOf(eliteIncome, elitePeople);
+
+    const baseProsperity = accounts.prosperity ?? 0.35;
+    const avgWage = totalPop > 0 ? (peasantIncome + artisanIncome + merchantIncome + eliteIncome) / totalPop : 1;
+    const livingFor = (wage: number) =>
+      avgWage > 0 ? minmax(baseProsperity * (0.45 + 0.55 * Math.min(2.2, wage / avgWage)), 0, 1) : baseProsperity;
+
+    const { marketCost, baseCost } = this.getStateStapleCosts(stateId);
+    const ruralRetention = accounts.rural > 0 ? minmax(peasantIncome / accounts.rural, 0.15, 1) : 0.75;
+    const peasantEffectiveWage = peasantWage + baseCost * 1.5 * ruralRetention;
+    const foodBurdenOf = (wage: number) => (wage > 0 ? rn(marketCost / wage, 2) : marketCost > 0 ? 1 : 0);
+    const peasantFoodBurden = foodBurdenOf(peasantEffectiveWage);
+    const popUnits = options?.map?.units?.population;
+    const scale = popUnits?.scale ?? 1000;
+    const urbanRate = popUnits?.urbanization?.rate ?? 1;
+    const headcountOf = (ruralPts: number, urbanPts: number) =>
+      Math.round(ruralPts * scale + urbanPts * scale * urbanRate);
+
+    const mk = (
+      id: SocialStratumId,
+      people: number,
+      headcount: number,
+      income: number,
+      wage: number,
+      foodBurden = foodBurdenOf(wage)
+    ): StratumAccount => ({
+      id,
+      people: rn(people, 2),
+      headcount,
+      income: rn(income, 2),
+      wage: rn(wage, 3),
+      living: rn(livingFor(wage), 3),
+      foodBurden
+    });
+
+    const strata: Record<SocialStratumId, StratumAccount> = {
+      peasants: mk(
+        "peasants",
+        peasantPeople,
+        headcountOf(peasantPeople, 0),
+        peasantIncome,
+        peasantWage,
+        peasantFoodBurden
+      ),
+      artisans: mk("artisans", artisanPeople, headcountOf(0, artisanPeople), artisanIncome, artisanWage),
+      merchants: mk("merchants", merchantPeople, headcountOf(0, merchantPeople), merchantIncome, merchantWage),
+      elites: mk(
+        "elites",
+        elitePeople,
+        headcountOf(ruralPopRaw * eliteRuralShare, urbanPop * 0.06),
+        eliteIncome,
+        eliteWage
+      )
+    };
+
+    const classGini = computeWeightedGini([
+      { people: peasantPeople, wage: peasantWage },
+      { people: artisanPeople, wage: artisanWage },
+      { people: merchantPeople, wage: merchantWage },
+      { people: elitePeople, wage: eliteWage }
+    ]);
+    const spatialGini = computeWeightedGini(accounts.burgWealth.map(w => ({ people: 1, wage: w })));
+    const gini = rn(accounts.burgWealth.length > 1 ? classGini * 0.7 + spatialGini * 0.3 : classGini, 3);
+
+    const floorWage =
+      peasantPeople + artisanPeople > 0 ? (peasantIncome + artisanIncome) / (peasantPeople + artisanPeople) : avgWage;
+    const eliteToPeasantRatio = floorWage > 0 ? rn(eliteWage / floorWage, 2) : 1;
+
+    // 1.0 when food takes <= 25% of real wage (cash + retained rural subsistence), 0.0 at >= 100%
+    const affordOf = (burden: number) => minmax(1 - (burden - 0.25) / 0.75, 0, 1);
+    const ruralAfford = affordOf(peasantFoodBurden);
+    const urbanAfford = artisanPeople > 0 ? affordOf(foodBurdenOf(artisanWage)) : ruralAfford;
+    let stapleAffordability = 1;
+    if (peasantPeople > 0 && artisanPeople > 0) {
+      const urbanWeight = minmax(artisanPeople / (peasantPeople + artisanPeople), 0.25, 0.75);
+      stapleAffordability = rn(ruralAfford * (1 - urbanWeight) + urbanAfford * urbanWeight, 3);
+    } else if (peasantPeople > 0) {
+      stapleAffordability = rn(ruralAfford, 3);
+    } else if (artisanPeople > 0) {
+      stapleAffordability = rn(urbanAfford, 3);
+    }
+    const bankingLiquidity = rn(accounts.trade * 0.6 + merchantIncome * 0.35, 2);
+
+    return {
+      gini,
+      eliteToPeasantRatio,
+      stapleAffordability,
+      bankingLiquidity,
+      strata
+    };
+  }
+
+  private getRuralPollTaxPaid(stateId: number): number {
+    let paid = 0;
+    for (const market of pack.markets ?? []) {
+      for (const [id, , pays] of market?.rural?.pollTax ?? []) {
+        if (id === stateId) paid += pays || 0;
+      }
+    }
+    return paid;
+  }
+
+  /** Market-door and base daily food cost per population point across markets in this state */
+  private getStateStapleCosts(stateId: number): { marketCost: number; baseCost: number } {
+    const goods = (options.map.goods ?? []).filter(g => (g.demandCoverage?.food || 0) > 0);
+    if (!goods.length) return { marketCost: 0, baseCost: 0 };
+
+    let baseMinCostPerUnit = Infinity;
+    for (const good of goods) {
+      const cov = good.demandCoverage?.food || 0;
+      if (cov > 0 && good.value > 0) baseMinCostPerUnit = Math.min(baseMinCostPerUnit, good.value / cov);
+    }
+    const baseCost = Number.isFinite(baseMinCostPerUnit)
+      ? DEMAND_TARGET_FACTORS.food * baseMinCostPerUnit
+      : getNeedsCost(options.map.goods ?? []) * 0.4;
+
+    const salesTaxRate = stateId ? pack.states?.[stateId]?.economy?.salesTax || 0 : 0;
+    const stateMarkets = (pack.markets ?? []).filter(m => m?.i && Markets.getState(m) === stateId);
+    let marketCostSum = 0;
+    let marketCount = 0;
+    for (const market of stateMarkets) {
+      const priceMult = (1 + Markets.getMarginRate(market)) * (1 + salesTaxRate);
+      let cheapestStocked = Infinity;
+      let cheapestListed = Infinity;
+      for (const good of goods) {
+        const cov = good.demandCoverage?.food || 0;
+        const row = market.goods?.[good.i];
+        if (!row || cov <= 0 || row.price <= 0) continue;
+        const doorPerCov = (row.price * priceMult) / cov;
+        if (row.stock > 0.01) cheapestStocked = Math.min(cheapestStocked, doorPerCov);
+        else cheapestListed = Math.min(cheapestListed, doorPerCov);
+      }
+      const chosen = Number.isFinite(cheapestStocked) ? cheapestStocked : cheapestListed;
+      if (Number.isFinite(chosen)) {
+        marketCostSum += chosen;
+        marketCount++;
+      }
+    }
+
+    const marketCost =
+      marketCount > 0 ? DEMAND_TARGET_FACTORS.food * (marketCostSum / marketCount) : baseCost * (1 + salesTaxRate);
+    return { marketCost, baseCost };
+  }
+}
+
+export const SocialStrata = new SocialStrataModule();

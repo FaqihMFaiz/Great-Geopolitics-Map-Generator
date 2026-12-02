@@ -754,24 +754,27 @@ class StatesModule {
   // calculate states data like area, population etc.
   collectStatistics() {
     const { cells, states } = pack;
+    if (!states?.length || !cells?.i) return;
 
     states.forEach(s => {
-      if (s.removed) return;
+      if (!s || s.removed) return;
       s.cells = s.area = s.burgs = s.rural = s.urban = 0;
     });
 
     for (const i of cells.i) {
       if (cells.h[i] < 20) continue;
       const s = cells.state[i];
+      const state = states[s];
+      if (!state || state.removed) continue;
 
       // collect stats
-      states[s].cells! += 1;
-      states[s].area! += cells.area[i];
+      state.cells! += 1;
+      state.area! += cells.area?.[i] ?? 0;
 
-      states[s].rural! += cells.pop[i];
+      state.rural! += cells.pop?.[i] ?? 0;
     }
     // Shared-cell and flying burgs are separate settlements; the cell index holds only one ground burg.
-    for (const burg of pack.burgs) {
+    for (const burg of pack.burgs ?? []) {
       if (!burg?.i || burg.removed) continue;
       const state = states[burg.state ?? cells.state[burg.cell]];
       if (!state || state.removed) continue;
@@ -1448,10 +1451,16 @@ class StatesModule {
     if (!subject.i || !object.i || subject === object) throw new Error("Relations are between two different states");
     requireOneOf(relation, Object.keys(RELATIONS), "The relation");
     const old = subject.diplomacy?.[otherId];
+    const inverse = getInverseRelation(relation);
+    const oldInverse = object.diplomacy?.[stateId];
     subject.diplomacy ??= [];
     object.diplomacy ??= [];
     subject.diplomacy[otherId] = relation;
-    object.diplomacy[stateId] = getInverseRelation(relation); // an unchanged relation still repairs its inverse
+    object.diplomacy[stateId] = inverse; // an unchanged relation still repairs its inverse
+    if (old !== relation || oldInverse !== inverse) {
+      TradeDiplomacy.revision++;
+      Pack.markChanged();
+    }
     if (old === relation) return;
     this.getChronicle().push(this.getRelationRecord(stateId, otherId, old, relation));
   }
@@ -1751,6 +1760,8 @@ class StatesModule {
     )
       throw new Error(`The export duty must be a number from 0 to ${MAX_EXPORT_DUTY}`);
     state.economy.exportDuty = rn(exportDuty, 4);
+    TradeDiplomacy.revision++;
+    Pack.markChanged();
   }
 
   /** Set sector subsidies in whole percents (0 to MAX_SUBSIDY_SHARE per sector) */

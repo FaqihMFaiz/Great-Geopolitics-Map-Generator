@@ -6,6 +6,7 @@ import { Accounts, type GroupLiving, type ProvinceAccounts, type StateAccounts }
 import { Corruption } from "@/model/economy/corruption";
 import { Goods } from "@/model/economy/goods-generator";
 import { PROSPERITY_LEVELS } from "@/model/economy/prosperity";
+import { SocialStrata } from "@/model/economy/social-strata";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Stability } from "@/model/political/stability";
 import { formatPrice } from "@/model/units";
@@ -149,6 +150,7 @@ function renderState(stateId: number): string {
     renderStateCards(stateId, accounts, world, trade.exports, trade.imports),
     renderSectors(accounts, world, t("World")),
     renderLiving(accounts, prosperityButton),
+    accounts.strata ? renderStrata(accounts) : "",
     stateId ? `<div class="columns">${renderRevenue(stateId, accounts)}${renderExpenses(stateId)}</div>` : "",
     `<div class="columns">${renderGoods(t("Main exports"), trade.exported, tableButton("exports"))}${renderGoods(t("Main imports"), trade.imported, tableButton("imports"))}</div>`,
     `<div class="columns">${renderGoods(t("Most valuable goods made"), Accounts.getOutput(stateId), tableButton("made"))}${renderPartners(trade.partners)}</div>`
@@ -187,7 +189,17 @@ function renderStateCards(
   return `<div class="cards">
     ${card(t("Economy"), economyType(accounts, world), economyNotes(stateId, accounts, world), t("Economy type: the sector the state leans on"))}
     ${card(t("Population"), si(population.total), [populationRank, t("Rural: {{rural}}, urban: {{urban}}", { rural, urban })], t("Population: rural and urban people"))}
-    ${card(t("Inequality"), String(rn(gini(accounts.burgWealth), 2)), [stateRank(stateId, id => gini(accountsOf(id)?.burgWealth ?? []), true), `${t("World")}: ${rn(gini(world.burgWealth), 2)}`], t("Inequality: Gini of burg wealth, 0 is equal"))}
+    ${card(
+      t("Inequality"),
+      String(rn(accounts.strata?.gini ?? gini(accounts.burgWealth), 2)),
+      [
+        stateRank(stateId, id => accountsOf(id)?.strata?.gini ?? gini(accountsOf(id)?.burgWealth ?? []), true),
+        accounts.strata
+          ? `${t("Elite : Peasant")}: ${rn(accounts.strata.eliteToPeasantRatio, 1)}x · ${t("World")}: ${rn(world.strata?.gini ?? gini(world.burgWealth), 2)}`
+          : `${t("World")}: ${rn(gini(world.burgWealth), 2)}`
+      ],
+      t("Inequality: 4-class analytical Gini across social strata and wealth, 0 is equal")
+    )}
     ${card(t("Trade balance"), `<span class="${tone(balance)}">${formatPrice(balance)}</span>`, [`${t("Exports")}: ${formatPrice(exports)}`, `${t("Imports")}: ${formatPrice(imports)}`], t("Trade balance: exports less imports, at market prices"))}
     ${treasuryCard}
     ${card(t("Prosperity"), prosperityPercent(accounts.prosperity), [stateRank(stateId, id => accountsOf(id)?.prosperity ?? 0), `${t("World")}: ${prosperityText(world.prosperity)}`], EconomyTerms.prosperity())}
@@ -269,6 +281,7 @@ function renderProvince(provinceId: number): string {
     renderProvinceCards(provinceId, accounts, state),
     renderSectors(accounts, state, t("State")),
     renderLiving(accounts),
+    accounts.strata ? renderStrata(accounts) : "",
     `<div class="columns">${renderProvinceTaxes(provinceId, accounts)}${renderGoods(t("Most valuable goods made"), accounts.output)}</div>`
   ].join("");
 }
@@ -547,6 +560,33 @@ function gini(values: number[]): number {
   if (!total || sorted.length < 2) return 0;
   const weighted = sorted.reduce((sum, value, index) => sum + (2 * (index + 1) - sorted.length - 1) * value, 0);
   return weighted / (sorted.length * total);
+}
+
+function renderStrata(accounts: Pick<StateAccounts, "strata">): string {
+  const strata = accounts.strata;
+  if (!strata) return "";
+  const labels = {
+    peasants: t("Rural Peasantry"),
+    artisans: t("Urban Artisans"),
+    merchants: t("Merchants"),
+    elites: t("Elites & Officials")
+  } as const;
+  const totalIncome = Math.max(
+    1,
+    Object.values(strata.strata).reduce((sum, s) => sum + s.income, 0)
+  );
+  const rows = (Object.keys(labels) as (keyof typeof labels)[])
+    .map(id => {
+      const s = strata.strata[id];
+      const share = rn((s.income / totalIncome) * 100, 1);
+      const headcount = SocialStrata.getStratumHeadcount(id, s);
+      return `<div class="row" data-tip="${t("Population: {{people}}, Daily wage: {{wage}}, Food burden: {{burden}}%", { people: si(headcount), wage: formatPrice(s.wage), burden: rn(s.foodBurden * 100) })}"><span class="name">${labels[id]}</span><div class="bar"><div style="width: ${Math.min(100, share)}%; background: #4a7ac0"></div></div><span class="right">${share}% (${formatPrice(s.income)})</span></div>`;
+    })
+    .join("");
+  return `<div class="section">
+    <h4><span>${t("Social Strata & Affordability")}</span><span class="muted">${t("Staple affordability")}: ${rn(strata.stapleAffordability * 100)}% · ${t("Banking liquidity")}: ${formatPrice(strata.bankingLiquidity)}</span></h4>
+    ${rows}
+  </div>`;
 }
 
 export const EconomyOverview = { open };
