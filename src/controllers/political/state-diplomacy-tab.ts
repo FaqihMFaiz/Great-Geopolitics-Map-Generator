@@ -1,6 +1,14 @@
-import { RELATIONS, TREATY_CATALOG, TREATY_KINDS } from "@/data/diplomacy";
+import {
+  POWER_BLOC_CATALOG,
+  POWER_BLOC_KINDS,
+  RELATIONS,
+  SUBJECT_TIER_IDS,
+  SUBJECT_TIERS,
+  TREATY_CATALOG,
+  TREATY_KINDS
+} from "@/data/diplomacy";
 import { Diplomacy } from "@/model/political/diplomacy";
-import type { TreatyKind } from "@/types/diplomacy";
+import type { PowerBlocKind, TreatyKind } from "@/types/diplomacy";
 import { t } from "@/utils/i18n";
 import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
@@ -10,6 +18,7 @@ export type DiplomacyTabDeps = {
   activeRelationFilter: string;
   draftTargetId: number;
   draftTreatyKind: TreatyKind;
+  draftBlocKind: PowerBlocKind;
   relationPriority: Record<string, number>;
   relationBadgeStyles: Record<string, { bg: string; color: string; border: string }>;
   kinshipLabel: (kinship: -1 | 0 | 1 | 2) => string;
@@ -38,6 +47,11 @@ function formatMonthsRemaining(months: number | null): string {
 function getStateDisplayName(stateId: number): string {
   const s = typeof pack !== "undefined" ? pack.states?.[stateId] : undefined;
   return s?.fullName || s?.name || `${t("State")} ${stateId}`;
+}
+
+function getStateColor(stateId: number): string {
+  const s = typeof pack !== "undefined" ? pack.states?.[stateId] : undefined;
+  return s?.color || "#999";
 }
 
 function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
@@ -81,6 +95,14 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
         ? `<span class="so-badge accent">${t("Will Accept")} (${formatSignedScore(evalRes.acceptanceScore)})</span>`
         : `<span class="so-badge warn">${t("Declined")} (${formatSignedScore(evalRes.acceptanceScore)})</span>`;
 
+  const partnerIsSubject = Boolean(Diplomacy.getOverlordId(targetId));
+  const partnerOverlordId = Diplomacy.getOverlordId(targetId);
+  const alreadySub = partnerOverlordId === d.stateId;
+  const claimCheck = Diplomacy.canClaimSuccession(d.stateId, targetId);
+  const partnerInfamy = pack.states?.[targetId]?.diplomacyMeta?.infamy ?? 0;
+  const coalitionEligible = editMode === "sandbox" || partnerInfamy >= 45;
+  const supportIndepDisabled = !partnerIsSubject || alreadySub || partnerOverlordId === d.stateId;
+
   return /* html */ `
     <div class="so-section so-dip-desk">
       <div class="so-section-head">
@@ -105,6 +127,220 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
         </div>
       </div>
       <div class="so-pol-delta-row">${reasonsHtml}</div>
+      <div class="so-pol-preview-actions">
+        <button type="button" class="so-mini-btn" data-action="subjugatePartner" data-target-id="${targetId}"${alreadySub ? " disabled" : ""} data-tip="${t("Make target realm a Vassal (governed by Simulation acceptance or Sandbox decree)")}">${alreadySub ? t("Already Subject") : t("Subjugate")}</button>
+        <button type="button" class="so-mini-btn" data-action="claimThrone" data-target-id="${targetId}"${claimCheck.allowed ? "" : " disabled"} data-tip="${escapeHtml(claimCheck.reason || t("Press a dynastic claim on the target throne (+8 Infamy)"))}">${t("Claim Throne")}</button>
+        ${
+          partnerIsSubject && !alreadySub
+            ? `<button type="button" class="so-mini-btn" data-action="supportIndependence" data-target-id="${targetId}"${supportIndepDisabled ? " disabled" : ""} data-tip="${t("Back this subject's independence (+15 Liberty Desire)")}">${t("Support Independence")}</button>`
+            : ""
+        }
+        ${
+          coalitionEligible
+            ? `<button type="button" class="so-mini-btn" data-action="joinCoalition" data-target-id="${targetId}" data-tip="${t("Form or join an Anti-Hegemonic Coalition against this realm")}">${t("Coalition")}</button>`
+            : ""
+        }
+      </div>
+    </div>`;
+}
+
+function renderPowerBlocSection(d: StateDossier, deps: DiplomacyTabDeps): string {
+  const snap = d.diplomacy.snapshot;
+  const activeBloc = snap.bloc;
+  const worldBlocs = Diplomacy.getPowerBlocs();
+  const editMode = Diplomacy.getEditMode();
+
+  const coalitionAlert = snap.coalitionsAgainstMe.length
+    ? `<div class="so-pol-alert crisis">${t(
+        "Anti-Hegemonic Coalition Alert: {{count}} coalition(s) mobilized against our realm ({{members}})",
+        {
+          count: snap.coalitionsAgainstMe.length,
+          members: snap.coalitionsAgainstMe
+            .flatMap(c => c.memberIds)
+            .map(getStateDisplayName)
+            .slice(0, 6)
+            .join(", ")
+        }
+      )}</div>`
+    : "";
+
+  let blocBody = "";
+  if (activeBloc) {
+    const def = POWER_BLOC_CATALOG[activeBloc.kind];
+    const isLeader = activeBloc.leaderId === d.stateId;
+    const memberLinks = activeBloc.memberIds
+      .map(
+        mId =>
+          `<button type="button" class="so-pill so-link-btn" data-action="inspectState" data-id="${mId}"><span class="so-swatch" style="background:${escapeHtml(getStateColor(mId))}"></span>${escapeHtml(getStateDisplayName(mId))}${mId === activeBloc.leaderId ? ` ★` : ""}</button>`
+      )
+      .join(" ");
+
+    blocBody = /* html */ `
+      <div class="so-kv">
+        <span>
+          <span class="so-rel-badge" style="background:${def.badgeColor};color:#fff;border-color:${def.badgeColor}">${escapeHtml(def.label)}</span>
+          <b>${escapeHtml(activeBloc.name)}</b>
+          · ${t("Cohesion")}: <b>${activeBloc.cohesion}%</b>
+          ${activeBloc.targetStateId ? ` · ${t("Target")}: <b>${escapeHtml(getStateDisplayName(activeBloc.targetStateId))}</b>` : ""}
+        </span>
+        <span class="so-export-group">
+          <button type="button" class="so-mini-btn" data-action="leavePowerBloc">${t("Leave Bloc")}</button>
+          ${isLeader || editMode === "sandbox" ? `<button type="button" class="so-mini-btn" data-action="dissolvePowerBloc" data-bloc-id="${escapeHtml(activeBloc.id)}">${t("Dissolve")}</button>` : ""}
+        </span>
+      </div>
+      <div class="so-tags">${memberLinks}</div>`;
+  } else {
+    const canFound = snap.isGreatPower || editMode === "sandbox";
+    const kindOptions = POWER_BLOC_KINDS.filter(k => k !== "coalition")
+      .map(
+        k =>
+          `<option value="${k}"${k === deps.draftBlocKind ? " selected" : ""}>${escapeHtml(POWER_BLOC_CATALOG[k].label)}</option>`
+      )
+      .join("");
+    const joinableHtml = worldBlocs.length
+      ? `<div class="so-tags">
+          <span class="so-muted">${t("Join Existing Bloc")}:</span>
+          ${worldBlocs
+            .filter(b => b.kind !== "coalition" || b.targetStateId !== d.stateId)
+            .slice(0, 6)
+            .map(
+              b =>
+                `<button type="button" class="so-mini-btn" data-action="joinPowerBloc" data-bloc-id="${escapeHtml(b.id)}">${escapeHtml(b.name)} (${b.memberIds.length})</button>`
+            )
+            .join(" ")}
+        </div>`
+      : "";
+
+    blocBody = /* html */ `
+      <div class="so-dip-controls">
+        <label class="so-pol-pillar">
+          <span>${t("Bloc Name")}</span>
+          <input type="text" data-bloc-name placeholder="${escapeHtml(`${d.state.name} ${POWER_BLOC_CATALOG[deps.draftBlocKind].suffix}`)}" />
+        </label>
+        <label class="so-pol-pillar">
+          <span>${t("Bloc Doctrine")}</span>
+          <select data-diplomacy-bloc-kind>${kindOptions}</select>
+        </label>
+        <div class="so-dip-submit">
+          <button type="button" class="so-btn primary" data-action="createPowerBloc"${canFound ? "" : " disabled"} data-tip="${canFound ? t("Found a new multilateral Power Bloc") : t("Requires Great Power status in Simulation Mode (or Instant Sandbox)")}">${t("Found Bloc")}</button>
+        </div>
+      </div>
+      ${joinableHtml}`;
+  }
+
+  return /* html */ `
+    <div class="so-section">
+      <div class="so-section-head">
+        <h4>${t("Power Blocs & Anti-Hegemonic Coalitions")}</h4>
+        <span class="so-count">${activeBloc ? escapeHtml(activeBloc.name) : t("Non-Aligned")}</span>
+      </div>
+      ${coalitionAlert}
+      ${blocBody}
+    </div>`;
+}
+
+function renderSubjectsAndClaimsSection(d: StateDossier): string {
+  const snap = d.diplomacy.snapshot;
+  const hasAny =
+    snap.overlordId !== null ||
+    snap.subjects.length > 0 ||
+    snap.claimedTargets.length > 0 ||
+    snap.claimantsOnMe.length > 0;
+  if (!hasAny) return "";
+
+  let overlordHtml = "";
+  if (snap.overlordId && snap.subjectTier && snap.libertyDesire) {
+    const def = SUBJECT_TIERS[snap.subjectTier];
+    const lib = snap.libertyDesire;
+    const tipText = lib.drivers.map(dr => `${dr.label}: ${formatSignedScore(dr.value)}`).join(" · ");
+    const supportersHtml = (d.state.diplomacyMeta?.independenceSupporters ?? [])
+      .filter(id => Boolean(pack.states?.[id] && !pack.states[id].removed))
+      .map(id => `<span class="so-badge accent">${escapeHtml(getStateDisplayName(id))}</span>`)
+      .join(" ");
+
+    overlordHtml = /* html */ `
+      <div class="so-kv">
+        <span>
+          ${t("Overlord")}: <button type="button" class="so-link-btn" data-action="inspectState" data-id="${snap.overlordId}"><b>${escapeHtml(getStateDisplayName(snap.overlordId))}</b></button>
+          · <span class="so-badge accent">${escapeHtml(def.label)}</span>
+          · ${t("Tribute")}: <b>${rn((d.state.diplomacyMeta?.tributeRate ?? def.tributeShare) * 100)}%</b>
+        </span>
+        <span class="so-export-group">
+          <span class="so-badge ${lib.rebellious ? "warn" : ""}" data-tip="${escapeHtml(tipText)}">${t("Liberty Desire")}: ${lib.total}%</span>
+          <button type="button" class="so-mini-btn" data-action="declareIndependence" data-id="${snap.overlordId}">${t("Declare Independence")}</button>
+        </span>
+      </div>
+      ${supportersHtml ? `<div class="so-tags"><span class="so-muted">${t("Independence Supporters")}:</span> ${supportersHtml}</div>` : ""}`;
+  }
+
+  let subjectsTableHtml = "";
+  if (snap.subjects.length) {
+    const rows = snap.subjects
+      .map(sub => {
+        const tierSelect = SUBJECT_TIER_IDS.map(
+          tid =>
+            `<option value="${tid}"${tid === sub.tier ? " selected" : ""}>${escapeHtml(SUBJECT_TIERS[tid].label)}</option>`
+        ).join("");
+        const supportersText = sub.supporters.length ? sub.supporters.map(getStateDisplayName).join(", ") : "—";
+        return `<tr>
+          <td><button type="button" class="so-link-btn" data-action="inspectState" data-id="${sub.stateId}">${escapeHtml(sub.name)}</button></td>
+          <td><select class="so-pol-cabinet-select" data-subject-tier data-subject-id="${sub.stateId}">${tierSelect}</select></td>
+          <td class="right"><span class="so-badge ${sub.rebellious ? "warn" : ""}">${sub.libertyDesire}%</span></td>
+          <td class="right">${rn(sub.tributeShare * 100)}%</td>
+          <td>${escapeHtml(supportersText)}</td>
+          <td class="right"><button type="button" class="so-mini-btn" data-action="releaseSubject" data-id="${sub.stateId}">${t("Release")}</button></td>
+        </tr>`;
+      })
+      .join("");
+
+    subjectsTableHtml = /* html */ `
+      <div class="so-table-wrap">
+        <table class="so-table">
+          <thead><tr>
+            <th>${t("Subject Realm")}</th>
+            <th>${t("Subject Tier")}</th>
+            <th class="right">${t("Liberty Desire")}</th>
+            <th class="right">${t("Tribute")}</th>
+            <th>${t("Supporters")}</th>
+            <th class="right">${t("Action")}</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+
+  const claimsHtml =
+    snap.claimedTargets.length || snap.claimantsOnMe.length
+      ? `<div class="so-tags">
+          ${
+            snap.claimedTargets.length
+              ? `<span class="so-muted">${t("Claimed Thrones")}:</span> ${snap.claimedTargets
+                  .map(
+                    id =>
+                      `<button type="button" class="so-pill so-link-btn" data-action="inspectState" data-id="${id}">${escapeHtml(getStateDisplayName(id))}</button>`
+                  )
+                  .join(" ")}`
+              : ""
+          }
+          ${
+            snap.claimantsOnMe.length
+              ? `<span class="so-muted">${t("Foreign Claimants")}:</span> ${snap.claimantsOnMe
+                  .map(id => `<span class="so-badge warn">${escapeHtml(getStateDisplayName(id))}</span>`)
+                  .join(" ")}`
+              : ""
+          }
+        </div>`
+      : "";
+
+  return /* html */ `
+    <div class="so-section">
+      <div class="so-section-head">
+        <h4>${t("Subjects, Overlordship & Dynastic Claims")}</h4>
+        <span class="so-count">${snap.subjects.length} ${t("subjects")}</span>
+      </div>
+      ${overlordHtml}
+      ${subjectsTableHtml}
+      ${claimsHtml}
     </div>`;
 }
 
@@ -228,16 +464,30 @@ export function renderDiplomacyTabContent(d: StateDossier, deps: DiplomacyTabDep
 
   const gpLabel = snap.greatPowerRank ? `#${snap.greatPowerRank}` : "—";
   const gpBadge = snap.isGreatPower ? `<span class="so-badge accent">${t("Great Power")}</span>` : "";
+  const blocVal = snap.bloc ? escapeHtml(POWER_BLOC_CATALOG[snap.bloc.kind].shortLabel) : t("Independent");
+  const blocNote = snap.bloc
+    ? `${escapeHtml(snap.bloc.name)} · ${snap.diplomaticSlotsUsed}/${snap.diplomaticSlotsMax} ${t("slots")}`
+    : `${snap.diplomaticSlotsUsed}/${snap.diplomaticSlotsMax} ${t("slots")} · ${snap.activeTreaties.length} ${t("treaties")}`;
+  const subjectVal = snap.overlordId
+    ? escapeHtml(SUBJECT_TIERS[snap.subjectTier ?? "vassal"].shortLabel)
+    : `${snap.subjects.length}`;
+  const subjectNote = snap.overlordId ? `${t("Liberty")}: ${snap.libertyDesire?.total ?? 0}%` : t("Active subjects");
+  const threatBadge =
+    snap.infamy >= 45 || snap.coalitionsAgainstMe.length > 0
+      ? ` <span class="so-badge warn">${t("Coalition Risk")}</span>`
+      : "";
 
   return /* html */ `
-    <div class="so-grid">
-      <div class="so-card"><div class="so-card-label">${t("Great Power Rank")}</div><div class="so-card-val">${gpLabel} ${gpBadge}</div><div class="so-card-sub">${t("Power Score")}: ${rn(snap.greatPowerScore, 1)}/100</div></div>
-      <div class="so-card"><div class="so-card-label">${t("Diplomatic Slots")}</div><div class="so-card-val">${snap.diplomaticSlotsUsed} / ${snap.diplomaticSlotsMax}</div><div class="so-card-sub">${snap.activeTreaties.length} ${t("active treaties")}</div></div>
-      <div class="so-card"><div class="so-card-label">${t("Infamy & Aggression")}</div><div class="so-card-val">${rn(snap.infamy, 1)}</div><div class="so-card-sub">${t("Decays during peace")}</div></div>
-      <div class="so-card"><div class="so-card-label">${t("War Exhaustion")}</div><div class="so-card-val">${rn(snap.warExhaustion, 1)}%</div><div class="so-card-sub">${t("Rises in active wars")}</div></div>
+    <div class="so-cards">
+      <div class="so-card"><div class="so-card-label">${t("Great Power Rank")}</div><div class="so-card-value">${gpLabel} ${gpBadge}</div><div class="so-card-note">${t("Power Score")}: ${rn(snap.greatPowerScore, 1)}/100</div></div>
+      <div class="so-card"><div class="so-card-label">${t("Power Bloc & Slots")}</div><div class="so-card-value">${blocVal}</div><div class="so-card-note">${blocNote}</div></div>
+      <div class="so-card"><div class="so-card-label">${snap.overlordId ? t("Subject Status") : t("Subjects")}</div><div class="so-card-value">${subjectVal}</div><div class="so-card-note">${subjectNote}</div></div>
+      <div class="so-card"><div class="so-card-label">${t("Infamy & Exhaustion")}</div><div class="so-card-value">${rn(snap.infamy, 1)}${threatBadge}</div><div class="so-card-note">${t("War Exhaustion")}: ${rn(snap.warExhaustion, 1)}%</div></div>
     </div>
 
     ${renderActionDesk(d, deps)}
+    ${renderPowerBlocSection(d, deps)}
+    ${renderSubjectsAndClaimsSection(d)}
     ${renderActiveTreatiesSection(d, formatPrice)}
 
     <div class="so-rel-bar">${pillsHtml}</div>

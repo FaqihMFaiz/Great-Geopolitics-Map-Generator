@@ -1156,4 +1156,36 @@ describe("StateOverview", () => {
     expect(pack.provinces[1].industrialTier).toBe(1);
     expect(body.textContent).toContain("Lv.1");
   });
+
+  it("renders v0.4.1 horizontal .so-cards, Power Bloc founding, Subject management, and exports", () => {
+    StateOverview.open(1, "diplomacy");
+    const body = document.getElementById("stateOverviewBody")!;
+    expect(body.querySelector(".so-cards")).not.toBeNull();
+    expect(body.textContent).toContain("Power Blocs & Anti-Hegemonic Coalitions");
+
+    // Switch to Sandbox and found a Power Bloc
+    body.querySelector<HTMLElement>('[data-action="setDiplomacyEditMode"][data-mode="sandbox"]')!.click();
+    const blocInput = body.querySelector<HTMLInputElement>("input[data-bloc-name]")!;
+    blocInput.value = "Grand Concordat";
+    body.querySelector<HTMLElement>('[data-action="createPowerBloc"]')!.click();
+    expect(body.textContent).toContain("Grand Concordat");
+
+    // Subjugate partner and verify Subjects table + tier revision + export
+    body.querySelector<HTMLElement>('[data-action="subjugatePartner"]')!.click();
+    expect(body.textContent).toContain("Subjects, Overlordship & Dynastic Claims");
+    const tierSel = body.querySelector<HTMLSelectElement>("select[data-subject-tier]")!;
+    tierSel.value = "march";
+    tierSel.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[2].diplomacyMeta?.subjectTier).toBe("march");
+
+    csvDownloadMock.mockClear();
+    pdfDownloadMock.mockClear();
+    document.querySelector<HTMLElement>('[data-action="exportTabCsv"]')!.click();
+    expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[1])).toContain("Subject Tier");
+    document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
+    expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Subjects & Vassals");
+
+    body.querySelector<HTMLElement>('[data-action="dissolvePowerBloc"]')!.click();
+    expect(pack.states[0].worldDiplomacy?.blocs).toHaveLength(0);
+  });
 });

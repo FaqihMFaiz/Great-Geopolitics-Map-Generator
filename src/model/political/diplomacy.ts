@@ -1,4 +1,4 @@
-import { getInverseRelation, RELATIONS, TREATY_CATALOG } from "@/data/diplomacy";
+import { getInverseRelation, POWER_BLOC_CATALOG, RELATIONS, SUBJECT_TIERS, TREATY_CATALOG } from "@/data/diplomacy";
 import { synthesizeRegime } from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
@@ -12,9 +12,14 @@ import type {
   DiplomacyLogEntry,
   DiplomaticTreaty,
   GreatPowerEntry,
+  LibertyDesireBreakdown,
   OpinionDriver,
+  PowerBloc,
+  PowerBlocKind,
   StateDiplomacyMeta,
   StateDiplomacySnapshot,
+  SubjectSummary,
+  SubjectTier,
   TreatyKind,
   TreatyProposalEvaluation,
   WorldDiplomacyRoot
@@ -25,6 +30,8 @@ import type { State } from "./states-generator";
 
 const MAX_LOG_ENTRIES = 120;
 const BASE_DIPLO_SLOTS = 4;
+const COALITION_INFAMY_THRESHOLD = 45;
+const COALITION_DISBAND_INFAMY = 25;
 
 const isLivingState = (s?: State): s is State => Boolean(s?.i && !s.removed);
 const isRuledState = (s?: State): s is State => isLivingState(s) && s.form !== "Anarchy";
@@ -33,6 +40,13 @@ function sumMilitaryTroops(state: State): number {
   let total = 0;
   for (const reg of state.military ?? []) total += reg.a || 0;
   return total;
+}
+
+function normalizeSubjectTier(tier: string | undefined): SubjectTier | undefined {
+  if (!tier) return undefined;
+  if (tier === "autonomous_vassal" || tier === "crown_vassal") return "vassal";
+  if (tier in SUBJECT_TIERS) return tier as SubjectTier;
+  return "vassal";
 }
 
 function deriveAiPersonality(state: State): AiPersonalityId {
@@ -104,30 +118,36 @@ class DiplomacyModule {
       return {
         editMode: "simulation",
         treaties: [],
+        blocs: [],
         log: [],
         allowAiWars: true,
         allowBorderChanges: true,
         cycle: 0,
-        nextTreatySeq: 1
+        nextTreatySeq: 1,
+        nextBlocSeq: 1
       };
     }
     neutral.worldDiplomacy ??= {
       editMode: "simulation",
       treaties: [],
+      blocs: [],
       log: [],
       allowAiWars: true,
       allowBorderChanges: true,
       cycle: 0,
-      nextTreatySeq: 1
+      nextTreatySeq: 1,
+      nextBlocSeq: 1
     };
     const root = neutral.worldDiplomacy;
     root.editMode ||= "simulation";
     root.treaties ??= [];
+    root.blocs ??= [];
     root.log ??= [];
     root.allowAiWars ??= true;
     root.allowBorderChanges ??= true;
     root.cycle ??= 0;
     root.nextTreatySeq ??= 1;
+    root.nextBlocSeq ??= 1;
     return root;
   }
 
@@ -171,16 +191,76 @@ class DiplomacyModule {
     state.diplomacyMeta.infamy ??= 0;
     state.diplomacyMeta.warExhaustion ??= 0;
     state.diplomacyMeta.aiPersonality ??= deriveAiPersonality(state);
+    if (state.diplomacyMeta.subjectTier) {
+      state.diplomacyMeta.subjectTier = normalizeSubjectTier(state.diplomacyMeta.subjectTier);
+    }
     return state.diplomacyMeta;
   }
 
   backfillDefaults(): void {
-    this.ensureRoot();
+    const root = this.ensureRoot();
     for (const s of pack.states ?? []) {
       if (!isLivingState(s)) continue;
-      this.ensureStateMeta(s.i);
+      const meta = this.ensureStateMeta(s.i);
+      const overlordId = this.getOverlordId(s.i);
+      if (overlordId) {
+        const overlord = pack.states[overlordId];
+        const sameDynasty =
+          s.form === "Monarchy" &&
+          overlord?.form === "Monarchy" &&
+          Boolean(s.politics?.ruler?.dynasty && s.politics.ruler.dynasty === overlord.politics?.ruler?.dynasty);
+        meta.subjectTier ??= sameDynasty ? "personal_union" : "vassal";
+        meta.tributeRate ??= SUBJECT_TIERS[meta.subjectTier].tributeShare;
+        meta.subjectAutonomy ??= SUBJECT_TIERS[meta.subjectTier].autonomyDefault;
+      }
+    }
+
+    if (root.blocs.length === 0 && root.nextBlocSeq === 1) {
+      this.seedInitialBlocs();
     }
     this._mutationSeq++;
+  }
+
+  private seedInitialBlocs(): void {
+    const root = this.ensureRoot();
+    const gps = this.getGreatPowerRankings().filter(g => g.isGreatPower);
+    for (const gp of gps) {
+      const leader = pack.states?.[gp.stateId];
+      if (!isRuledState(leader)) continue;
+      if (leader.diplomacyMeta?.blocId) continue;
+
+      const alliesAndSubjects = (pack.states ?? []).filter(other => {
+        if (!isRuledState(other) || other.i === leader.i) return false;
+        if (other.diplomacyMeta?.blocId) return false;
+        const rel = leader.diplomacy?.[other.i];
+        return rel === "Ally" || rel === "Vassal";
+      });
+      if (alliesAndSubjects.length < 2) continue;
+
+      const fam = leader.politics?.constitution ? synthesizeRegime(leader.politics.constitution).family : "monarchy";
+      const kind: PowerBlocKind = alliesAndSubjects.some(s => leader.diplomacy?.[s.i] === "Vassal")
+        ? "hegemonic_sphere"
+        : fam === "republic"
+          ? "trade_confederation"
+          : "defensive_league";
+      const suffix = POWER_BLOC_CATALOG[kind].suffix;
+      const blocId = `bloc-${root.nextBlocSeq++}`;
+      const memberIds = [leader.i, ...alliesAndSubjects.slice(0, 4).map(s => s.i)];
+      const bloc: PowerBloc = {
+        id: blocId,
+        name: `${leader.name} ${suffix}`,
+        kind,
+        leaderId: leader.i,
+        memberIds,
+        createdCycle: root.cycle,
+        cohesion: 75,
+        color: leader.color
+      };
+      root.blocs.push(bloc);
+      for (const mId of memberIds) {
+        this.ensureStateMeta(mId).blocId = blocId;
+      }
+    }
   }
 
   private getStateDominantReligions(): Map<number, number> {
@@ -234,7 +314,7 @@ class DiplomacyModule {
       if (tr.fromStateId !== state.i && tr.toStateId !== state.i) continue;
       if (tr.kind === "offensive_alliance" || tr.kind === "defensive_pact" || tr.kind === "guarantee") {
         score += 10;
-      } else if (tr.kind === "non_aggression") {
+      } else if (tr.kind === "non_aggression" || tr.kind === "royal_marriage") {
         score += 4;
       }
     }
@@ -357,6 +437,559 @@ class DiplomacyModule {
     return { used: rn(used, 1), max };
   }
 
+  // --- 5-Tier Subjects & Liberty Desire ---
+
+  getOverlordId(subjectId: number): number | null {
+    const subject = pack.states?.[subjectId];
+    if (!isLivingState(subject)) return null;
+    for (const other of pack.states ?? []) {
+      if (!isLivingState(other) || other.i === subjectId) continue;
+      if (subject.diplomacy?.[other.i] === "Suzerain") return other.i;
+    }
+    return null;
+  }
+
+  getSubjectIds(overlordId: number): number[] {
+    const overlord = pack.states?.[overlordId];
+    if (!isLivingState(overlord)) return [];
+    const ids: number[] = [];
+    for (const other of pack.states ?? []) {
+      if (!isLivingState(other) || other.i === overlordId) continue;
+      if (overlord.diplomacy?.[other.i] === "Vassal" || other.diplomacy?.[overlordId] === "Suzerain") {
+        ids.push(other.i);
+      }
+    }
+    return ids;
+  }
+
+  getSubjectTier(subjectId: number): SubjectTier | null {
+    if (!this.getOverlordId(subjectId)) return null;
+    const raw = pack.states?.[subjectId]?.diplomacyMeta?.subjectTier;
+    return normalizeSubjectTier(raw) ?? "vassal";
+  }
+
+  getLibertyDesire(subjectId: number): LibertyDesireBreakdown | null {
+    const overlordId = this.getOverlordId(subjectId);
+    const subject = pack.states?.[subjectId];
+    const overlord = overlordId ? pack.states?.[overlordId] : undefined;
+    if (!overlordId || !isLivingState(subject) || !isLivingState(overlord)) return null;
+
+    const tier = this.getSubjectTier(subjectId) ?? "vassal";
+    const def = SUBJECT_TIERS[tier];
+    const drivers: OpinionDriver[] = [{ key: "tier_base", label: def.label, value: def.libertyBase }];
+
+    const subjAcct = typeof Accounts?.ofState === "function" ? Accounts.ofState(subjectId) : undefined;
+    const overAcct = typeof Accounts?.ofState === "function" ? Accounts.ofState(overlordId) : undefined;
+    const subjPower =
+      (subjAcct?.product ?? (subject.rural ?? 0) + (subject.urban ?? 0)) + sumMilitaryTroops(subject) * 20;
+    const overPower = Math.max(
+      1,
+      (overAcct?.product ?? (overlord.rural ?? 0) + (overlord.urban ?? 0)) + sumMilitaryTroops(overlord) * 20
+    );
+    const powerRatio = subjPower / overPower;
+    if (powerRatio >= 0.35) {
+      drivers.push({
+        key: "relative_power",
+        label: t("Relative Strength"),
+        value: Math.min(40, Math.round(powerRatio * 45))
+      });
+    } else if (powerRatio < 0.15) {
+      drivers.push({ key: "relative_power", label: t("Overlord Dominance"), value: -8 });
+    }
+
+    const tribute = subject.diplomacyMeta?.tributeRate ?? def.tributeShare;
+    if (tribute > 0) {
+      drivers.push({ key: "tribute", label: t("Tribute Burden"), value: Math.round(tribute * 100) });
+    }
+
+    const overInfamy = Math.round(overlord.diplomacyMeta?.infamy ?? 0);
+    if (overInfamy > 0) {
+      drivers.push({
+        key: "overlord_infamy",
+        label: t("Overlord Infamy"),
+        value: Math.min(25, Math.round(overInfamy * 0.35))
+      });
+    }
+
+    if (overlord.politics?.activeCrisis || overlord.politics?.successionCrisis?.active) {
+      drivers.push({ key: "overlord_crisis", label: t("Overlord Turmoil"), value: 12 });
+    }
+
+    if (subject.culture && overlord.culture && typeof Cultures?.getKinship === "function") {
+      if (Cultures.getKinship(overlord.culture, subject.culture) === -1) {
+        drivers.push({ key: "foreign_culture", label: t("Foreign Rule"), value: 6 });
+      }
+    }
+
+    const relMap = this.getStateDominantReligions();
+    const rSub = relMap.get(subjectId);
+    const rOver = relMap.get(overlordId);
+    if (rSub && rOver && rSub !== rOver) {
+      drivers.push({ key: "religion", label: t("Religious Divide"), value: 6 });
+    }
+
+    const supporters = (subject.diplomacyMeta?.independenceSupporters ?? []).filter(id =>
+      isLivingState(pack.states?.[id])
+    );
+    if (supporters.length > 0) {
+      drivers.push({
+        key: "supporters",
+        label: t("Independence Supporters"),
+        value: Math.min(35, supporters.length * 15)
+      });
+    }
+
+    const op = this.getBilateralOpinion(subjectId, overlordId).total;
+    const opFactor = minmax(Math.round(-op * 0.25), -20, 25);
+    if (opFactor !== 0) {
+      drivers.push({ key: "opinion", label: t("Subject Opinion"), value: opFactor });
+    }
+
+    const total = minmax(
+      drivers.reduce((acc, d) => acc + d.value, 0),
+      0,
+      100
+    );
+    return { subjectId, overlordId, tier, total, rebellious: total >= 65, drivers };
+  }
+
+  setSubjectRelation(
+    overlordId: number,
+    subjectId: number,
+    tier: SubjectTier,
+    opts?: { force?: boolean }
+  ): { ok: boolean; reason?: string } {
+    const overlord = pack.states?.[overlordId];
+    const subject = pack.states?.[subjectId];
+    if (!isRuledState(overlord) || !isRuledState(subject) || overlordId === subjectId) {
+      return { ok: false, reason: t("Subject relationships require two distinct ruled states.") };
+    }
+    if (this.getOverlordId(overlordId) === subjectId) {
+      return { ok: false, reason: t("Cannot subjugate your own overlord.") };
+    }
+
+    const existingOverlord = this.getOverlordId(subjectId);
+    const isTierChange = existingOverlord === overlordId;
+    const mode = this.getEditMode();
+
+    if (mode === "simulation" && !opts?.force) {
+      if (isTierChange) {
+        const lib = this.getLibertyDesire(subjectId);
+        if (lib?.rebellious) {
+          return { ok: false, reason: t("Rebellious subject refuses tier revision (Liberty Desire >= 65%).") };
+        }
+      } else {
+        this.getGreatPowerRankings();
+        const overGp = this._gpCache?.byState.get(overlordId)?.compositeScore ?? 20;
+        const subjGp = this._gpCache?.byState.get(subjectId)?.compositeScore ?? 20;
+        const opinion = this.getBilateralOpinion(subjectId, overlordId).total;
+        if (overGp < subjGp * 1.35 || opinion < 10) {
+          return { ok: false, reason: t("Target realm rejected vassalization offer.") };
+        }
+      }
+    }
+
+    const root = this.ensureRoot();
+    if (existingOverlord && existingOverlord !== overlordId) {
+      const oldOverlord = pack.states?.[existingOverlord];
+      if (oldOverlord?.diplomacy) oldOverlord.diplomacy[subjectId] = "Neutral";
+    }
+
+    overlord.diplomacy ??= [];
+    subject.diplomacy ??= [];
+    overlord.diplomacy[subjectId] = "Vassal";
+    subject.diplomacy[overlordId] = "Suzerain";
+
+    const def = SUBJECT_TIERS[tier];
+    const subjMeta = this.ensureStateMeta(subjectId);
+    subjMeta.subjectTier = tier;
+    subjMeta.tributeRate = def.tributeShare;
+    subjMeta.subjectAutonomy = def.autonomyDefault;
+
+    if (def.autoPreferentialTrade && typeof TradeDiplomacy?.setTradePact === "function") {
+      try {
+        const cur = TradeDiplomacy.getTradePact(overlordId, subjectId);
+        if (!cur) TradeDiplomacy.setTradePact(overlordId, subjectId, "preferential");
+      } catch {
+        // ignore if trade fixture omits fields
+      }
+    }
+
+    if (tier === "personal_union" && overlord.politics?.ruler?.dynasty && subject.politics?.ruler) {
+      subject.politics.ruler.dynasty = overlord.politics.ruler.dynasty;
+    }
+
+    if (!isTierChange && mode === "simulation") {
+      const overMeta = this.ensureStateMeta(overlordId);
+      overMeta.infamy = minmax(rn(overMeta.infamy + 8, 1), 0, 100);
+    }
+
+    this.appendLog({
+      cycle: root.cycle,
+      kind: isTierChange
+        ? "subject_tier_changed"
+        : tier === "personal_union"
+          ? "personal_union_formed"
+          : "subject_created",
+      actorId: overlordId,
+      targetId: subjectId,
+      summary: isTierChange
+        ? `${overlord.name} restructured ${subject.name} as ${def.label}`
+        : `${subject.name} became ${def.label} under ${overlord.name}`
+    });
+
+    this.touch(true);
+    return { ok: true };
+  }
+
+  releaseSubject(overlordId: number, subjectId: number, rebellious = false): boolean {
+    const overlord = pack.states?.[overlordId];
+    const subject = pack.states?.[subjectId];
+    if (!isLivingState(overlord) || !isLivingState(subject)) return false;
+    if (this.getOverlordId(subjectId) !== overlordId) return false;
+
+    const root = this.ensureRoot();
+    overlord.diplomacy ??= [];
+    subject.diplomacy ??= [];
+    const nextRel = rebellious ? "Enemy" : "Friendly";
+    overlord.diplomacy[subjectId] = nextRel;
+    subject.diplomacy[overlordId] = nextRel;
+
+    const subjMeta = this.ensureStateMeta(subjectId);
+    delete subjMeta.subjectTier;
+    delete subjMeta.subjectAutonomy;
+    delete subjMeta.tributeRate;
+    delete subjMeta.independenceSupporters;
+
+    this.appendLog({
+      cycle: root.cycle,
+      kind: rebellious ? "war_declared" : "subject_released",
+      actorId: rebellious ? subjectId : overlordId,
+      targetId: rebellious ? overlordId : subjectId,
+      summary: rebellious
+        ? `${subject.name} declared an Independence War against ${overlord.name}`
+        : `${overlord.name} granted sovereignty to ${subject.name}`
+    });
+
+    this.touch(true);
+    return true;
+  }
+
+  toggleSupportIndependence(supporterId: number, subjectId: number): { supporting: boolean; reason?: string } {
+    const supporter = pack.states?.[supporterId];
+    const subject = pack.states?.[subjectId];
+    const overlordId = this.getOverlordId(subjectId);
+    if (!isRuledState(supporter) || !isRuledState(subject) || !overlordId) {
+      return { supporting: false, reason: t("Target is not an active subject state.") };
+    }
+    if (supporterId === subjectId || supporterId === overlordId) {
+      return { supporting: false, reason: t("Cannot support independence of own realm.") };
+    }
+
+    const root = this.ensureRoot();
+    const subjMeta = this.ensureStateMeta(subjectId);
+    const current = new Set(subjMeta.independenceSupporters ?? []);
+    let supporting: boolean;
+    if (current.has(supporterId)) {
+      current.delete(supporterId);
+      supporting = false;
+    } else {
+      current.add(supporterId);
+      supporting = true;
+      const overMeta = this.ensureStateMeta(overlordId);
+      overMeta.trust[supporterId] = minmax((overMeta.trust[supporterId] ?? 50) - 15, 0, 100);
+      this.appendLog({
+        cycle: root.cycle,
+        kind: "independence_supported",
+        actorId: supporterId,
+        targetId: subjectId,
+        summary: `${supporter.name} pledged to support ${subject.name}'s independence`
+      });
+    }
+    subjMeta.independenceSupporters = Array.from(current);
+    this.touch(true);
+    return { supporting };
+  }
+
+  // --- Royal Marriages & Succession Claims ---
+
+  canClaimSuccession(claimantId: number, targetId: number): { allowed: boolean; reason?: string } {
+    const claimant = pack.states?.[claimantId];
+    const target = pack.states?.[targetId];
+    if (!isRuledState(claimant) || !isRuledState(target) || claimantId === targetId) {
+      return { allowed: false, reason: t("Claims require two distinct ruled states.") };
+    }
+    if (claimant.diplomacyMeta?.claimedSuccessionTargets?.includes(targetId)) {
+      return { allowed: false, reason: t("Succession claim already pressed.") };
+    }
+    if (this.getEditMode() === "sandbox") return { allowed: true };
+
+    if (claimant.form !== "Monarchy" || target.form !== "Monarchy") {
+      return { allowed: false, reason: t("Succession claims require two monarchies.") };
+    }
+    const married = this.hasActiveTreaty(claimantId, targetId, "royal_marriage");
+    const sameDynasty = Boolean(
+      claimant.politics?.ruler?.dynasty && claimant.politics.ruler.dynasty === target.politics?.ruler?.dynasty
+    );
+    const vulnerable = Boolean(target.politics?.successionCrisis?.active || target.politics?.ruler?.inRegency);
+    if (!married && !sameDynasty && !vulnerable) {
+      return {
+        allowed: false,
+        reason: t("Requires a Royal Marriage, Shared Dynasty, or Succession Crisis on the target throne.")
+      };
+    }
+    return { allowed: true };
+  }
+
+  claimSuccession(claimantId: number, targetId: number): { ok: boolean; reason?: string } {
+    const check = this.canClaimSuccession(claimantId, targetId);
+    if (!check.allowed) return { ok: false, reason: check.reason };
+
+    const root = this.ensureRoot();
+    const claimant = pack.states[claimantId];
+    const target = pack.states[targetId];
+    const claimantMeta = this.ensureStateMeta(claimantId);
+    const targetMeta = this.ensureStateMeta(targetId);
+
+    claimantMeta.claimedSuccessionTargets = [...(claimantMeta.claimedSuccessionTargets ?? []), targetId];
+    claimantMeta.infamy = minmax(rn(claimantMeta.infamy + 8, 1), 0, 100);
+    targetMeta.trust[claimantId] = minmax((targetMeta.trust[claimantId] ?? 50) - 20, 0, 100);
+
+    this.appendLog({
+      cycle: root.cycle,
+      kind: "claim_pressed",
+      actorId: claimantId,
+      targetId,
+      summary: `${claimant.name} pressed a dynastic claim on the throne of ${target.name}`
+    });
+
+    this.touch(true);
+    return { ok: true };
+  }
+
+  // --- Multilateral Power Blocs & Anti-Hegemonic Coalitions ---
+
+  getPowerBlocs(): PowerBloc[] {
+    return [...this.ensureRoot().blocs];
+  }
+
+  getStateBloc(stateId: number): PowerBloc | null {
+    const blocs = this.ensureRoot().blocs;
+    const byMeta = pack.states?.[stateId]?.diplomacyMeta?.blocId;
+    if (byMeta) {
+      const found = blocs.find(b => b.id === byMeta && b.memberIds.includes(stateId));
+      if (found) return found;
+    }
+    return blocs.find(b => b.memberIds.includes(stateId)) ?? null;
+  }
+
+  getCoalitionsTargeting(targetId: number): PowerBloc[] {
+    return this.ensureRoot().blocs.filter(b => b.kind === "coalition" && b.targetStateId === targetId);
+  }
+
+  createPowerBloc(
+    leaderId: number,
+    name: string,
+    kind: PowerBlocKind,
+    initialMemberIds: number[] = [],
+    targetStateId?: number
+  ): { ok: boolean; bloc?: PowerBloc; reason?: string } {
+    const leader = pack.states?.[leaderId];
+    if (!isRuledState(leader)) return { ok: false, reason: t("Invalid bloc leader state.") };
+
+    this.getGreatPowerRankings();
+    const gp = this._gpCache?.byState.get(leaderId);
+    if (this.getEditMode() === "simulation" && kind !== "coalition" && !gp?.isGreatPower) {
+      return { ok: false, reason: t("Only Great Powers may found non-coalition Power Blocs.") };
+    }
+
+    if (this.getStateBloc(leaderId)) this.leavePowerBloc(leaderId);
+
+    const root = this.ensureRoot();
+    const memberSet = new Set<number>([leaderId]);
+    for (const mId of initialMemberIds) {
+      if (mId !== leaderId && isRuledState(pack.states?.[mId])) {
+        if (this.getStateBloc(mId)) this.leavePowerBloc(mId);
+        memberSet.add(mId);
+      }
+    }
+
+    const cleanName = name.trim() || `${leader.name} ${POWER_BLOC_CATALOG[kind].suffix}`;
+    const bloc: PowerBloc = {
+      id: `bloc-${root.nextBlocSeq++}`,
+      name: cleanName,
+      kind,
+      leaderId,
+      memberIds: Array.from(memberSet),
+      createdCycle: root.cycle,
+      cohesion: 75,
+      targetStateId,
+      color: leader.color
+    };
+    root.blocs.push(bloc);
+    for (const mId of bloc.memberIds) this.ensureStateMeta(mId).blocId = bloc.id;
+
+    this.appendLog({
+      cycle: root.cycle,
+      kind: kind === "coalition" ? "coalition_formed" : "bloc_formed",
+      actorId: leaderId,
+      targetId: targetStateId,
+      summary: `${leader.name} founded ${cleanName}`
+    });
+
+    this.touch(true);
+    return { ok: true, bloc };
+  }
+
+  joinPowerBloc(stateId: number, blocId: string): { ok: boolean; reason?: string } {
+    const state = pack.states?.[stateId];
+    const root = this.ensureRoot();
+    const bloc = root.blocs.find(b => b.id === blocId);
+    if (!isRuledState(state) || !bloc) return { ok: false, reason: t("Bloc or realm not found.") };
+    if (bloc.memberIds.includes(stateId)) return { ok: false, reason: t("Realm is already in this bloc.") };
+    if (bloc.kind === "coalition" && bloc.targetStateId === stateId) {
+      return { ok: false, reason: t("Cannot join a coalition targeting yourself.") };
+    }
+
+    const hostileToMember = bloc.memberIds.some(mId => state.diplomacy?.[mId] === "Enemy");
+    if (hostileToMember) return { ok: false, reason: t("Cannot join a bloc while at war with a member.") };
+
+    if (this.getStateBloc(stateId)) this.leavePowerBloc(stateId);
+    bloc.memberIds.push(stateId);
+    this.ensureStateMeta(stateId).blocId = bloc.id;
+
+    this.appendLog({
+      cycle: root.cycle,
+      kind: "bloc_joined",
+      actorId: stateId,
+      targetId: bloc.leaderId,
+      summary: `${state.name} joined ${bloc.name}`
+    });
+
+    this.touch(true);
+    return { ok: true };
+  }
+
+  leavePowerBloc(stateId: number): boolean {
+    const bloc = this.getStateBloc(stateId);
+    if (!bloc) return false;
+    const root = this.ensureRoot();
+    const stateName = pack.states?.[stateId]?.name ?? `State ${stateId}`;
+
+    bloc.memberIds = bloc.memberIds.filter(id => id !== stateId);
+    const meta = pack.states?.[stateId]?.diplomacyMeta;
+    if (meta?.blocId === bloc.id) delete meta.blocId;
+
+    if (bloc.memberIds.length === 0 || (bloc.memberIds.length === 1 && bloc.kind === "coalition")) {
+      return this.dissolvePowerBloc(bloc.id);
+    }
+
+    if (bloc.leaderId === stateId) {
+      this.getGreatPowerRankings();
+      bloc.memberIds.sort(
+        (a, b) =>
+          (this._gpCache?.byState.get(b)?.compositeScore ?? 0) - (this._gpCache?.byState.get(a)?.compositeScore ?? 0)
+      );
+      bloc.leaderId = bloc.memberIds[0];
+    }
+
+    this.appendLog({
+      cycle: root.cycle,
+      kind: "bloc_left",
+      actorId: stateId,
+      summary: `${stateName} withdrew from ${bloc.name}`
+    });
+
+    this.touch(true);
+    return true;
+  }
+
+  dissolvePowerBloc(blocId: string): boolean {
+    const root = this.ensureRoot();
+    const idx = root.blocs.findIndex(b => b.id === blocId);
+    if (idx === -1) return false;
+    const [removed] = root.blocs.splice(idx, 1);
+    for (const mId of removed.memberIds) {
+      const meta = pack.states?.[mId]?.diplomacyMeta;
+      if (meta?.blocId === blocId) delete meta.blocId;
+    }
+    this.appendLog({
+      cycle: root.cycle,
+      kind: removed.kind === "coalition" ? "coalition_disbanded" : "bloc_left",
+      actorId: removed.leaderId,
+      targetId: removed.targetStateId,
+      summary: `${removed.name} dissolved`
+    });
+    this.touch(true);
+    return true;
+  }
+
+  formOrJoinCoalition(actorId: number, targetId: number): { ok: boolean; bloc?: PowerBloc; reason?: string } {
+    const actor = pack.states?.[actorId];
+    const target = pack.states?.[targetId];
+    if (!isRuledState(actor) || !isRuledState(target) || actorId === targetId) {
+      return { ok: false, reason: t("Coalitions require two distinct ruled states.") };
+    }
+    const targetInfamy = target.diplomacyMeta?.infamy ?? 0;
+    if (this.getEditMode() === "simulation" && targetInfamy < COALITION_INFAMY_THRESHOLD) {
+      return { ok: false, reason: t("Target infamy is below the Coalition threshold (45).") };
+    }
+    const existing = this.getCoalitionsTargeting(targetId)[0];
+    if (existing) {
+      const join = this.joinPowerBloc(actorId, existing.id);
+      return join.ok ? { ok: true, bloc: existing } : { ok: false, reason: join.reason };
+    }
+    return this.createPowerBloc(actorId, `${target.name} Containment Coalition`, "coalition", [], targetId);
+  }
+
+  evaluateCoalitions(): { formed: number; disbanded: number } {
+    const root = this.ensureRoot();
+    let formed = 0;
+    let disbanded = 0;
+
+    for (const bloc of [...root.blocs]) {
+      if (bloc.kind !== "coalition") continue;
+      const target = bloc.targetStateId ? pack.states?.[bloc.targetStateId] : undefined;
+      if (!isRuledState(target) || (target.diplomacyMeta?.infamy ?? 0) < COALITION_DISBAND_INFAMY) {
+        if (this.dissolvePowerBloc(bloc.id)) disbanded++;
+      }
+    }
+
+    const active = (pack.states ?? []).filter(isRuledState);
+    for (const target of active) {
+      const infamy = target.diplomacyMeta?.infamy ?? 0;
+      if (infamy < COALITION_INFAMY_THRESHOLD) continue;
+
+      const existing = this.getCoalitionsTargeting(target.i)[0];
+      const candidates = active.filter(other => {
+        if (other.i === target.i) return false;
+        if (existing?.memberIds.includes(other.i)) return false;
+        if (other.diplomacy?.[target.i] === "Ally" || this.getOverlordId(other.i) === target.i) return false;
+        if (this.getStateBloc(other.i)?.kind && this.getStateBloc(other.i)?.kind !== "coalition") return false;
+        return this.getBilateralOpinion(other.i, target.i).total < 0 || other.neighbors?.includes(target.i);
+      });
+
+      if (existing) {
+        for (const c of candidates) {
+          this.joinPowerBloc(c.i, existing.id);
+        }
+      } else if (candidates.length >= 2) {
+        const res = this.createPowerBloc(
+          candidates[0].i,
+          `${target.name} Containment Coalition`,
+          "coalition",
+          candidates.slice(1).map(c => c.i),
+          target.i
+        );
+        if (res.ok) formed++;
+      }
+    }
+
+    return { formed, disbanded };
+  }
+
+  // --- Bilateral Opinion ---
+
   getBilateralOpinion(viewerId: number, targetId: number): BilateralOpinion {
     const viewer = pack.states?.[viewerId];
     const target = pack.states?.[targetId];
@@ -377,11 +1010,33 @@ class DiplomacyModule {
       if (tr.kind === "offensive_alliance") val = 20;
       else if (tr.kind === "defensive_pact") val = 15;
       else if (tr.kind === "guarantee") val = tr.toStateId === viewerId ? 12 : 6;
+      else if (tr.kind === "royal_marriage") val = 18;
       else if (tr.kind === "non_aggression") val = 8;
       else if (tr.kind === "military_access") val = 5;
       else if (tr.kind === "truce") val = 4;
       else if (tr.kind === "reparations") val = tr.fromStateId === viewerId ? -12 : 4;
       if (val !== 0) drivers.push({ key: `treaty_${tr.kind}`, label: TREATY_CATALOG[tr.kind].shortLabel, value: val });
+    }
+
+    const viewerBloc = this.getStateBloc(viewerId);
+    const targetBloc = this.getStateBloc(targetId);
+    if (viewerBloc && targetBloc && viewerBloc.id === targetBloc.id) {
+      drivers.push({ key: "power_bloc", label: t("Same Power Bloc"), value: 12 });
+    }
+    if (viewerBloc?.kind === "coalition" && viewerBloc.targetStateId === targetId) {
+      drivers.push({ key: "coalition_target", label: t("Coalition Target"), value: -30 });
+    }
+
+    if (target.diplomacyMeta?.claimedSuccessionTargets?.includes(viewerId)) {
+      drivers.push({ key: "throne_claim", label: t("Claims Our Throne"), value: -20 });
+    }
+
+    const viewerSubjects = this.getSubjectIds(viewerId);
+    const meddling = viewerSubjects.some(sId =>
+      pack.states?.[sId]?.diplomacyMeta?.independenceSupporters?.includes(targetId)
+    );
+    if (meddling) {
+      drivers.push({ key: "support_indep", label: t("Supports Subject Independence"), value: -25 });
     }
 
     if (typeof TradeDiplomacy?.sameCustomsUnion === "function" && TradeDiplomacy.sameCustomsUnion(viewerId, targetId)) {
@@ -553,7 +1208,12 @@ class DiplomacyModule {
     else if (kind === "non_aggression") reasons.push({ label: t("Sovereign Caution"), value: -8 });
     else if (kind === "military_access") reasons.push({ label: t("Foreign Troops on Soil"), value: -12 });
     else if (kind === "guarantee") reasons.push({ label: t("Protective Guarantee"), value: 12 });
-    else if (kind === "reparations") reasons.push({ label: t("Tribute Resistance"), value: -45 });
+    else if (kind === "royal_marriage") {
+      if (actor.form !== "Monarchy" || target.form !== "Monarchy") {
+        reasons.push({ label: t("Non-Monarchy Regime"), value: -80 });
+      }
+      reasons.push({ label: t("Dynastic Ties"), value: -10 });
+    } else if (kind === "reparations") reasons.push({ label: t("Tribute Resistance"), value: -45 });
     else if (kind === "truce") {
       const exh = Math.round(target.diplomacyMeta?.warExhaustion ?? 0);
       if (exh > 0) reasons.push({ label: t("War Exhaustion"), value: Math.min(45, Math.round(exh * 0.9)) });
@@ -635,11 +1295,13 @@ class DiplomacyModule {
     }
 
     if (kind !== "reparations") {
-      aMeta.trust[targetId] = minmax((aMeta.trust[targetId] ?? 50) + 5, 0, 100);
-      tMeta.trust[actorId] = minmax((tMeta.trust[actorId] ?? 50) + 5, 0, 100);
+      const trustBoost = kind === "royal_marriage" ? 10 : 5;
+      aMeta.trust[targetId] = minmax((aMeta.trust[targetId] ?? 50) + trustBoost, 0, 100);
+      tMeta.trust[actorId] = minmax((tMeta.trust[actorId] ?? 50) + trustBoost, 0, 100);
     }
 
-    const logKind: DiplomacyEventKind = kind === "truce" ? "peace_signed" : "treaty_signed";
+    const logKind: DiplomacyEventKind =
+      kind === "truce" ? "peace_signed" : kind === "royal_marriage" ? "royal_marriage" : "treaty_signed";
     this.appendLog({
       cycle: root.cycle,
       kind: logKind,
@@ -667,6 +1329,7 @@ class DiplomacyModule {
       tr.kind === "defensive_pact" ||
       tr.kind === "non_aggression" ||
       tr.kind === "guarantee" ||
+      tr.kind === "royal_marriage" ||
       tr.kind === "truce";
 
     const breakerMeta = this.ensureStateMeta(breakerId);
@@ -722,7 +1385,7 @@ class DiplomacyModule {
     } else {
       if (newRelation === "Vassal" || newRelation === "Suzerain") {
         const subjectId = newRelation === "Vassal" ? targetId : actorId;
-        this.ensureStateMeta(subjectId).subjectTier ??= "autonomous_vassal";
+        this.ensureStateMeta(subjectId).subjectTier ??= "vassal";
       }
       this.appendLog({
         cycle: root.cycle,
@@ -737,11 +1400,92 @@ class DiplomacyModule {
     return true;
   }
 
+  remapAfterStateRegenerate(lockedStateIds: number[]): void {
+    const root = this.ensureRoot();
+    const mapId = (id: number | undefined): number => {
+      if (!id) return 0;
+      const idx = lockedStateIds.indexOf(id);
+      return idx >= 0 ? idx + 1 : 0;
+    };
+
+    root.treaties = root.treaties.flatMap(tr => {
+      const fromStateId = mapId(tr.fromStateId);
+      const toStateId = mapId(tr.toStateId);
+      return fromStateId > 0 && toStateId > 0 ? [{ ...tr, fromStateId, toStateId }] : [];
+    });
+
+    const keptBlocs: PowerBloc[] = [];
+    for (const bloc of root.blocs) {
+      const members = bloc.memberIds.map(mapId).filter(id => id > 0);
+      const leaderId = mapId(bloc.leaderId) || members[0];
+      const targetStateId = bloc.targetStateId ? mapId(bloc.targetStateId) : undefined;
+      if (!leaderId || members.length < 2) continue;
+      keptBlocs.push({
+        ...bloc,
+        leaderId,
+        memberIds: Array.from(new Set(members)),
+        targetStateId: targetStateId && targetStateId > 0 ? targetStateId : undefined
+      });
+    }
+    root.blocs = keptBlocs;
+    const validBlocIds = new Set(keptBlocs.map(b => b.id));
+
+    for (const s of pack.states ?? []) {
+      if (!isLivingState(s) || !s.diplomacyMeta) continue;
+      const meta = s.diplomacyMeta;
+      const nextTrust: Record<number, number> = {};
+      for (const [k, v] of Object.entries(meta.trust ?? {})) {
+        const mapped = mapId(+k);
+        if (mapped > 0) nextTrust[mapped] = v;
+      }
+      meta.trust = nextTrust;
+      if (meta.blocId && !validBlocIds.has(meta.blocId)) delete meta.blocId;
+      if (meta.independenceSupporters) {
+        meta.independenceSupporters = meta.independenceSupporters.map(mapId).filter(id => id > 0);
+      }
+      if (meta.claimedSuccessionTargets) {
+        meta.claimedSuccessionTargets = meta.claimedSuccessionTargets.map(mapId).filter(id => id > 0);
+      }
+    }
+    this._mutationSeq++;
+  }
+
   analyzeState(stateId: number): StateDiplomacySnapshot {
     this.getGreatPowerRankings();
     const gp = this._gpCache?.byState.get(stateId);
     const meta = pack.states?.[stateId]?.diplomacyMeta;
     const slots = this.getDiplomaticSlots(stateId);
+    const overlordId = this.getOverlordId(stateId);
+    const subjectTier = overlordId ? this.getSubjectTier(stateId) : null;
+    const libertyDesire = overlordId ? this.getLibertyDesire(stateId) : null;
+
+    const subjects: SubjectSummary[] = this.getSubjectIds(stateId)
+      .map(sId => {
+        const s = pack.states[sId];
+        const tier = this.getSubjectTier(sId) ?? "vassal";
+        const lib = this.getLibertyDesire(sId);
+        return {
+          stateId: sId,
+          name: s.fullName || s.name,
+          tier,
+          tributeShare: s.diplomacyMeta?.tributeRate ?? SUBJECT_TIERS[tier].tributeShare,
+          libertyDesire: lib?.total ?? 0,
+          rebellious: lib?.rebellious ?? false,
+          supporters: (s.diplomacyMeta?.independenceSupporters ?? []).filter(id => isLivingState(pack.states?.[id]))
+        };
+      })
+      .sort((a, b) => b.libertyDesire - a.libertyDesire || a.stateId - b.stateId);
+
+    const claimedTargets = (meta?.claimedSuccessionTargets ?? []).filter(id => isLivingState(pack.states?.[id]));
+    const claimantsOnMe = (pack.states ?? [])
+      .filter(
+        other =>
+          isLivingState(other) &&
+          other.i !== stateId &&
+          other.diplomacyMeta?.claimedSuccessionTargets?.includes(stateId)
+      )
+      .map(other => other.i);
+
     return {
       stateId,
       greatPowerRank: gp?.rank ?? null,
@@ -751,7 +1495,15 @@ class DiplomacyModule {
       warExhaustion: rn(meta?.warExhaustion ?? 0, 1),
       diplomaticSlotsUsed: slots.used,
       diplomaticSlotsMax: slots.max,
-      activeTreaties: this.getActiveTreaties(stateId)
+      activeTreaties: this.getActiveTreaties(stateId),
+      overlordId,
+      subjectTier,
+      libertyDesire,
+      subjects,
+      bloc: this.getStateBloc(stateId),
+      coalitionsAgainstMe: this.getCoalitionsTargeting(stateId),
+      claimedTargets,
+      claimantsOnMe
     };
   }
 
@@ -759,7 +1511,7 @@ class DiplomacyModule {
     months: number,
     nextCycle: number,
     rng: () => number
-  ): { expiredTreaties: number; reparationsPaid: number } {
+  ): { expiredTreaties: number; reparationsPaid: number; tributesPaid: number; coalitionsFormed: number } {
     const root = this.ensureRoot();
     root.cycle = nextCycle;
 
@@ -779,6 +1531,45 @@ class DiplomacyModule {
         const id = Number(k);
         if (trustVal < 50) meta.trust[id] = Math.min(50, rn(trustVal + 0.15 * months, 2));
         else if (trustVal > 50) meta.trust[id] = Math.max(50, rn(trustVal - 0.15 * months, 2));
+      }
+    }
+
+    // Subject tributes transfer from subject treasuryReserve to overlord
+    let tributesPaid = 0;
+    for (const s of pack.states ?? []) {
+      if (!isRuledState(s)) continue;
+      const overlordId = this.getOverlordId(s.i);
+      if (!overlordId) continue;
+      const overlord = pack.states?.[overlordId];
+      if (!isRuledState(overlord)) continue;
+
+      const tier = this.getSubjectTier(s.i) ?? "vassal";
+      const rate = s.diplomacyMeta?.tributeRate ?? SUBJECT_TIERS[tier].tributeShare;
+      if (rate <= 0) continue;
+
+      const acct = typeof Accounts?.ofState === "function" ? Accounts.ofState(s.i) : undefined;
+      const gdp = acct?.product ?? Math.max(50, (s.rural ?? 0) * 1.2 + (s.urban ?? 0) * 3);
+      const due = rn(gdp * 0.2 * rate * (months / 12), 1);
+      const subjReserve = s.economy?.treasuryReserve ?? 0;
+      const paid = Math.max(0, Math.min(due, subjReserve));
+      if (paid > 0 && s.economy && overlord.economy) {
+        s.economy.treasuryReserve = rn(subjReserve - paid, 1);
+        overlord.economy.treasuryReserve = rn((overlord.economy.treasuryReserve ?? 0) + paid, 1);
+        tributesPaid = rn(tributesPaid + paid, 1);
+      }
+    }
+
+    // Enforce succession claims when target enters a succession crisis
+    for (const claimant of pack.states ?? []) {
+      if (!isRuledState(claimant) || !claimant.diplomacyMeta?.claimedSuccessionTargets?.length) continue;
+      for (const targetId of [...claimant.diplomacyMeta.claimedSuccessionTargets]) {
+        const target = pack.states?.[targetId];
+        if (!isRuledState(target) || !target.politics?.successionCrisis?.active) continue;
+        if (this.getOverlordId(targetId) || claimant.diplomacy?.[targetId] === "Enemy") continue;
+        this.setSubjectRelation(claimant.i, targetId, "personal_union", { force: true });
+        claimant.diplomacyMeta.claimedSuccessionTargets = claimant.diplomacyMeta.claimedSuccessionTargets.filter(
+          id => id !== targetId
+        );
       }
     }
 
@@ -827,6 +1618,21 @@ class DiplomacyModule {
     }
     root.treaties = remaining;
 
+    // Power Bloc cohesion update & coalition check
+    for (const bloc of root.blocs) {
+      bloc.memberIds = bloc.memberIds.filter(id => isRuledState(pack.states?.[id]));
+      if (bloc.memberIds.length >= 2) {
+        const leader = bloc.leaderId;
+        const avgOp =
+          bloc.memberIds
+            .filter(id => id !== leader)
+            .reduce((acc, id) => acc + this.getBilateralOpinion(id, leader).total, 0) /
+          Math.max(1, bloc.memberIds.length - 1);
+        bloc.cohesion = minmax(Math.round(60 + avgOp * 0.4), 10, 100);
+      }
+    }
+    const { formed: coalitionsFormed } = this.evaluateCoalitions();
+
     // Gentle organic AI non-aggression signing for friendly neighbors
     const ruled = (pack.states ?? []).filter(isRuledState);
     if (ruled.length >= 2 && rng() < 0.2) {
@@ -841,7 +1647,12 @@ class DiplomacyModule {
     }
 
     this.touch(false);
-    return { expiredTreaties, reparationsPaid: rn(reparationsPaid, 1) };
+    return {
+      expiredTreaties,
+      reparationsPaid: rn(reparationsPaid, 1),
+      tributesPaid: rn(tributesPaid, 1),
+      coalitionsFormed
+    };
   }
 }
 

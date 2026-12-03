@@ -7,9 +7,17 @@ export type TreatyKind =
   | "military_access"
   | "guarantee"
   | "reparations"
-  | "truce";
+  | "truce"
+  | "royal_marriage";
 
-export type SubjectTier = "tributary" | "autonomous_vassal" | "crown_vassal" | "march" | "personal_union";
+export type SubjectTier = "tributary" | "vassal" | "protectorate" | "march" | "personal_union";
+
+export type PowerBlocKind =
+  | "defensive_league"
+  | "military_entente"
+  | "hegemonic_sphere"
+  | "trade_confederation"
+  | "coalition";
 
 export type AiPersonalityId = "opportunist" | "status_quo" | "expansionist" | "mercantile" | "defensive";
 
@@ -26,6 +34,19 @@ export type DiplomaticTreaty = {
   note?: string;
 };
 
+export type PowerBloc = {
+  id: string;
+  name: string;
+  kind: PowerBlocKind;
+  leaderId: number;
+  memberIds: number[];
+  createdCycle: number;
+  cohesion: number;
+  targetStateId?: number;
+  customsLinked?: boolean;
+  color?: string;
+};
+
 export type DiplomacyEventKind =
   | "treaty_signed"
   | "treaty_broken"
@@ -34,6 +55,17 @@ export type DiplomacyEventKind =
   | "war_declared"
   | "peace_signed"
   | "subject_created"
+  | "subject_released"
+  | "subject_tier_changed"
+  | "royal_marriage"
+  | "claim_pressed"
+  | "bloc_formed"
+  | "bloc_joined"
+  | "bloc_left"
+  | "coalition_formed"
+  | "coalition_disbanded"
+  | "independence_supported"
+  | "personal_union_formed"
   | "crisis_started";
 
 export type DiplomacyLogEntry = {
@@ -54,6 +86,10 @@ export type StateDiplomacyMeta = {
   warScore?: Record<number, number>;
   subjectTier?: SubjectTier;
   subjectAutonomy?: number;
+  tributeRate?: number;
+  blocId?: string;
+  independenceSupporters?: number[];
+  claimedSuccessionTargets?: number[];
   diplomaticCapacityBonus?: number;
   aiPersonality?: AiPersonalityId;
 };
@@ -61,11 +97,13 @@ export type StateDiplomacyMeta = {
 export type WorldDiplomacyRoot = {
   editMode: DiplomacyEditMode;
   treaties: DiplomaticTreaty[];
+  blocs: PowerBloc[];
   log: DiplomacyLogEntry[];
   allowAiWars: boolean;
   allowBorderChanges: boolean;
   cycle: number;
   nextTreatySeq: number;
+  nextBlocSeq: number;
 };
 
 export type OpinionDriver = {
@@ -80,6 +118,25 @@ export type BilateralOpinion = {
   total: number;
   trust: number;
   drivers: OpinionDriver[];
+};
+
+export type LibertyDesireBreakdown = {
+  subjectId: number;
+  overlordId: number;
+  tier: SubjectTier;
+  total: number;
+  rebellious: boolean;
+  drivers: OpinionDriver[];
+};
+
+export type SubjectSummary = {
+  stateId: number;
+  name: string;
+  tier: SubjectTier;
+  tributeShare: number;
+  libertyDesire: number;
+  rebellious: boolean;
+  supporters: number[];
 };
 
 export type GreatPowerEntry = {
@@ -115,4 +172,12 @@ export type StateDiplomacySnapshot = {
   diplomaticSlotsUsed: number;
   diplomaticSlotsMax: number;
   activeTreaties: DiplomaticTreaty[];
+  overlordId: number | null;
+  subjectTier: SubjectTier | null;
+  libertyDesire: LibertyDesireBreakdown | null;
+  subjects: SubjectSummary[];
+  bloc: PowerBloc | null;
+  coalitionsAgainstMe: PowerBloc[];
+  claimedTargets: number[];
+  claimantsOnMe: number[];
 };

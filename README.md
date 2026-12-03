@@ -2,11 +2,11 @@
   <img src="public/images/icons/icon_x512.png" alt="Great Geopolitics Map Generator" width="180" />
 </p>
 
-# Great Geopolitics Map Generator (`v0.4`)
+# Great Geopolitics Map Generator (`v0.4.1`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and Baazgar's fork's large-scale simulation architecture, the **v0.4 Diplomacy & International Relations Update** adds **Great Power Rankings**, **Bilateral Opinion & Trust Drivers**, **7 Structured Treaties** (*Defensive Pact*, *Offensive Alliance*, *Non-Aggression Pact*, *Military Access*, *Guarantee Independence*, *War Reparations*, *Formal Truce*), an interactive **Diplomatic Action Desk** (`Simulation Mode` vs. `Instant Sandbox`), a **Market Scaling Overhaul** enabling true inter-provincial and international markets on 1,000+ burg maps, and a **Goods Production & Provincial Investment Overhaul** (`Market scale`, `Resource abundance`, `Prospect`, and `Expand` industry tiers) — building directly atop **v0.3** (`Regimes`, `Constitutions`, `Rulers & Dynasties`, `Cabinets`, `Estates & Parliaments`, `Cultural Policy & Unrest`, `Political Map Lenses`, `Global Political Ledger`) and **v0.2** (`Economy Simulation`, `Banking Hubs`, `Trade Spheres`, `Economic Map Lenses`, `Global Economic Ledger`, and `State PDF Reports`).
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and Baazgar's fork's large-scale simulation architecture, the **v0.4 Diplomacy & International Relations Update (`v0.4` – `v0.4.1`)** adds **5-Tier Subjects & Liberty Desire**, **Royal Marriages & Succession Claims**, **Multilateral Power Blocs & Anti-Hegemonic Coalitions**, **Great Power Rankings**, **Bilateral Opinion & Trust Drivers**, **8 Structured Treaties**, an interactive **Diplomatic Action Desk** (`Simulation Mode` vs. `Instant Sandbox`), plus the **Market Scaling & Goods Production Overhaul** (`Market scale`, `Resource abundance`, `Prospect`, and `Expand` industry tiers) — building atop **v0.3** (`Regimes`, `Constitutions`, `Rulers & Dynasties`, `Cabinets`, `Estates & Parliaments`, `Cultural Policy & Unrest`, `Political Map Lenses`, `Global Political Ledger`) and **v0.2** (`Economy Simulation`, `Banking Hubs`, `Trade Spheres`, `Economic Map Lenses`, `Global Economic Ledger`, and `State PDF Reports`).
 
 ## Roadmap
 
@@ -17,12 +17,20 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | **v0.1** | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
 | **v0.2 – v0.2.3** | **Economy & Industrialization Update** | Economic Map Lenses, Global Economic Ledger & What-If Policy Preview; Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt, Banking Hubs, Minting/Inflation & World Shocks; Structured State Report PDFs & `Continents & Arcs` culture rules; Economic Doctrines, Customs Unions & Chokepoints; Development-Tiered Production Methods & 4-Class Social Strata |
 | **v0.3 – v0.3.3** | **States, Politics & Government Update** | 5-pillar Modular Constitution & Emergent Regimes; Heads of State, Shared Dynasties, 4-Slot Cabinet Ministers, Elections, Regencies & Succession Crises; 6 Strata-Linked Estates & Parliamentary Parties (100-seat SVG Hemicycle); Cultural Policy, Provincial Unrest/Separatism, Political Crises, Opt-In Secessions & Deep Economy–Politics Integration; 4 Political Map Lenses, Global Political Ledger & Trends |
-| **v0.4** *(Current)* | **Diplomacy and International Relations** | Great Power Rankings, itemized Bilateral Opinion & Trust engine, 7 structured Treaties (`Simulation Mode` vs. `Instant Sandbox`), Diplomatic Action Desk, infamy/war exhaustion/reparations simulation ticks, plus 1,000+ burg Market Scaling & Goods Production/Prospecting Overhaul |
+| **v0.4 – v0.4.1** *(Current)* | **Diplomacy and International Relations** | Great Power Rankings, itemized Bilateral Opinion & Trust engine, 8 structured Treaties (`Simulation Mode` vs. `Instant Sandbox`), 5-Tier Subjects & Liberty Desire (`Support Independence`), Royal Marriages & Succession Claims, Multilateral Power Blocs & Anti-Hegemonic Coalitions, Diplomatic Action Desk, plus 1,000+ burg Market Scaling & Goods Production/Prospecting Overhaul |
 | **v0.5** | **Laws, Regions and Autonomy Update** | Constitutional laws, regional governance, decentralized autonomy, and administrative charters |
 | **v0.6** | **Religions and Cultures Update** | Expanded religious hierarchies, schisms, doctrines, syncretism, confessional geopolitics, cultural identity drift, and deeper clade/linguistic simulation |
 | **v0.7** | **Geography Update** | Terrain generation refinements, climate/biome depth, strategic chokepoints, and worldbuilding tools |
 | **v0.8** | **Banner and Flag Update** | Enhanced heraldry, national banners, state flags, and historical vexillology |
 | **v0.9** | **Modern Era Update** | Industrialization, modern borders, ideologies, demographic shifts, and contemporary geopolitics |
+
+## What's New in v0.4.1 — 5-Tier Subjects, Royal Marriages, Power Blocs & Coalitions
+
+![State Information Diplomacy Tab — Power Blocs, Subjects & Liberty Desire](docs/images/v0.4.1-power-blocs-and-subjects.jpg)
+
+- **5-Tier Subjects & Liberty Desire:** Supports **Tributaries**, **Vassals**, **Protectorates** (auto Preferential Trade), **Marches** (tribute-exempt frontier bonus), and **Personal Unions** (synced house dynasty) with itemized `0–100%` Liberty Desire drivers, **Support Independence** guarantees, cycle tribute remittances, and inline tier/release controls.
+- **Royal Marriages & Succession Claims:** Adds **Royal Marriage** treaties and **Claim Throne** actions between monarchies, opening paths to enforce Personal Unions during target succession crises.
+- **Power Blocs & Anti-Hegemonic Coalitions:** Adds **Defensive Leagues**, **Military Ententes**, **Hegemonic Spheres**, **Trade Confederations**, and **Anti-Hegemonic Coalitions** (auto-assembling at `Infamy >= 45`), locked-state `States.regenerate()` preservation, horizontal `.so-cards` Diplomacy KPI layout, and extended Diplomacy CSV/PDF exports.
 
 ## What's New in v0.4 — Diplomacy & International Relations + Market & Goods Overhaul
 

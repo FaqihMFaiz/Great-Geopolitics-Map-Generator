@@ -1,5 +1,5 @@
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
-import { RELATIONS, TREATY_CATALOG } from "@/data/diplomacy";
+import { POWER_BLOC_CATALOG, RELATIONS, SUBJECT_TIERS, TREATY_CATALOG } from "@/data/diplomacy";
 import {
   ECONOMIC_DOCTRINES,
   formatDoctrineEffects,
@@ -1701,25 +1701,35 @@ function exportDiplomacyCsv(d: StateDossier): void {
     "Relation",
     "Opinion",
     "Active Treaties",
+    "Subject Tier",
+    "Bloc",
     "Trade Status",
     "Cultural Kinship",
     "Population",
     "GDP",
     "Troops"
   ];
-  const rows = d.diplomacy.rows.map(r => [
-    r.stateId,
-    r.fullName,
-    r.form,
-    RELATIONS[r.relation]?.label || r.relation,
-    r.opinion,
-    r.treaties.join("; "),
-    r.tradeStatus,
-    kinshipLabel(r.kinship),
-    r.population,
-    r.gdp !== null ? rn(r.gdp, 2) : "",
-    r.troops
-  ]);
+  const rows = d.diplomacy.rows.map(r => {
+    const subMatch = d.diplomacy.snapshot.subjects.find(s => s.stateId === r.stateId);
+    const tierLabel = subMatch ? SUBJECT_TIERS[subMatch.tier].shortLabel : "";
+    const otherBloc = pack.states?.[r.stateId]?.diplomacyMeta?.blocId;
+    const blocName = d.diplomacy.snapshot.bloc?.id === otherBloc ? (d.diplomacy.snapshot.bloc?.name ?? "") : "";
+    return [
+      r.stateId,
+      r.fullName,
+      r.form,
+      RELATIONS[r.relation]?.label || r.relation,
+      r.opinion,
+      r.treaties.join("; "),
+      tierLabel,
+      blocName,
+      r.tradeStatus,
+      kinshipLabel(r.kinship),
+      r.population,
+      r.gdp !== null ? rn(r.gdp, 2) : "",
+      r.troops
+    ];
+  });
   Csv.download(`State ${d.state.name} Diplomacy`, headers, rows);
 }
 
@@ -1736,6 +1746,11 @@ function exportDiplomacyPdf(d: StateDossier): void {
   const unionInfo = TradeDiplomacy.getStateUnion(d.stateId);
   const embargoes = d.diplomacy.rows.filter(r => r.tradeStatus.toLowerCase().includes("embargo")).length;
   const pacts = d.diplomacy.rows.filter(r => r.tradeStatus && !r.tradeStatus.toLowerCase().includes("embargo")).length;
+  const snap = d.diplomacy.snapshot;
+  const blocNote = snap.bloc ? `${POWER_BLOC_CATALOG[snap.bloc.kind].shortLabel}: ${snap.bloc.name}` : t("Non-Aligned");
+  const subjectNote = snap.overlordId
+    ? `${SUBJECT_TIERS[snap.subjectTier ?? "vassal"].shortLabel} (${snap.libertyDesire?.total ?? 0}% lib.)`
+    : `${snap.subjects.length} ${t("subjects")}`;
 
   const dipSummary = t(
     "{{- state}} maintains formal relations with {{total}} foreign states: {{friendly}} aligned (allies/friendly), {{hostile}} adversarial (rivals/enemies/suspicion), and {{subjects}} hierarchical ties. Trade policy tracks {{pacts}} active pacts and {{embargoes}} embargoes.",
@@ -1764,27 +1779,27 @@ function exportDiplomacyPdf(d: StateDossier): void {
       type: "kpis",
       items: [
         {
-          label: t("Foreign Powers"),
-          value: String(d.diplomacy.rows.length),
-          note: unionInfo ? `${t("Union")}: ${unionInfo.name}` : t("No Customs Union"),
+          label: t("Great Power & Bloc"),
+          value: snap.greatPowerRank ? `#${snap.greatPowerRank}` : String(d.diplomacy.rows.length),
+          note: `${blocNote}${unionInfo ? ` · ${unionInfo.name}` : ""}`,
           tone: "accent"
         },
         {
           label: t("Allies & Friendly"),
           value: String(friendlyTotal),
-          note: `${counts.get("Ally") || 0} ${t("allies")}`,
+          note: `${counts.get("Ally") || 0} ${t("allies")} · ${subjectNote}`,
           tone: "positive"
         },
         {
           label: t("Hostile & Rivals"),
           value: String(hostileTotal),
-          note: `${counts.get("Enemy") || 0} ${t("enemies")}`,
+          note: `${counts.get("Enemy") || 0} ${t("enemies")} · ${t("Infamy")} ${rn(snap.infamy, 1)}`,
           tone: hostileTotal > 0 ? "negative" : "neutral"
         },
         {
           label: t("Trade Pacts / Embargoes"),
           value: `${pacts} / ${embargoes}`,
-          note: `${subjectTotal} ${t("suzerain/vassal")}`,
+          note: `${snap.activeTreaties.length} ${t("active treaties")}`,
           tone: "neutral"
         }
       ]
@@ -1841,6 +1856,31 @@ function exportDiplomacyPdf(d: StateDossier): void {
             tr.remainingMonths !== null ? `${Math.round(tr.remainingMonths)}m` : t("Indefinite")
           ];
         })
+      }
+    );
+  }
+
+  if (d.diplomacy.snapshot.subjects.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("Subjects & Vassals"),
+        subtitle: `${d.diplomacy.snapshot.subjects.length} ${t("subjects")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Subject Realm"), weight: 1.8 },
+          { label: t("Subject Tier"), weight: 1.2 },
+          { label: t("Liberty Desire"), weight: 0.9, align: "right" },
+          { label: t("Tribute"), weight: 0.7, align: "right" }
+        ],
+        rows: d.diplomacy.snapshot.subjects.map(sub => [
+          sub.name,
+          SUBJECT_TIERS[sub.tier].label,
+          `${sub.libertyDesire}%`,
+          `${rn(sub.tributeShare * 100)}%`
+        ])
       }
     );
   }

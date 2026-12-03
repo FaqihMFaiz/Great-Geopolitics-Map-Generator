@@ -389,9 +389,16 @@ class EconomySimulationModule {
       delete polRoot.worldHistory;
     }
     const dipRoot = pack.states?.[0]?.worldDiplomacy;
+    const removedCoalitionIds = new Set<string>();
     if (dipRoot) {
       dipRoot.log = [];
       dipRoot.cycle = 0;
+      if (dipRoot.blocs) {
+        for (const b of dipRoot.blocs) {
+          if (b.kind === "coalition") removedCoalitionIds.add(b.id);
+        }
+        dipRoot.blocs = dipRoot.blocs.filter(b => b.kind !== "coalition");
+      }
     }
     for (const state of pack.states ?? []) {
       if (!state?.i || state.removed) continue;
@@ -404,6 +411,9 @@ class EconomySimulationModule {
       if (state.diplomacyMeta) {
         state.diplomacyMeta.infamy = 0;
         state.diplomacyMeta.warExhaustion = 0;
+        if (state.diplomacyMeta.blocId && removedCoalitionIds.has(state.diplomacyMeta.blocId)) {
+          delete state.diplomacyMeta.blocId;
+        }
       }
       delete state.economy.treasuryReserve;
       delete state.economy.debt;

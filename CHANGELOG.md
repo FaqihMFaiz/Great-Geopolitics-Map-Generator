@@ -4,6 +4,18 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.4.1] — 2026-12-03 (5-Tier Subjects, Liberty Desire, Royal Marriages, Power Blocs & Anti-Hegemonic Coalitions)
+
+![State Information Diplomacy Tab — Power Blocs, Subjects & Liberty Desire](docs/images/v0.4.1-power-blocs-and-subjects.jpg)
+
+### Added
+- **5-Tier Subject System & Liberty Desire (`Diplomacy`):** Added **Tributary** (`8%`), **Vassal** (`12%` + war calls), **Protectorate** (`5%` + automatic Preferential Trade), **March** (tribute-exempt frontier bonus), and **Personal Union** (synced ruling house) tiers compatible with `"Vassal"` / `"Suzerain"` relations, itemized `0–100%` **Liberty Desire** breakdowns (`Rebellious >= 65%`), foreign **Support Independence** guarantees, cycle tribute remittances inside `EconomySimulation`, and release / independence war actions.
+- **Royal Marriages & Succession Claims:** Added **Royal Marriage** treaties (`+18` opinion, `+10` trust) and **Claim Throne** maneuvers enabling monarchies with royal marriages, shared dynasties, or target succession crises to enforce Personal Unions.
+- **Multilateral Power Blocs & Anti-Hegemonic Coalitions:** Added named **Power Blocs** (`Defensive League`, `Military Entente`, `Hegemonic Sphere`, `Trade Confederation`, and `Anti-Hegemonic Coalition`) with automatic Great Power bloc seeding, founding/joining/leaving/dissolving UI, dynamic coalition mobilization against `Infamy >= 45` realms (disbanding below `25`), and full locked-state preservation via `Diplomacy.remapAfterStateRegenerate()`.
+
+### Improved
+- **Horizontal Diplomacy KPI Strip & Reports:** Switched Diplomacy KPI cards to `.so-cards` / `.so-card-value` / `.so-card-note` for horizontal layout parity, added inline **Power Blocs** and **Subjects & Dynastic Claims** panels to [state-diplomacy-tab.ts](src/controllers/political/state-diplomacy-tab.ts), and extended Diplomacy **CSV** (`Subject Tier`, `Bloc`) and **PDF** (`Great Power & Bloc`, `Subjects & Vassals` table) exports.
+
 ## [v0.4] — 2026-12-03 (Diplomacy & International Relations + Market Scaling & Goods Production Overhaul)
 
 ![State Information Diplomacy Tab — Great Power Rank & Diplomatic Action Desk](docs/images/v0.4-diplomacy-and-action-desk.png)

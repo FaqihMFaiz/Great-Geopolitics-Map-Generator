@@ -191,4 +191,78 @@ describe("Diplomacy model (v0.4.0)", () => {
     expect(res2.expiredTreaties).toBe(1);
     expect(Diplomacy.getActiveTreaties()).toHaveLength(0);
   });
+
+  it("manages 5-tier subjects, protectorate preferential trade, liberty desire, and tributes", () => {
+    Diplomacy.setEditMode("sandbox");
+    expect(Diplomacy.setSubjectRelation(1, 2, "protectorate").ok).toBe(true);
+    expect(pack.states[1].diplomacy?.[2]).toBe("Vassal");
+    expect(pack.states[2].diplomacy?.[1]).toBe("Suzerain");
+    expect(Diplomacy.getSubjectTier(2)).toBe("protectorate");
+    expect(TradeDiplomacy.getTradePact(1, 2)).toBe("freeTrade"); // preserves stronger existing Free Trade
+
+    expect(Diplomacy.setSubjectRelation(1, 3, "vassal").ok).toBe(true);
+    expect(TradeDiplomacy.getTradePact(1, 3)).toBeNull();
+    Diplomacy.setSubjectRelation(1, 3, "protectorate");
+    expect(TradeDiplomacy.getTradePact(1, 3)).toBe("preferential");
+
+    const baseLib = Diplomacy.getLibertyDesire(3)!.total;
+    const supp = Diplomacy.toggleSupportIndependence(2, 3);
+    expect(supp.supporting).toBe(true);
+    const boostedLib = Diplomacy.getLibertyDesire(3)!.total;
+    expect(boostedLib).toBeGreaterThan(baseLib);
+
+    pack.states[3].diplomacyMeta!.tributeRate = 0.2;
+    const subjBefore = pack.states[3].economy.treasuryReserve!;
+    const overBefore = pack.states[1].economy.treasuryReserve!;
+    const step = Diplomacy.advanceCycle(12, 1, () => 0.9);
+    expect(step.tributesPaid).toBeGreaterThan(0);
+    expect(pack.states[3].economy.treasuryReserve!).toBeLessThan(subjBefore);
+    expect(pack.states[1].economy.treasuryReserve!).toBeGreaterThan(overBefore);
+
+    expect(Diplomacy.releaseSubject(1, 3, false)).toBe(true);
+    expect(Diplomacy.getOverlordId(3)).toBeNull();
+  });
+
+  it("supports Royal Marriages, dynastic succession claims, Power Blocs, and Anti-Hegemonic Coalitions", () => {
+    // 3 is Republic in fixture -> marriage accepted only after making it Monarchy or via sandbox
+    const marriageSim = Diplomacy.evaluateTreatyProposal(1, 3, "royal_marriage");
+    expect(marriageSim.reasons.some(r => r.label.includes("Non-Monarchy"))).toBe(true);
+
+    Diplomacy.setEditMode("simulation");
+    pack.states[3].form = "Monarchy";
+    pack.states[3].politics!.ruler = {
+      name: "Kael",
+      title: "King",
+      dynasty: "Vance2",
+      age: 30,
+      traits: [],
+      tenureMonths: 12
+    };
+    pack.states[3].politics!.successionCrisis = {
+      active: true,
+      monthsRemaining: 12,
+      claimantName: "X",
+      claimantEstate: "nobility",
+      legitimacyDrag: 10
+    };
+
+    const claim = Diplomacy.claimSuccession(1, 3);
+    expect(claim.ok).toBe(true);
+    expect(pack.states[1].diplomacyMeta?.claimedSuccessionTargets).toContain(3);
+
+    const gpBloc = Diplomacy.createPowerBloc(1, "Valoric Entente", "military_entente", [2]);
+    expect(gpBloc.ok).toBe(true);
+    expect(Diplomacy.getStateBloc(1)?.name).toBe("Valoric Entente");
+    expect(Diplomacy.getStateBloc(2)?.id).toBe(gpBloc.bloc!.id);
+
+    // High infamy triggers an Anti-Hegemonic Coalition against state 1 when 2+ eligible non-bloc neighbors/rivals exist
+    Diplomacy.leavePowerBloc(2);
+    Diplomacy.dissolvePowerBloc(gpBloc.bloc!.id);
+    pack.states[1].diplomacyMeta!.infamy = 60;
+    pack.states[2].diplomacy![1] = "Rival";
+    pack.states[1].diplomacy![2] = "Rival";
+    const coalRes = Diplomacy.evaluateCoalitions();
+    expect(coalRes.formed).toBe(1);
+    expect(Diplomacy.getCoalitionsTargeting(1)).toHaveLength(1);
+  });
 });

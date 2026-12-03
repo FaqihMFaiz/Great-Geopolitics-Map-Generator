@@ -1,5 +1,5 @@
 // Diplomatic relations, keyed by the value a state stores in `diplomacy` for another state
-import type { SubjectTier, TreatyKind } from "@/types/diplomacy";
+import type { PowerBlocKind, SubjectTier, TreatyKind } from "@/types/diplomacy";
 import { t } from "@/utils/i18n";
 
 interface Relation {
@@ -106,6 +106,7 @@ export const TREATY_KINDS: TreatyKind[] = [
   "non_aggression",
   "military_access",
   "guarantee",
+  "royal_marriage",
   "reparations",
   "truce"
 ];
@@ -167,6 +168,17 @@ export const TREATY_CATALOG: Record<TreatyKind, TreatyDefinition> = {
     minOpinion: 5,
     description: t("Pledge to defend the target realm's sovereignty against aggression.")
   },
+  royal_marriage: {
+    kind: "royal_marriage",
+    label: t("Royal Marriage"),
+    shortLabel: t("Marriage"),
+    badgeColor: "#b83280",
+    durationMonths: 240,
+    slotCost: 0.5,
+    mutual: true,
+    minOpinion: 10,
+    description: t("Unite royal houses to strengthen trust and forge succession claims.")
+  },
   reparations: {
     kind: "reparations",
     label: t("War Reparations"),
@@ -191,13 +203,130 @@ export const TREATY_CATALOG: Record<TreatyKind, TreatyDefinition> = {
   }
 };
 
+export const SUBJECT_TIER_IDS: SubjectTier[] = ["tributary", "vassal", "protectorate", "march", "personal_union"];
+
 export const SUBJECT_TIERS: Record<
   SubjectTier,
-  { label: string; tributeShare: number; autoJoinWar: boolean; autonomyDefault: number }
+  {
+    label: string;
+    shortLabel: string;
+    tributeShare: number;
+    autoJoinWar: boolean;
+    autoPreferentialTrade: boolean;
+    militaryBonus: number;
+    autonomyDefault: number;
+    libertyBase: number;
+    description: string;
+  }
 > = {
-  tributary: { label: t("Tributary"), tributeShare: 0.08, autoJoinWar: false, autonomyDefault: 80 },
-  autonomous_vassal: { label: t("Autonomous Vassal"), tributeShare: 0.12, autoJoinWar: true, autonomyDefault: 55 },
-  crown_vassal: { label: t("Crown Vassal"), tributeShare: 0.18, autoJoinWar: true, autonomyDefault: 30 },
-  march: { label: t("March"), tributeShare: 0.04, autoJoinWar: true, autonomyDefault: 40 },
-  personal_union: { label: t("Personal Union"), tributeShare: 0.05, autoJoinWar: true, autonomyDefault: 65 }
+  tributary: {
+    label: t("Tributary"),
+    shortLabel: t("Tributary"),
+    tributeShare: 0.08,
+    autoJoinWar: false,
+    autoPreferentialTrade: false,
+    militaryBonus: 0,
+    autonomyDefault: 80,
+    libertyBase: 10,
+    description: t("Pays annual tribute while keeping full diplomatic and border autonomy.")
+  },
+  vassal: {
+    label: t("Vassal"),
+    shortLabel: t("Vassal"),
+    tributeShare: 0.12,
+    autoJoinWar: true,
+    autoPreferentialTrade: false,
+    militaryBonus: 0,
+    autonomyDefault: 45,
+    libertyBase: 20,
+    description: t("Pays moderate treasury tribute and follows the overlord into wars.")
+  },
+  protectorate: {
+    label: t("Protectorate"),
+    shortLabel: t("Protectorate"),
+    tributeShare: 0.05,
+    autoJoinWar: false,
+    autoPreferentialTrade: true,
+    militaryBonus: 0,
+    autonomyDefault: 65,
+    libertyBase: 12,
+    description: t("Receives overlord protection in exchange for preferential trade access.")
+  },
+  march: {
+    label: t("March"),
+    shortLabel: t("March"),
+    tributeShare: 0,
+    autoJoinWar: true,
+    autoPreferentialTrade: false,
+    militaryBonus: 0.25,
+    autonomyDefault: 40,
+    libertyBase: 8,
+    description: t("Exempt from tribute; fortifies the frontier with boosted military readiness.")
+  },
+  personal_union: {
+    label: t("Personal Union"),
+    shortLabel: t("Union"),
+    tributeShare: 0,
+    autoJoinWar: true,
+    autoPreferentialTrade: true,
+    militaryBonus: 0.1,
+    autonomyDefault: 55,
+    libertyBase: 16,
+    description: t("Shares a sovereign monarch and dynasty with close diplomatic alignment.")
+  }
+};
+
+export const POWER_BLOC_KINDS: PowerBlocKind[] = [
+  "defensive_league",
+  "military_entente",
+  "hegemonic_sphere",
+  "trade_confederation",
+  "coalition"
+];
+
+export const POWER_BLOC_CATALOG: Record<
+  PowerBlocKind,
+  {
+    label: string;
+    shortLabel: string;
+    badgeColor: string;
+    suffix: string;
+    description: string;
+  }
+> = {
+  defensive_league: {
+    label: t("Defensive League"),
+    shortLabel: t("League"),
+    badgeColor: "#2563eb",
+    suffix: t("League"),
+    description: t("Collective security league deterring outside aggression.")
+  },
+  military_entente: {
+    label: t("Military Entente"),
+    shortLabel: t("Entente"),
+    badgeColor: "#7c3aed",
+    suffix: t("Entente"),
+    description: t("Coordinated military alliance led by a Great Power.")
+  },
+  hegemonic_sphere: {
+    label: t("Hegemonic Sphere"),
+    shortLabel: t("Sphere"),
+    badgeColor: "#9333ea",
+    suffix: t("Pact"),
+    description: t("Great Power sphere uniting junior partners and subjects.")
+  },
+  trade_confederation: {
+    label: t("Trade Confederation"),
+    shortLabel: t("Confederation"),
+    badgeColor: "#0d9488",
+    suffix: t("Accord"),
+    description: t("Commercial bloc binding sovereign realms in shared prosperity.")
+  },
+  coalition: {
+    label: t("Anti-Hegemonic Coalition"),
+    shortLabel: t("Coalition"),
+    badgeColor: "#b91c1c",
+    suffix: t("Coalition"),
+    description: t("Defensive coalition assembled to contain a high-infamy aggressor.")
+  }
 };

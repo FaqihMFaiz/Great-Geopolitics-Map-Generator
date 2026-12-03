@@ -304,6 +304,7 @@ class StatesModule {
       new Map([[0, 0], ...previous.map((id, index): [number, number] => [id, index + 1])])
     );
     pack.states = states;
+    Diplomacy.remapAfterStateRegenerate(previous);
     this.expandStates();
     this.normalize();
     this.getPoles();
@@ -376,6 +377,7 @@ class StatesModule {
       ...(oldRoot?.shockLog?.length ? { shockLog: oldRoot.shockLog } : {})
     };
     const oldPoliticsRoot = pack.states[0]?.politics;
+    const oldDiplomacyRoot = pack.states[0]?.worldDiplomacy;
     const newStates: State[] = [
       {
         ...pack.states[0],
@@ -383,6 +385,7 @@ class StatesModule {
         name: pack.states[0].name,
         economy: rootEconomy,
         ...(oldPoliticsRoot ? { politics: oldPoliticsRoot } : {}),
+        ...(oldDiplomacyRoot ? { worldDiplomacy: oldDiplomacyRoot } : {}),
         tags: pack.states[0]?.tags || []
       }
     ];

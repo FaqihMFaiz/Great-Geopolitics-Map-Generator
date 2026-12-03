@@ -1,6 +1,6 @@
 import { Controllers } from "@/controllers";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
-import { RELATIONS, TREATY_CATALOG } from "@/data/diplomacy";
+import { RELATIONS, SUBJECT_TIERS, TREATY_CATALOG } from "@/data/diplomacy";
 import {
   ECONOMIC_DOCTRINES,
   formatDoctrineEffects,
@@ -49,7 +49,14 @@ import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
-import type { DiplomacyEditMode, DiplomacyLogEntry, StateDiplomacySnapshot, TreatyKind } from "@/types/diplomacy";
+import type {
+  DiplomacyEditMode,
+  DiplomacyLogEntry,
+  PowerBlocKind,
+  StateDiplomacySnapshot,
+  SubjectTier,
+  TreatyKind
+} from "@/types/diplomacy";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
 import type {
   CabinetRoleId,
@@ -355,6 +362,7 @@ let lastDossier: StateDossier | null = null;
 let politicsDraft: { constitution: Constitution; privileges: PrivilegeId[] } | null = null;
 let diplomacyDraftTargetId = 0;
 let diplomacyDraftTreaty: TreatyKind = "non_aggression";
+let diplomacyDraftBlocKind: PowerBlocKind = "defensive_league";
 
 function readDockedPref(): boolean {
   try {
@@ -629,6 +637,24 @@ function onChange(event: Event): void {
   if (target.hasAttribute("data-diplomacy-treaty")) {
     diplomacyDraftTreaty = ((target as HTMLSelectElement).value as TreatyKind) || "non_aggression";
     refresh();
+    return;
+  }
+  if (target.hasAttribute("data-diplomacy-bloc-kind")) {
+    diplomacyDraftBlocKind = ((target as HTMLSelectElement).value as PowerBlocKind) || "defensive_league";
+    return;
+  }
+  if (target.hasAttribute("data-subject-tier")) {
+    const subId = Number(target.dataset.subjectId || 0);
+    const tier = ((target as HTMLSelectElement).value as SubjectTier) || "vassal";
+    const res = Diplomacy.setSubjectRelation(lastDossier.stateId, subId, tier);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("Updated subject tier to {{tier}}", { tier: SUBJECT_TIERS[tier].label }), false, "success");
+    } else {
+      refresh();
+      tip(res.reason || t("Unable to revise subject tier"), false, "warn");
+    }
   }
 }
 
@@ -744,6 +770,110 @@ function onClick(event: MouseEvent): void {
       refreshEditors();
       PoliticalLenses.redraw();
       tip(t("Treaty abrogated (+10 Infamy)"), false, "warn");
+    }
+    return;
+  }
+  if (action === "subjugatePartner") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const res = Diplomacy.setSubjectRelation(stateId, targetId, "vassal");
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("Established Vassal relationship"), false, "success");
+    } else {
+      tip(res.reason || t("Vassalization declined"), false, "warn");
+    }
+    return;
+  }
+  if (action === "claimThrone") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const res = Diplomacy.claimSuccession(stateId, targetId);
+    if (res.ok) {
+      refreshEditors();
+      tip(t("Pressed dynastic claim (+8 Infamy)"), false, "warn");
+    } else {
+      tip(res.reason || t("Cannot claim succession"), false, "warn");
+    }
+    return;
+  }
+  if (action === "supportIndependence") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const res = Diplomacy.toggleSupportIndependence(stateId, targetId);
+    if (res.reason) {
+      tip(res.reason, false, "warn");
+    } else {
+      refreshEditors();
+      tip(res.supporting ? t("Supporting subject independence") : t("Withdrew independence support"), false, "success");
+    }
+    return;
+  }
+  if (action === "joinCoalition") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const res = Diplomacy.formOrJoinCoalition(stateId, targetId);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("Joined Anti-Hegemonic Coalition"), false, "success");
+    } else {
+      tip(res.reason || t("Cannot form coalition"), false, "warn");
+    }
+    return;
+  }
+  if (action === "createPowerBloc") {
+    const body = findEl("stateOverviewBody");
+    const name = body?.querySelector<HTMLInputElement>("input[data-bloc-name]")?.value ?? "";
+    const kind =
+      (body?.querySelector<HTMLSelectElement>("select[data-diplomacy-bloc-kind]")?.value as PowerBlocKind) ||
+      diplomacyDraftBlocKind;
+    const res = Diplomacy.createPowerBloc(stateId, name, kind);
+    if (res.ok && res.bloc) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("Founded {{bloc}}", { bloc: res.bloc.name }), false, "success");
+    } else {
+      tip(res.reason || t("Unable to found Power Bloc"), false, "warn");
+    }
+    return;
+  }
+  if (action === "joinPowerBloc") {
+    const blocId = actionEl.dataset.blocId || "";
+    const res = Diplomacy.joinPowerBloc(stateId, blocId);
+    if (res.ok) {
+      refreshEditors();
+      tip(t("Joined Power Bloc"), false, "success");
+    } else {
+      tip(res.reason || t("Cannot join Power Bloc"), false, "warn");
+    }
+    return;
+  }
+  if (action === "leavePowerBloc") {
+    if (Diplomacy.leavePowerBloc(stateId)) {
+      refreshEditors();
+      tip(t("Left Power Bloc"), false, "warn");
+    }
+    return;
+  }
+  if (action === "dissolvePowerBloc") {
+    const blocId = actionEl.dataset.blocId || "";
+    if (blocId && Diplomacy.dissolvePowerBloc(blocId)) {
+      refreshEditors();
+      tip(t("Power Bloc dissolved"), false, "warn");
+    }
+    return;
+  }
+  if (action === "releaseSubject" && id) {
+    if (Diplomacy.releaseSubject(stateId, id, false)) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("Released subject state"), false, "success");
+    }
+    return;
+  }
+  if (action === "declareIndependence" && id) {
+    if (Diplomacy.releaseSubject(id, stateId, true)) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("Declared Independence War against overlord"), false, "warn");
     }
     return;
   }
@@ -3086,6 +3216,7 @@ function renderDiplomacyTab(d: StateDossier): string {
     activeRelationFilter,
     draftTargetId: diplomacyDraftTargetId,
     draftTreatyKind: diplomacyDraftTreaty,
+    draftBlocKind: diplomacyDraftBlocKind,
     relationPriority: RELATION_PRIORITY,
     relationBadgeStyles: RELATION_BADGE_STYLES,
     kinshipLabel,
@@ -3334,6 +3465,7 @@ function renderStyle(): string {
     #${dialogId} .so-pol-cabinet-select { height: auto; min-height: 1.9em; padding: 0.18em 1.6em 0.18em 0.4em; font-size: 0.9em; }
     #${dialogId} .so-dip-desk { display: flex; flex-direction: column; gap: 0.45em; }
     #${dialogId} .so-dip-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(12em, 1fr)); gap: 0.5em 0.7em; align-items: end; }
+    #${dialogId} .so-dip-controls .so-pol-pillar > input { width: 100%; height: auto; min-height: 2.1em; padding: 0.25em 0.45em; }
     #${dialogId} .so-dip-submit { display: flex; align-items: center; justify-content: flex-end; gap: 0.45em; flex-wrap: wrap; }
   </style>`;
 }

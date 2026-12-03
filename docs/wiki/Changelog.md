@@ -1,3 +1,12 @@
+**[0.4.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.4.1) - 2026-12-03**:
+
+![State Information Diplomacy Tab — Power Blocs, Subjects & Liberty Desire](../images/v0.4.1-power-blocs-and-subjects.jpg)
+
+- 5-Tier Subject System & Liberty Desire: added **Tributary**, **Vassal**, **Protectorate** (auto preferential trade), **March** (tribute-exempt frontier bonus), and **Personal Union** (shared dynasty sync) subject tiers synced cleanly with upstream `"Vassal"` / `"Suzerain"` relations, itemized `0–100%` **Liberty Desire** breakdowns (`Rebellious >= 65%`), foreign **Support Independence** actions, overlord tribute transfers inside `EconomySimulation`, and release/independence wars
+- Royal Marriages & Dynastic Succession Claims: added **Royal Marriage** treaties (`+18` opinion, `+10` trust) and **Claim Throne** actions uniting monarchies when shared houses or active succession crises open the door to an enforced Personal Union
+- Multilateral Power Blocs & Anti-Hegemonic Coalitions: seeded Great Power defensive/hegemonic/commercial blocs (`Defensive League`, `Military Entente`, `Hegemonic Sphere`, `Trade Confederation`, `Anti-Hegemonic Coalition`), added founding/joining/leaving/dissolving controls, automatic coalition mobilization against `Infamy >= 45` realms, and `States.regenerate()` remapping for locked-state treaties & blocs
+- Horizontal Diplomacy KPI Strip & Extended Exports: fixed Diplomacy KPI cards into horizontal `.so-cards` styling, added interactive **Power Blocs** and **Subjects & Dynastic Claims** panels inside **State Information → Diplomacy**, and extended Diplomacy **CSV** (`Subject Tier`, `Bloc`) and **PDF** (`Great Power & Bloc`, `Subjects & Vassals` table) reports
+
 **[0.4](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.4) - 2026-12-03**:
 
 ![State Information Diplomacy Tab — Great Power Rank & Diplomatic Action Desk](../images/v0.4-diplomacy-and-action-desk.png)
