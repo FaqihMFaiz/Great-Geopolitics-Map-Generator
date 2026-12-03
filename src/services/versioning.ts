@@ -26,8 +26,8 @@ import { sentences, t } from "@/utils/i18n";
 import { findEl } from "@/utils/node-utils";
 
 export const VERSION = "1.157.0"; // upstream .map format compatibility version
-export const FORK_VERSION = "0.4.1";
-export const DISPLAY_VERSION = "0.4.1";
+export const FORK_VERSION = "0.4.2";
+export const DISPLAY_VERSION = "0.4.2";
 export const FORK_VERSION_KEY = "ggmg-version";
 
 export function parseMapVersion(version: string): string {

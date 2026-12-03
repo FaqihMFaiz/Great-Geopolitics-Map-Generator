@@ -74,6 +74,7 @@ class AccountsModule {
   private sources: Record<string, unknown[]> = {}; // what each cache below describes
   private states = new Map<number, StateAccounts>();
   private world: StateAccounts | null = null;
+  private stateTrades = new Map<number, StateTrade>();
   private provinces = new Map<number, ProvinceAccounts>();
   private provinceTrades = new Map<number, ProvinceTrade>();
   private provinceGoods = new Map<number, ProvinceGoodProduction[]>();
@@ -100,28 +101,36 @@ class AccountsModule {
   }
 
   getTrade(stateId: number): StateTrade {
-    const trade: StateTrade = {
-      exports: 0,
-      imports: 0,
-      partners: new Map(),
-      exported: [],
-      imported: [],
-      exportedUnits: [],
-      importedUnits: []
-    };
+    this.indexStateTrades();
+    return this.stateTrades.get(stateId) ?? emptyTrade();
+  }
 
-    for (const deal of pack.deals) {
+  private indexStateTrades(): void {
+    if (!this.isStale("stateTrades")) return;
+    this.stateTrades.clear();
+    for (const deal of pack.deals ?? []) {
       const [burgId, marketId, goodId, kind, units] = deal;
       if (kind === DEAL_KINDS.kept) continue;
       const burgState = pack.burgs[burgId]?.state || 0;
-      const market = Markets.getState(Markets.get(marketId));
-      if (burgState === market || (burgState !== stateId && market !== stateId)) continue;
-      const isExport = kind === DEAL_KINDS.sale ? burgState === stateId : market === stateId;
-      const partner = burgState === stateId ? market : burgState;
+      const marketState = Markets.getState(Markets.get(marketId));
+      if (burgState === marketState) continue;
       const value = Deals.getGoodsValue(deal);
-      recordTradeEntry(trade, partner, goodId, units, value, isExport);
+      const isBurgExporter = kind === DEAL_KINDS.sale;
+
+      let bTrade = this.stateTrades.get(burgState);
+      if (!bTrade) {
+        bTrade = emptyTrade();
+        this.stateTrades.set(burgState, bTrade);
+      }
+      recordTradeEntry(bTrade, marketState, goodId, units, value, isBurgExporter);
+
+      let mTrade = this.stateTrades.get(marketState);
+      if (!mTrade) {
+        mTrade = emptyTrade();
+        this.stateTrades.set(marketState, mTrade);
+      }
+      recordTradeEntry(mTrade, burgState, goodId, units, value, !isBurgExporter);
     }
-    return trade;
   }
 
   /** External trade crossing province boundaries, keyed by partner province (0 for neutral) */

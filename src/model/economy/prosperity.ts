@@ -5,7 +5,7 @@ import { Corruption, type ProvinceCorruption } from "./corruption";
 import { DEAL_KINDS } from "./deals";
 import { DEMAND_PRIORITY, DEMAND_TARGET_FACTORS, getNeedsCost } from "./demand";
 import { Goods } from "./goods-generator";
-import { Output } from "./output";
+import { EMPTY_RURAL_OUTPUT, Output } from "./output";
 import { StateOrders } from "./state-orders";
 
 const NEEDS_SHARE = 0.2; // what needs met alone are worth: the rest comes from comfort and variety
@@ -16,6 +16,7 @@ const VARIETY_TOP = 8; // consuming this many goods in even measure is full vari
 const RURAL_COMFORT_TOP = 6; // a village's plenty: rural people are measured against village wants, not a city's
 const RURAL_VARIETY_TOP = 8;
 const INFRASTRUCTURE_SHARE = 0.15; // of prosperity, the state's public works serving its people
+const DEMAND_TOTAL_FACTOR = DEMAND_PRIORITY.reduce((sum, category) => sum + DEMAND_TARGET_FACTORS[category], 0);
 
 export const PROSPERITY_LEVELS = [
   "Desolate",
@@ -124,13 +125,22 @@ class ProsperityModule {
     const needsCost = getNeedsCost(options.map.goods);
     const infrastructure = this.getInfrastructure();
     const worked = this.getWorked(output ?? Output.getRural());
+    const goodValues: number[] = [];
+    for (const g of options.map?.goods ?? []) goodValues[g.i] = g.value || 0;
     const byMarket = new Map<number, { cellId: number; people: number; produce: number }[]>();
     for (const cellId of pack.cells.i) {
       const people = pack.cells.pop[cellId] || 0;
       const marketId = pack.cells.market[cellId];
       if (!people || !marketId) continue;
       let produce = 0;
-      for (const [goodId, units] of Object.entries(worked[cellId])) produce += units * (Goods.get(+goodId)?.value || 0);
+      const cellProd = worked[cellId];
+      if (cellProd && cellProd !== EMPTY_RURAL_OUTPUT) {
+        for (const goodIdStr in cellProd) {
+          const gid = +goodIdStr;
+          const val = goodValues[gid] ?? Goods.get(gid)?.value ?? 0;
+          produce += cellProd[gid] * val;
+        }
+      }
       const cells = byMarket.get(marketId) ?? [];
       cells.push({ cellId, people, produce });
       byMarket.set(marketId, cells);
@@ -139,12 +149,20 @@ class ProsperityModule {
     for (const market of pack.markets) {
       const cells = byMarket.get(market.i);
       if (!market.i || !market.rural || !cells) continue;
-      const totalProduce = cells.reduce((sum, cell) => sum + cell.produce, 0);
-      const totalPeople = cells.reduce((sum, cell) => sum + cell.people, 0);
-      // unsold produce stays with those who grew it; only what meets a need is lived on
+      let totalProduce = 0;
+      let totalPeople = 0;
       const grown: number[] = [];
-      for (const { cellId } of cells)
-        for (const [goodId, units] of Object.entries(worked[cellId])) grown[+goodId] = (grown[+goodId] || 0) + units;
+      for (const { cellId, people, produce } of cells) {
+        totalProduce += produce;
+        totalPeople += people;
+        const cellProd = worked[cellId];
+        if (cellProd && cellProd !== EMPTY_RURAL_OUTPUT) {
+          for (const goodIdStr in cellProd) {
+            const gid = +goodIdStr;
+            grown[gid] = (grown[gid] || 0) + cellProd[gid];
+          }
+        }
+      }
       const kept = (market.rural.kept ?? []).filter(([goodId]) => grown[goodId] && isNeeded(Goods.get(goodId)));
       for (const { cellId, people, produce } of cells) {
         const share = totalProduce ? produce / totalProduce : people / totalPeople;
@@ -178,7 +196,11 @@ class ProsperityModule {
       const shore = Output.getWorkingCell(cellId);
       if (shore === cellId || !pop[shore] || market[shore] !== market[cellId]) continue;
       const merged = { ...worked[shore] };
-      for (const [goodId, units] of Object.entries(output[cellId])) merged[+goodId] = (merged[+goodId] || 0) + units;
+      const cellProd = output[cellId];
+      for (const goodIdStr in cellProd) {
+        const gid = +goodIdStr;
+        merged[gid] = (merged[gid] || 0) + cellProd[gid];
+      }
       worked[shore] = merged;
     }
     return worked;
@@ -200,11 +222,13 @@ class ProsperityModule {
 
   /** Each need counts by its size */
   private getNeedsMet(people: number, covered: number[]): number {
-    const totalFactor = DEMAND_PRIORITY.reduce((sum, category) => sum + DEMAND_TARGET_FACTORS[category], 0);
-    return DEMAND_PRIORITY.reduce((sum, category, index) => {
-      const target = people * DEMAND_TARGET_FACTORS[category];
-      return sum + (DEMAND_TARGET_FACTORS[category] / totalFactor) * Math.min(1, covered[index] / target);
-    }, 0);
+    let score = 0;
+    for (let i = 0; i < DEMAND_PRIORITY.length; i++) {
+      const factor = DEMAND_TARGET_FACTORS[DEMAND_PRIORITY[i]];
+      const target = people * factor;
+      score += (factor / DEMAND_TOTAL_FACTOR) * Math.min(1, covered[i] / target);
+    }
+    return score;
   }
 
   private measure({
@@ -217,25 +241,37 @@ class ProsperityModule {
     varietyTop = VARIETY_TOP
   }: Consumption): Living {
     const bare = people * needsCost;
-    const covered = DEMAND_PRIORITY.map(() => 0);
+    const covered = needsMet === undefined ? new Array<number>(DEMAND_PRIORITY.length).fill(0) : null;
     const values: number[] = needsMet === undefined ? [] : [bare]; // rural fields count as one good worth bare needs
-    goods.forEach((units, goodId) => {
+    let total = needsMet === undefined ? 0 : bare;
+    for (let goodId = 0; goodId < goods.length; goodId++) {
+      const units = goods[goodId];
+      if (!units) continue;
       const good = Goods.get(goodId);
-      if (!good || !units) return;
-      values.push(units * good.value);
-      if (needsMet !== undefined) return; // no need to count what they cover
-      DEMAND_PRIORITY.forEach((category, index) => {
-        covered[index] += units * (good.demandCoverage?.[category] || 0);
-      });
-    });
+      if (!good) continue;
+      const v = units * good.value;
+      values.push(v);
+      total += v;
+      if (covered && good.demandCoverage) {
+        for (let i = 0; i < DEMAND_PRIORITY.length; i++) {
+          const cov = good.demandCoverage[DEMAND_PRIORITY[i]];
+          if (cov) covered[i] += units * cov;
+        }
+      }
+    }
 
-    const needs = needsMet ?? this.getNeedsMet(people, covered);
-    const total = values.reduce((sum, value) => sum + value, 0);
+    const needs = needsMet ?? this.getNeedsMet(people, covered!);
     const comfort = bare ? total / bare : 0;
-    const entropy = values.reduce(
-      (sum, value) => (value > 0 ? sum - (value / total) * Math.log(value / total) : sum),
-      0
-    );
+    let entropy = 0;
+    if (total > 0) {
+      for (let i = 0; i < values.length; i++) {
+        const value = values[i];
+        if (value > 0) {
+          const p = value / total;
+          entropy -= p * Math.log(p);
+        }
+      }
+    }
     const variety = total ? Math.exp(entropy) : 0;
 
     const comfortScore = comfort > 1 ? Math.min(1, Math.log(comfort) / Math.log(comfortTop)) : 0;

@@ -53,7 +53,22 @@ class EconomySimulationModule {
     Pack.markChanged();
   }
 
-  getBankingHubs(): BankingHubRank[] {
+  getBankingHubs(cache?: {
+    stabilityByState?: Map<number, number>;
+    corruptionByState?: Map<number, number>;
+  }): BankingHubRank[] {
+    const debtorsByLender = new Map<number, number[]>();
+    for (const other of pack.states ?? []) {
+      const lender = other?.economy?.lenderStateId;
+      if (!other?.i || other.removed || !lender || (other.economy?.debt || 0) <= 0) continue;
+      let list = debtorsByLender.get(lender);
+      if (!list) {
+        list = [];
+        debtorsByLender.set(lender, list);
+      }
+      list.push(other.i);
+    }
+
     const candidates: {
       state: State;
       liquidity: number;
@@ -64,18 +79,21 @@ class EconomySimulationModule {
 
     for (const state of pack.states ?? []) {
       if (!state || !levies(state) || state.economy.fiscalCrisis) continue;
-      const corruption = Corruption.ofState(state, state.economy.collected || 0);
+      let corruption = cache?.corruptionByState?.get(state.i);
+      if (corruption === undefined) {
+        corruption = Corruption.ofState(state, state.economy.collected || 0);
+        cache?.corruptionByState?.set(state.i, corruption);
+      }
       if (corruption > 30) continue;
       const acc = Accounts.ofState(state.i);
       const liquidity = acc?.strata?.bankingLiquidity ?? acc?.trade ?? 0;
       if (liquidity <= 0) continue;
-      const stability = Stability.get(state.i)?.stability ?? 0.5;
-      const debtors = (pack.states ?? [])
-        .filter(
-          other =>
-            other?.i && !other.removed && (other.economy?.debt || 0) > 0 && other.economy?.lenderStateId === state.i
-        )
-        .map(other => other.i);
+      let stability = cache?.stabilityByState?.get(state.i);
+      if (stability === undefined) {
+        stability = Stability.get(state.i)?.stability ?? 0.5;
+        cache?.stabilityByState?.set(state.i, stability);
+      }
+      const debtors = debtorsByLender.get(state.i) ?? [];
       candidates.push({ state, liquidity, stability, corruption, debtors });
     }
 
@@ -99,11 +117,16 @@ class EconomySimulationModule {
       .sort((a, b) => b.score - a.score || b.bankingLiquidity - a.bankingLiquidity);
   }
 
-  computeBorrowingRate(stateId: number, debtToGdp: number): number {
+  computeBorrowingRate(
+    stateId: number,
+    debtToGdp: number,
+    cachedStability?: number,
+    cachedCorruption?: number
+  ): number {
     const state = pack.states?.[stateId];
     if (!state) return 0.08;
-    const stab = Stability.get(stateId)?.stability ?? 0.5;
-    const corr = Corruption.ofState(state, state.economy.collected || 0);
+    const stab = cachedStability ?? Stability.get(stateId)?.stability ?? 0.5;
+    const corr = cachedCorruption ?? Corruption.ofState(state, state.economy.collected || 0);
     const penalty = state.economy.creditPenalty || 0;
     const polPrem = Politics.getPoliticalBorrowingPremium(state);
     return minmax(
@@ -148,11 +171,18 @@ class EconomySimulationModule {
       pack.deals = [];
       for (const market of pack.markets ?? []) if (market) market.goods = {};
 
-      Production.produce({ carryOver });
+      Production.produce({ carryOver, reuseRoutes: true });
       Taxes.collect();
-      Pack.markChanged();
 
-      const hubs = this.getBankingHubs();
+      const stabilityByState = new Map<number, number>();
+      const corruptionByState = new Map<number, number>();
+      for (const state of pack.states ?? []) {
+        if (!state || !levies(state)) continue;
+        corruptionByState.set(state.i, Corruption.ofState(state, state.economy.collected || 0));
+        stabilityByState.set(state.i, Stability.get(state.i)?.stability ?? 0.5);
+      }
+
+      const hubs = this.getBankingHubs({ stabilityByState, corruptionByState });
       const eligibleHubs = hubs.filter(h => h.score >= 35);
       const hubScoreById = new Map(hubs.map(h => [h.stateId, h.score]));
       const nextCycle = (root?.simCycle || 0) + 1;
@@ -173,7 +203,12 @@ class EconomySimulationModule {
         let prevLender = state.economy.lenderStateId || 0;
         const annualGdp = Math.max(gdp * 12, 10);
         const prevRatio = prevDebt / annualGdp;
-        const annualRate = this.computeBorrowingRate(state.i, prevRatio);
+        const annualRate = this.computeBorrowingRate(
+          state.i,
+          prevRatio,
+          stabilityByState.get(state.i),
+          corruptionByState.get(state.i)
+        );
         let interestDue = prevDebt * annualRate * (monthsPerStep / 12);
 
         // War against your foreign creditor repudiates debt service and breaks credit ties
@@ -392,6 +427,8 @@ class EconomySimulationModule {
     const removedCoalitionIds = new Set<string>();
     if (dipRoot) {
       dipRoot.log = [];
+      dipRoot.wars = [];
+      dipRoot.crises = [];
       dipRoot.cycle = 0;
       if (dipRoot.blocs) {
         for (const b of dipRoot.blocs) {
@@ -402,6 +439,10 @@ class EconomySimulationModule {
     }
     for (const state of pack.states ?? []) {
       if (!state?.i || state.removed) continue;
+      for (const reg of state.military ?? []) {
+        if (reg.bx !== undefined) reg.x = reg.bx;
+        if (reg.by !== undefined) reg.y = reg.by;
+      }
       if (state.politics) {
         state.politics.successionCrisis = null;
         state.politics.activeCrisis = null;
@@ -470,15 +511,37 @@ class EconomySimulationModule {
       stateRates.set(state.i, { urbanGrowth, ruralGrowth, devRate });
     }
 
+    for (const state of states) {
+      if (!state?.i || state.removed) continue;
+      state.rural = 0;
+      state.urban = 0;
+    }
+    const provinces = pack.provinces ?? [];
+    for (const prov of provinces) {
+      if (!prov?.i || prov.removed) continue;
+      prov.rural = 0;
+      prov.urban = 0;
+    }
+
     for (const burg of pack.burgs ?? []) {
-      if (!burg?.i || burg.removed || !burg.state) continue;
-      const rates = stateRates.get(burg.state);
-      if (!rates || Math.abs(rates.urbanGrowth) < 1e-5) continue;
-      burg.population = rn(Math.max(0.2, (burg.population || 0.2) * (1 + rates.urbanGrowth)), 3);
+      if (!burg?.i || burg.removed) continue;
+      const sId = burg.state || 0;
+      if (sId) {
+        const rates = stateRates.get(sId);
+        if (rates && Math.abs(rates.urbanGrowth) >= 1e-5) {
+          burg.population = rn(Math.max(0.2, (burg.population || 0.2) * (1 + rates.urbanGrowth)), 3);
+        }
+        const sObj = states[sId];
+        if (sObj && !sObj.removed) sObj.urban = (sObj.urban || 0) + (burg.population || 0);
+      }
+      const pId = cells.province?.[burg.cell] || 0;
+      const pObj = pId ? provinces[pId] : undefined;
+      if (pObj && !pObj.removed) pObj.urban = (pObj.urban || 0) + (burg.population || 0);
     }
 
     let unlockedDeposits = 0;
     const devArr = cells.development;
+    const popArr = cells.pop;
     let accArr = devArr ? this.devAcc.get(cells) : undefined;
     if (devArr && !accArr) {
       accArr = new Float32Array(cells.i.length);
@@ -489,65 +552,52 @@ class EconomySimulationModule {
       if ((cells.h?.[c] ?? 0) < 20) continue;
       const sId = cells.state?.[c] || 0;
       const rates = sId ? stateRates.get(sId) : undefined;
-      if (!rates) continue;
+      let pop = popArr ? popArr[c] || 0 : 0;
 
-      if (cells.pop && cells.pop[c] > 0 && Math.abs(rates.ruralGrowth) >= 1e-5) {
-        cells.pop[c] = rn(Math.max(0.1, cells.pop[c] * (1 + rates.ruralGrowth)), 2);
+      if (rates) {
+        if (popArr && pop > 0 && Math.abs(rates.ruralGrowth) >= 1e-5) {
+          pop = rn(Math.max(0.1, pop * (1 + rates.ruralGrowth)), 2);
+          popArr[c] = pop;
+        }
+
+        if (devArr && accArr && rates.devRate > 0 && devArr[c] > 0 && devArr[c] < 100) {
+          const burgBonus = cells.burg?.[c] ? 1.45 : 0.85;
+          const nextAcc = accArr[c] + rates.devRate * burgBonus;
+          if (nextAcc >= 1) {
+            const stepUp = Math.floor(nextAcc);
+            accArr[c] = nextAcc - stepUp;
+            const prevDev = devArr[c];
+            const newDev = Math.min(100, prevDev + stepUp);
+            devArr[c] = newDev;
+            const goodId = cells.good?.[c] || 0;
+            const good = goodId ? Goods.get(goodId) : undefined;
+            if (good?.discoveryThreshold && prevDev < good.discoveryThreshold && newDev >= good.discoveryThreshold) {
+              if (!Output.isDepositDormant(good, c)) unlockedDeposits++;
+            }
+          } else {
+            accArr[c] = nextAcc;
+          }
+        }
       }
 
-      if (devArr && accArr && rates.devRate > 0 && devArr[c] > 0 && devArr[c] < 100) {
-        const burgBonus = cells.burg?.[c] ? 1.45 : 0.85;
-        const nextAcc = accArr[c] + rates.devRate * burgBonus;
-        if (nextAcc >= 1) {
-          const stepUp = Math.floor(nextAcc);
-          accArr[c] = nextAcc - stepUp;
-          const prevDev = devArr[c];
-          const newDev = Math.min(100, prevDev + stepUp);
-          devArr[c] = newDev;
-          const goodId = cells.good?.[c] || 0;
-          const good = goodId ? Goods.get(goodId) : undefined;
-          if (good?.discoveryThreshold && prevDev < good.discoveryThreshold && newDev >= good.discoveryThreshold) {
-            if (!Output.isDepositDormant(good, c)) unlockedDeposits++;
-          }
-        } else {
-          accArr[c] = nextAcc;
-        }
+      if (popArr && pop > 0) {
+        const sObj = sId ? states[sId] : undefined;
+        if (sObj && !sObj.removed) sObj.rural = (sObj.rural || 0) + pop;
+        const pId = cells.province?.[c] || 0;
+        const pObj = pId ? provinces[pId] : undefined;
+        if (pObj && !pObj.removed) pObj.rural = (pObj.rural || 0) + pop;
       }
     }
 
-    // Keep cached state & province rural/urban sums synchronized with drifted cell/burg populations
     for (const state of states) {
       if (!state?.i || state.removed) continue;
-      state.rural = 0;
-      state.urban = 0;
+      state.rural = rn(state.rural || 0, 2);
+      state.urban = rn(state.urban || 0, 2);
     }
-    for (const prov of pack.provinces ?? []) {
+    for (const prov of provinces) {
       if (!prov?.i || prov.removed) continue;
-      prov.rural = 0;
-      prov.urban = 0;
-    }
-    if (cells.pop) {
-      for (const c of cells.i) {
-        if ((cells.h?.[c] ?? 0) < 20) continue;
-        const pop = cells.pop[c] || 0;
-        const sId = cells.state?.[c] || 0;
-        if (sId && states[sId] && !states[sId].removed) states[sId].rural = rn((states[sId].rural || 0) + pop, 2);
-        const pId = cells.province?.[c] || 0;
-        if (pId && pack.provinces?.[pId] && !pack.provinces[pId].removed) {
-          pack.provinces[pId].rural = rn((pack.provinces[pId].rural || 0) + pop, 2);
-        }
-      }
-    }
-    for (const burg of pack.burgs ?? []) {
-      if (!burg?.i || burg.removed) continue;
-      const sId = burg.state || 0;
-      if (sId && states[sId] && !states[sId].removed) {
-        states[sId].urban = rn((states[sId].urban || 0) + (burg.population || 0), 2);
-      }
-      const pId = cells.province?.[burg.cell] || 0;
-      if (pId && pack.provinces?.[pId] && !pack.provinces[pId].removed) {
-        pack.provinces[pId].urban = rn((pack.provinces[pId].urban || 0) + (burg.population || 0), 2);
-      }
+      prov.rural = rn(prov.rural || 0, 2);
+      prov.urban = rn(prov.urban || 0, 2);
     }
 
     return unlockedDeposits;

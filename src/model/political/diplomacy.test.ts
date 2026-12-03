@@ -3,10 +3,12 @@ import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import { Diplomacy } from "./diplomacy";
 import { noFinance } from "./states-generator";
+import { computeProvinceUnrestList } from "./unrest";
 
 function setupDiplomacyWorld() {
   globalThis.options = {
     map: {
+      graph: { width: 1000, height: 600 },
       units: { population: { scale: 1000, urbanization: { rate: 1 } } },
       military: { units: [{ name: "infantry", power: 1 }] }
     }
@@ -264,5 +266,101 @@ describe("Diplomacy model (v0.4.0)", () => {
     const coalRes = Diplomacy.evaluateCoalitions();
     expect(coalRes.formed).toBe(1);
     expect(Diplomacy.getCoalitionsTargeting(1)).toHaveLength(1);
+  });
+
+  it("runs hybrid wars: regiment advance, occupation, war exhaustion unrest, and border-changing peace", () => {
+    pack.cells.i = [0, 1, 2, 3] as any;
+    pack.cells.state = [1, 2, 3, 3] as any;
+    pack.cells.province = [1, 2, 3, 4] as any;
+    pack.cells.c = [[1], [0, 2], [1, 3], [2]] as any;
+    pack.burgs = [
+      { i: 0 },
+      { i: 1, name: "Valoria City", cell: 0, x: 50, y: 50, state: 1, capital: 1 },
+      { i: 2, name: "Oak City", cell: 1, x: 150, y: 50, state: 2, capital: 1 },
+      { i: 3, name: "Drakehold", cell: 2, x: 250, y: 50, state: 3, capital: 1 },
+      { i: 4, name: "Borderfort", cell: 3, x: 200, y: 50, state: 3, capital: 0 }
+    ] as any;
+    pack.provinces = [
+      { i: 0 },
+      { i: 1, state: 1, name: "Valoric Heart", burg: 1, pole: [50, 50], cells: 1, center: 0, neighbors: [2] },
+      { i: 2, state: 2, name: "Oaklands", burg: 2, pole: [150, 50], cells: 1, center: 1, neighbors: [1, 3] },
+      { i: 3, state: 3, name: "Drake Capital", burg: 3, pole: [250, 50], cells: 1, center: 2, neighbors: [4] },
+      { i: 4, state: 3, name: "Drakemarch", burg: 4, pole: [200, 50], cells: 1, center: 3, neighbors: [2, 3] }
+    ] as any;
+    pack.states[1].capital = 1;
+    pack.states[1].military = [
+      { i: 0, a: 20, u: { infantry: 20 }, x: 50, y: 50, bx: 50, by: 50, cell: 0, state: 1 } as any
+    ];
+    pack.states[3].capital = 3;
+    pack.states[3].military = [
+      { i: 0, a: 2, u: { infantry: 2 }, x: 250, y: 50, bx: 250, by: 50, cell: 2, state: 3 } as any
+    ];
+
+    const decl = Diplomacy.declareWar(1, 3, "conquest", { force: true, targetProvinceId: 4 });
+    expect(decl.ok).toBe(true);
+    const war = decl.war!;
+    expect(pack.states[1].diplomacy![3]).toBe("Enemy");
+    expect(Diplomacy.areAtWar(1, 3)).toBe(true);
+    expect(Diplomacy.getActiveWars(1)).toHaveLength(1);
+
+    Diplomacy.advanceCycle(3, 1, () => 0.5);
+    expect(war.battles).toBeGreaterThanOrEqual(1);
+    expect(war.attackerCasualties + war.defenderCasualties).toBeGreaterThan(0);
+    expect(pack.states[1].military![0].x).toBeGreaterThan(50);
+
+    // War exhaustion drives unrest in provinces when exhaustion >= 15
+    pack.states[1].diplomacyMeta!.warExhaustion = 40;
+    const unrestRows = computeProvinceUnrestList(pack.states[1] as any, "pluralist", 0.9, false);
+    expect(unrestRows[0]?.drivers).toContain("War exhaustion");
+
+    // Border transfer respects Allow Border Changes toggle
+    Diplomacy.setAllowBorderChanges(false);
+    const blockedCede = Diplomacy.signPeaceTreaty(war.id, { victorSide: "attackers", cedeProvinceIds: [4] });
+    expect(blockedCede.ok).toBe(true);
+    expect(blockedCede.cededProvinces).toBe(0);
+    expect(pack.provinces[4].state).toBe(3);
+
+    // Re-declare & allow border change -> province transfers and regiments snap home
+    const decl2 = Diplomacy.declareWar(1, 3, "conquest", { force: true, targetProvinceId: 4 });
+    expect(decl2.ok).toBe(true);
+    Diplomacy.advanceCycle(3, 5, () => 0.5);
+    Diplomacy.setAllowBorderChanges(true);
+    const peace2 = Diplomacy.signPeaceTreaty(decl2.war!.id, {
+      victorSide: "attackers",
+      reparations: true,
+      cedeProvinceIds: [4]
+    });
+    expect(peace2.cededProvinces).toBe(1);
+    expect(pack.provinces[4].state).toBe(1);
+    expect(pack.cells.state[3]).toBe(1);
+    expect(pack.states[1].military![0].x).toBe(50);
+    expect(Diplomacy.hasActiveTreaty(1, 3, "truce")).toBe(true);
+  });
+
+  it("manages Great Power Crises through siding, Congress compromise, and war escalation", () => {
+    pack.provinces = [
+      { i: 0 },
+      { i: 1, state: 1, name: "Heartland" },
+      { i: 2, state: 2, name: "Midlands" },
+      { i: 3, state: 3, name: "Disputed Valley" }
+    ] as any;
+    Diplomacy.setAllowBorderChanges(true);
+
+    const c1 = Diplomacy.startCrisis(1, 3, "border_flashpoint", 3);
+    expect(c1.ok).toBe(true);
+    expect(Diplomacy.takeCrisisSide(2, c1.crisis!.id, "defender")).toBe(true);
+    expect(c1.crisis!.defenderBackers).toContain(2);
+
+    const comp = Diplomacy.resolveCrisis(c1.crisis!.id, "yield_demand");
+    expect(comp.ok).toBe(true);
+    expect(comp.war).toBeUndefined();
+    expect(pack.provinces[3].state).toBe(1);
+
+    const c2 = Diplomacy.startCrisis(1, 2, "coalition_ultimatum");
+    expect(c2.ok).toBe(true);
+    const esc = Diplomacy.resolveCrisis(c2.crisis!.id, "escalate_war");
+    expect(esc.ok).toBe(true);
+    expect(esc.war).toBeDefined();
+    expect(Diplomacy.areAtWar(1, 2)).toBe(true);
   });
 });

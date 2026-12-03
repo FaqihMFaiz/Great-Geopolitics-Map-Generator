@@ -69,6 +69,10 @@ type BurgDay = {
   activeGoalGoodId: number | null;
   sources: QuoteCache<SourceQuote | null>; // cheapest other market, null when none
   modifiers: number[]; // by good: getModifiers at the burg's cell
+  craftMult: number;
+  specMult: number;
+  dev: number;
+  recipesByGood: (Recipe[] | undefined)[];
   methods: Record<number, string>; // chosen production method name per good id
 };
 
@@ -206,7 +210,7 @@ export class ProductionModule {
     Pack.markChanged();
   }
 
-  produce(opts?: { carryOver?: MarketCarryOver }) {
+  produce(opts?: { carryOver?: MarketCarryOver; reuseRoutes?: boolean }) {
     Output.forgetZones(); // rebuild lookup to reflect any in-place zone edits
     // licenses first: the margin rate follows them
     for (const market of pack.markets) {
@@ -218,7 +222,7 @@ export class ProductionModule {
     const rural = Output.getRural();
     Trade.collectRuralProduction(rural, opts?.carryOver);
     Trade.initializeMarketPrices(opts?.carryOver);
-    Trade.measureRoutes();
+    Trade.measureRoutes(opts?.reuseRoutes ? { reuseRoutes: true } : undefined);
     const recording = EconomyDebug.start();
 
     const index = this.buildProductionIndex(options.map.goods);
@@ -329,6 +333,15 @@ export class ProductionModule {
     const goals =
       deposit && !index.productiveGoods.includes(deposit) ? [...index.productiveGoods, deposit] : index.productiveGoods;
 
+    const state = pack.states?.[burg.state || 0];
+    const doctrineMods = getDoctrineModifiers(state);
+    const craftMult =
+      doctrineMods.craftOutputMult *
+      getSubsidyBoost(state, "craft") *
+      Infrastructure.getCraftMultiplier(burg) *
+      Output.getProvinceIndustryMultiplier(burg.cell) *
+      getPoliticalCrisisOutputMultiplier(state);
+
     return {
       burg,
       market,
@@ -352,6 +365,10 @@ export class ProductionModule {
       activeGoalGoodId: null,
       sources: { turn: 0, quotes: [] },
       modifiers: [],
+      craftMult,
+      specMult: doctrineMods.specializationMult,
+      dev: Development.ofCell(burg.cell),
+      recipesByGood: [],
       methods: {}
     };
   }
@@ -885,14 +902,7 @@ export class ProductionModule {
   /** The good's modifiers at the burg, fixed for the run; a deposit gives more while it lasts */
   private getBurgModifiers(day: BurgDay, good: Good): number {
     if (day.modifiers[good.i] === undefined) {
-      const state = pack.states?.[day.burg.state || 0];
-      const craftMult =
-        getDoctrineModifiers(state).craftOutputMult *
-        getSubsidyBoost(state, "craft") *
-        Infrastructure.getCraftMultiplier(day.burg) *
-        Output.getProvinceIndustryMultiplier(day.burg.cell) *
-        getPoliticalCrisisOutputMultiplier(state);
-      day.modifiers[good.i] = Output.getModifiers(good, day.burg.cell) * craftMult;
+      day.modifiers[good.i] = Output.getModifiers(good, day.burg.cell) * day.craftMult;
     }
     return day.modifiers[good.i] * (this.isWorkingDeposit(day, good) ? DEPOSIT_OUTPUT : 1);
   }
@@ -914,11 +924,17 @@ export class ProductionModule {
   /** Working its deposit of the good while that lasts, otherwise the development-unlocked methods & recipes */
   private getRecipes(index: ProductionIndex, day: BurgDay, good: Good): Recipe[] | undefined {
     if (this.isWorkingDeposit(day, good)) return [{ good, ingredients: [] }];
+    if (day.recipesByGood[good.i] !== undefined || good.i in day.recipesByGood) return day.recipesByGood[good.i];
     const list = index.recipesByOutput[good.i];
-    if (!list?.length) return undefined;
-    if (!list.some(r => r.minDevelopment)) return list;
-    const dev = Development.ofCell(day.burg.cell);
-    return list.filter(r => !r.minDevelopment || dev >= r.minDevelopment);
+    if (!list?.length) {
+      day.recipesByGood[good.i] = undefined;
+      return undefined;
+    }
+    const filtered = !list.some(r => r.minDevelopment)
+      ? list
+      : list.filter(r => !r.minDevelopment || day.dev >= r.minDevelopment);
+    day.recipesByGood[good.i] = filtered;
+    return filtered;
   }
 
   private getSpecialization(index: ProductionIndex, day: BurgDay, goodId: number): number {
@@ -927,8 +943,7 @@ export class ProductionModule {
     const market = marketWorkforce ? (index.marketWorkers[day.market.i]?.[goodId] || 0) / marketWorkforce : 0;
     const world = index.worldWorkforce ? (index.worldWorkers[goodId] || 0) / index.worldWorkforce : 0;
     const excess = world ? Math.min(Math.max(market / world - 1, 0), 1) : 0;
-    const specMult = getDoctrineModifiers(pack.states?.[day.burg.state || 0]).specializationMult;
-    return 1 + BURG_SPECIALIZATION * specMult * Math.min(own, 1) + MARKET_SPECIALIZATION * excess;
+    return 1 + BURG_SPECIALIZATION * day.specMult * Math.min(own, 1) + MARKET_SPECIALIZATION * excess;
   }
 
   /** Output value per worker: the lot's best price less sales tax, as input prices include theirs */

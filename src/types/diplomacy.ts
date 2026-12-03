@@ -19,6 +19,22 @@ export type PowerBlocKind =
   | "trade_confederation"
   | "coalition";
 
+export type CasusBelliKind =
+  | "conquest"
+  | "reclamation"
+  | "trade_war"
+  | "succession"
+  | "independence"
+  | "coalition"
+  | "regime_change"
+  | "humiliation";
+
+export type DiplomaticCrisisKind =
+  | "separatist_crisis"
+  | "succession_crisis"
+  | "border_flashpoint"
+  | "coalition_ultimatum";
+
 export type AiPersonalityId = "opportunist" | "status_quo" | "expansionist" | "mercantile" | "defensive";
 
 export type DiplomaticTreaty = {
@@ -47,6 +63,49 @@ export type PowerBloc = {
   color?: string;
 };
 
+export type DiplomaticWar = {
+  id: string;
+  name: string;
+  casusBelli: CasusBelliKind;
+  attackerLeaderId: number;
+  defenderLeaderId: number;
+  attackers: number[];
+  defenders: number[];
+  startedCycle: number;
+  warscore: number; // -100 (defender) .. +100 (attacker)
+  occupiedProvinces: Record<number, number>; // provinceId -> occupying stateId
+  attackerCasualties: number;
+  defenderCasualties: number;
+  battles: number;
+  targetProvinceId?: number;
+};
+
+export type PeaceTerms = {
+  victorSide?: "attackers" | "defenders" | "white_peace";
+  whitePeace?: boolean;
+  reparations?: boolean;
+  forcedVassalization?: boolean;
+  forcedRegimeChange?: boolean;
+  forcedTradePact?: boolean;
+  humiliate?: boolean;
+  cedeProvinceIds?: number[];
+  liberateSubjectIds?: number[];
+};
+
+export type DiplomaticCrisis = {
+  id: string;
+  name: string;
+  kind: DiplomaticCrisisKind;
+  aggressorId: number;
+  defenderId: number;
+  targetProvinceId?: number;
+  tension: number; // 0..100
+  startedCycle: number;
+  aggressorBackers: number[];
+  defenderBackers: number[];
+  abstained: number[];
+};
+
 export type DiplomacyEventKind =
   | "treaty_signed"
   | "treaty_broken"
@@ -66,7 +125,11 @@ export type DiplomacyEventKind =
   | "coalition_disbanded"
   | "independence_supported"
   | "personal_union_formed"
-  | "crisis_started";
+  | "crisis_started"
+  | "crisis_resolved"
+  | "province_ceded"
+  | "province_occupied"
+  | "battle_fought";
 
 export type DiplomacyLogEntry = {
   id: string;
@@ -98,12 +161,16 @@ export type WorldDiplomacyRoot = {
   editMode: DiplomacyEditMode;
   treaties: DiplomaticTreaty[];
   blocs: PowerBloc[];
+  wars: DiplomaticWar[];
+  crises: DiplomaticCrisis[];
   log: DiplomacyLogEntry[];
   allowAiWars: boolean;
   allowBorderChanges: boolean;
   cycle: number;
   nextTreatySeq: number;
   nextBlocSeq: number;
+  nextWarSeq: number;
+  nextCrisisSeq: number;
 };
 
 export type OpinionDriver = {
@@ -180,4 +247,6 @@ export type StateDiplomacySnapshot = {
   coalitionsAgainstMe: PowerBloc[];
   claimedTargets: number[];
   claimantsOnMe: number[];
+  activeWars: DiplomaticWar[];
+  activeCrises: DiplomaticCrisis[];
 };

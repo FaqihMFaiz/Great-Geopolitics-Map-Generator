@@ -1,6 +1,7 @@
 import { Controllers } from "@/controllers";
 import { RULER_TRAIT_CATALOG } from "@/data/politics";
 import { EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
+import { Diplomacy } from "@/model/political/diplomacy";
 import { REGIME_FAMILY_COLORS, REGIME_FAMILY_LABELS } from "@/model/political/political-lenses-data";
 import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
@@ -98,6 +99,8 @@ export type PoliticalLedgerData = {
   months: number;
   autoShocks: boolean;
   allowSecessions: boolean;
+  allowAiWars: boolean;
+  allowBorderChanges: boolean;
   stateCount: number;
   avgLegitimacy: number;
   avgUnrest: number;
@@ -179,6 +182,8 @@ export function buildPoliticalLedgerData(): PoliticalLedgerData {
   const { cycle, months } = EconomySimulation.getClock();
   const autoShocks = EconomySimulation.isAutoShocks?.() ?? true;
   const allowSecessions = Politics.isAllowSecessions?.() ?? true;
+  const allowAiWars = Diplomacy.isAllowAiWars?.() ?? true;
+  const allowBorderChanges = Diplomacy.isAllowBorderChanges?.() ?? true;
 
   const states: PolLedgerStateRow[] = [];
   const familyMap = new Map<RegimeFamily, number>();
@@ -341,6 +346,8 @@ export function buildPoliticalLedgerData(): PoliticalLedgerData {
     months,
     autoShocks,
     allowSecessions,
+    allowAiWars,
+    allowBorderChanges,
     stateCount: n,
     avgLegitimacy,
     avgUnrest,
@@ -689,6 +696,12 @@ function wireEvents(host: HTMLElement): void {
     } else if (target.id === "plAllowSecessions") {
       Politics.setAllowSecessions((target as HTMLInputElement).checked);
       refreshEditors();
+    } else if (target.id === "plAllowAiWars") {
+      Diplomacy.setAllowAiWars((target as HTMLInputElement).checked);
+      refreshEditors();
+    } else if (target.id === "plAllowBorderChanges") {
+      Diplomacy.setAllowBorderChanges((target as HTMLInputElement).checked);
+      refreshEditors();
     }
   });
 
@@ -789,6 +802,8 @@ function render(): void {
       <span class="pl-badge accent">${t("{{y}}y {{m}}m", { y: years, m: remM })}</span>
       <label class="pl-toggle"><input id="plAutoShocks" type="checkbox" class="native" ${data.autoShocks ? "checked" : ""}/><span>${t("Auto-roll Shocks")}</span></label>
       <label class="pl-toggle" data-tip="${t("Allow provincial separatism at 100% to spawn independent breakaway states")}"><input id="plAllowSecessions" type="checkbox" class="native" ${data.allowSecessions ? "checked" : ""}/><span>${t("Allow Secessions")}</span></label>
+      <label class="pl-toggle" data-tip="${t("Allow AI realms to declare wars and spark crises during simulation ticks")}"><input id="plAllowAiWars" type="checkbox" class="native" ${data.allowAiWars ? "checked" : ""}/><span>${t("Allow AI Wars")}</span></label>
+      <label class="pl-toggle" data-tip="${t("Allow victorious peace treaties to transfer occupied provinces across borders")}"><input id="plAllowBorderChanges" type="checkbox" class="native" ${data.allowBorderChanges ? "checked" : ""}/><span>${t("Allow Border Changes")}</span></label>
       <input id="plSearchInput" class="pl-search" type="search" value="${escapeHtml(searchTerm)}" placeholder="${t("Filter states, dynasties, regimes...")}"/>
     </div>
     <div class="pl-group">

@@ -1188,4 +1188,34 @@ describe("StateOverview", () => {
     body.querySelector<HTMLElement>('[data-action="dissolvePowerBloc"]')!.click();
     expect(pack.states[0].worldDiplomacy?.blocs).toHaveLength(0);
   });
+
+  it("renders v0.4.2 War & Crisis controls, Peace negotiation, and Active Wars PDF", () => {
+    StateOverview.open(1, "diplomacy");
+    const body = document.getElementById("stateOverviewBody")!;
+
+    const aiToggle = body.querySelector<HTMLInputElement>("input[data-allow-ai-wars]")!;
+    aiToggle.checked = false;
+    aiToggle.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[0].worldDiplomacy?.allowAiWars).toBe(false);
+
+    const cbSel = body.querySelector<HTMLSelectElement>("select[data-diplomacy-cb]")!;
+    cbSel.value = "reclamation";
+    cbSel.dispatchEvent(new Event("change", { bubbles: true }));
+
+    body.querySelector<HTMLElement>('[data-action="declareWar"]')!.click();
+    expect(body.textContent).toContain("Active Wars & Peace Negotiation");
+    expect(pack.states[0].worldDiplomacy?.wars).toHaveLength(1);
+
+    pdfDownloadMock.mockClear();
+    document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
+    expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Active Wars");
+
+    body.querySelector<HTMLElement>('[data-action="signPeace"]')!.click();
+    expect(pack.states[0].worldDiplomacy?.wars).toHaveLength(0);
+
+    body.querySelector<HTMLElement>('[data-action="sparkCrisis"]')!.click();
+    expect(body.textContent).toContain("Great Power Crises & Congresses");
+    body.querySelector<HTMLElement>('[data-action="resolveCrisis"][data-outcome="yield_demand"]')!.click();
+    expect(pack.states[0].worldDiplomacy?.crises).toHaveLength(0);
+  });
 });

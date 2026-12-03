@@ -1,4 +1,7 @@
 import {
+  CASUS_BELLI_CATALOG,
+  CASUS_BELLI_KINDS,
+  CRISIS_CATALOG,
   POWER_BLOC_CATALOG,
   POWER_BLOC_KINDS,
   RELATIONS,
@@ -8,7 +11,7 @@ import {
   TREATY_KINDS
 } from "@/data/diplomacy";
 import { Diplomacy } from "@/model/political/diplomacy";
-import type { PowerBlocKind, TreatyKind } from "@/types/diplomacy";
+import type { CasusBelliKind, PowerBlocKind, TreatyKind } from "@/types/diplomacy";
 import { t } from "@/utils/i18n";
 import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
@@ -19,6 +22,7 @@ export type DiplomacyTabDeps = {
   draftTargetId: number;
   draftTreatyKind: TreatyKind;
   draftBlocKind: PowerBlocKind;
+  draftCbKind: CasusBelliKind;
   relationPriority: Record<string, number>;
   relationBadgeStyles: Record<string, { bg: string; color: string; border: string }>;
   kinshipLabel: (kinship: -1 | 0 | 1 | 2) => string;
@@ -52,6 +56,11 @@ function getStateDisplayName(stateId: number): string {
 function getStateColor(stateId: number): string {
   const s = typeof pack !== "undefined" ? pack.states?.[stateId] : undefined;
   return s?.color || "#999";
+}
+
+function getProvinceDisplayName(provinceId: number): string {
+  const p = typeof pack !== "undefined" ? pack.provinces?.[provinceId] : undefined;
+  return p?.fullName || p?.name || `${t("Province")} ${provinceId}`;
 }
 
 function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
@@ -102,14 +111,34 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
   const partnerInfamy = pack.states?.[targetId]?.diplomacyMeta?.infamy ?? 0;
   const coalitionEligible = editMode === "sandbox" || partnerInfamy >= 45;
   const supportIndepDisabled = !partnerIsSubject || alreadySub || partnerOverlordId === d.stateId;
+  const cbKind: CasusBelliKind = CASUS_BELLI_CATALOG[deps.draftCbKind] ? deps.draftCbKind : "conquest";
+  const cbOptions = CASUS_BELLI_KINDS.map(k => {
+    const def = CASUS_BELLI_CATALOG[k];
+    return `<option value="${k}"${k === cbKind ? " selected" : ""}>${escapeHtml(def.label)}</option>`;
+  }).join("");
+  const alreadyAtWar = Diplomacy.areAtWar(d.stateId, targetId);
+  const aiWarsOn = Diplomacy.isAllowAiWars?.() ?? true;
+  const borderChangesOn = Diplomacy.isAllowBorderChanges?.() ?? true;
 
   return /* html */ `
     <div class="so-section so-dip-desk">
       <div class="so-section-head">
         <h4>${t("Diplomatic Action Desk")}</h4>
-        <div class="so-subtabs">
-          <button type="button" class="so-subtab ${editMode === "simulation" ? "active" : ""}" data-action="setDiplomacyEditMode" data-mode="simulation" data-tip="${t("Target state acceptance score governs treaty proposals")}">${t("Simulation Mode")}</button>
-          <button type="button" class="so-subtab ${editMode === "sandbox" ? "active" : ""}" data-action="setDiplomacyEditMode" data-mode="sandbox" data-tip="${t("Worldbuilder sandbox mode: enact treaties directly by decree")}">${t("Instant Sandbox")}</button>
+        <div class="so-dip-head-right">
+          <div class="so-dip-rules">
+            <label class="so-dip-toggle" data-tip="${t("Allow AI realms to declare wars and spark crises during simulation ticks")}">
+              <input type="checkbox" data-allow-ai-wars ${aiWarsOn ? "checked" : ""}/>
+              <span>${t("Allow AI Wars")}</span>
+            </label>
+            <label class="so-dip-toggle" data-tip="${t("Allow victorious peace treaties to transfer occupied provinces across borders")}">
+              <input type="checkbox" data-allow-border-changes ${borderChangesOn ? "checked" : ""}/>
+              <span>${t("Allow Border Changes")}</span>
+            </label>
+          </div>
+          <div class="so-subtabs">
+            <button type="button" class="so-subtab ${editMode === "simulation" ? "active" : ""}" data-action="setDiplomacyEditMode" data-mode="simulation" data-tip="${t("Target state acceptance score governs treaty proposals")}">${t("Simulation Mode")}</button>
+            <button type="button" class="so-subtab ${editMode === "sandbox" ? "active" : ""}" data-action="setDiplomacyEditMode" data-mode="sandbox" data-tip="${t("Worldbuilder sandbox mode: enact treaties directly by decree")}">${t("Instant Sandbox")}</button>
+          </div>
         </div>
       </div>
       <div class="so-dip-controls">
@@ -140,6 +169,11 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
             ? `<button type="button" class="so-mini-btn" data-action="joinCoalition" data-target-id="${targetId}" data-tip="${t("Form or join an Anti-Hegemonic Coalition against this realm")}">${t("Coalition")}</button>`
             : ""
         }
+        <span class="so-dip-war-bar">
+          <select class="so-pol-cabinet-select" data-diplomacy-cb aria-label="${t("Casus Belli")}">${cbOptions}</select>
+          <button type="button" class="so-mini-btn warn" data-action="declareWar" data-target-id="${targetId}" data-cb-kind="${cbKind}"${alreadyAtWar ? " disabled" : ""} data-tip="${t("Declare war against this realm using the chosen Casus Belli")}">${alreadyAtWar ? t("At War") : t("Declare War")}</button>
+          <button type="button" class="so-mini-btn" data-action="sparkCrisis" data-target-id="${targetId}" data-tip="${t("Ignite an international crisis involving Great Powers")}">${t("Spark Crisis")}</button>
+        </span>
       </div>
     </div>`;
 }
@@ -397,6 +431,134 @@ function renderActiveTreatiesSection(d: StateDossier, formatPrice: (val: number)
     </div>`;
 }
 
+function renderActiveWarsSection(d: StateDossier): string {
+  const wars = d.diplomacy.snapshot.activeWars;
+  if (!wars.length) return "";
+
+  const warCards = wars
+    .map(war => {
+      const cbDef = CASUS_BELLI_CATALOG[war.casusBelli] || CASUS_BELLI_CATALOG.conquest;
+      const isAttacker = war.attackers.includes(d.stateId);
+      const ws = Math.round(war.warscore);
+      const myWs = isAttacker ? ws : -ws;
+      const wsClass = myWs > 10 ? "pos" : myWs < -10 ? "neg" : "neutral";
+      const fillPct = Math.min(100, Math.abs(ws));
+      const fillLeft = ws >= 0 ? 50 : Math.max(0, 50 - fillPct / 2);
+      const fillWidth = fillPct / 2;
+      const occEntries = Object.entries(war.occupiedProvinces);
+      const occBadges = occEntries.length
+        ? occEntries
+            .map(([pidStr, occStateId]) => {
+              const pid = Number(pidStr);
+              return `<span class="so-pill"><span class="so-swatch" style="background:${escapeHtml(getStateColor(occStateId))}"></span>${escapeHtml(getProvinceDisplayName(pid))} (${escapeHtml(getStateDisplayName(occStateId))})</span>`;
+            })
+            .join(" ")
+        : `<span class="so-muted">${t("No occupied provinces yet")}</span>`;
+
+      const attackersHtml = war.attackers
+        .map(
+          sid =>
+            `<button type="button" class="so-pill so-link-btn" data-action="inspectState" data-id="${sid}"><span class="so-swatch" style="background:${escapeHtml(getStateColor(sid))}"></span>${escapeHtml(getStateDisplayName(sid))}</button>`
+        )
+        .join(" ");
+      const defendersHtml = war.defenders
+        .map(
+          sid =>
+            `<button type="button" class="so-pill so-link-btn" data-action="inspectState" data-id="${sid}"><span class="so-swatch" style="background:${escapeHtml(getStateColor(sid))}"></span>${escapeHtml(getStateDisplayName(sid))}</button>`
+        )
+        .join(" ");
+
+      return /* html */ `
+        <div class="so-panel so-dip-war-card">
+          <div class="so-section-head">
+            <div>
+              <span class="so-rel-badge" style="background:#b91c1c;color:#fff;border-color:#b91c1c">${escapeHtml(cbDef.label)}</span>
+              <b>${escapeHtml(war.name)}</b>
+              <span class="so-muted">· ${t("Started")} ${t("Cycle")} ${war.startedCycle}</span>
+            </div>
+            <span class="so-pol-delta ${wsClass}">${t("Warscore")}: ${formatSignedScore(myWs)}%</span>
+          </div>
+          <div class="so-dip-scorebar" aria-label="${t("Warscore Balance")}">
+            <span class="so-dip-scorebar-mid"></span>
+            <span class="so-dip-scorebar-fill ${ws >= 0 ? "att" : "def"}" style="left:${fillLeft}%;width:${fillWidth}%"></span>
+          </div>
+          <div class="so-kv"><span><b>${t("Attackers")}:</b> ${attackersHtml}</span><span class="so-muted">${t("Casualties")}: ${si(war.attackerCasualties)}</span></div>
+          <div class="so-kv"><span><b>${t("Defenders")}:</b> ${defendersHtml}</span><span class="so-muted">${t("Casualties")}: ${si(war.defenderCasualties)}</span></div>
+          <div class="so-tags"><span class="so-muted">${t("Occupied Provinces")}:</span> ${occBadges}</div>
+          <div class="so-pol-preview-actions">
+            <select class="so-pol-cabinet-select" data-peace-terms data-war-id="${escapeHtml(war.id)}" aria-label="${t("Peace Terms")}">
+              <option value="victor_default">${t("Victor's Terms")}</option>
+              <option value="white_peace">${t("White Peace")}</option>
+              <option value="reparations">${t("War Reparations")}</option>
+              <option value="ceding">${t("Cede Occupied Provinces")}</option>
+              <option value="vassalize">${t("Enforce Subjugation")}</option>
+            </select>
+            <button type="button" class="so-btn primary" data-action="signPeace" data-war-id="${escapeHtml(war.id)}">${t("Sign Peace")}</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-section">
+      <div class="so-section-head">
+        <h4>${t("Active Wars & Peace Negotiation")}</h4>
+        <span class="so-count">${wars.length}</span>
+      </div>
+      ${warCards}
+    </div>`;
+}
+
+function renderActiveCrisesSection(d: StateDossier): string {
+  const crises = d.diplomacy.snapshot.activeCrises;
+  if (!crises.length) return "";
+
+  const cards = crises
+    .map(crisis => {
+      const def = CRISIS_CATALOG[crisis.kind];
+      const tension = Math.max(0, Math.min(100, Math.round(crisis.tension)));
+      const provText = crisis.targetProvinceId
+        ? ` · ${escapeHtml(getProvinceDisplayName(crisis.targetProvinceId))}`
+        : "";
+      const aggrBackers = crisis.aggressorBackers
+        .map(sid => `<span class="so-pill">${escapeHtml(getStateDisplayName(sid))}</span>`)
+        .join(" ");
+      const defBackers = crisis.defenderBackers
+        .map(sid => `<span class="so-pill">${escapeHtml(getStateDisplayName(sid))}</span>`)
+        .join(" ");
+
+      return /* html */ `
+        <div class="so-panel so-dip-war-card">
+          <div class="so-section-head">
+            <div>
+              <span class="so-badge warn">${escapeHtml(def.label)}</span>
+              <b>${escapeHtml(getStateDisplayName(crisis.aggressorId))} vs ${escapeHtml(getStateDisplayName(crisis.defenderId))}</b>${provText}
+            </div>
+            <span class="so-badge ${tension >= 75 ? "warn" : "accent"}">${t("Tension")}: ${tension}%</span>
+          </div>
+          <div class="so-dip-tension"><span class="so-dip-tension-fill" style="width:${tension}%"></span></div>
+          <div class="so-kv"><span><b>${t("Aggressor Coalition")}:</b> ${aggrBackers}</span><span><b>${t("Defender Coalition")}:</b> ${defBackers}</span></div>
+          <div class="so-pol-preview-actions">
+            <button type="button" class="so-mini-btn" data-action="takeCrisisSide" data-crisis-id="${escapeHtml(crisis.id)}" data-side="aggressor">${t("Back Demand")}</button>
+            <button type="button" class="so-mini-btn" data-action="takeCrisisSide" data-crisis-id="${escapeHtml(crisis.id)}" data-side="defender">${t("Back Defender")}</button>
+            <button type="button" class="so-mini-btn" data-action="resolveCrisis" data-crisis-id="${escapeHtml(crisis.id)}" data-outcome="yield_demand">${t("Compromise")}</button>
+            <button type="button" class="so-mini-btn" data-action="resolveCrisis" data-crisis-id="${escapeHtml(crisis.id)}" data-outcome="back_down">${t("Back Down")}</button>
+            <button type="button" class="so-mini-btn warn" data-action="resolveCrisis" data-crisis-id="${escapeHtml(crisis.id)}" data-outcome="escalate_war">${t("Escalate War")}</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-section">
+      <div class="so-section-head">
+        <h4>${t("Great Power Crises & Congresses")}</h4>
+        <span class="so-count">${crises.length}</span>
+      </div>
+      ${cards}
+    </div>`;
+}
+
 function renderDiplomacyChronicle(d: StateDossier): string {
   const entries = d.diplomacy.log;
   if (!entries.length) return "";
@@ -486,6 +648,8 @@ export function renderDiplomacyTabContent(d: StateDossier, deps: DiplomacyTabDep
     </div>
 
     ${renderActionDesk(d, deps)}
+    ${renderActiveWarsSection(d)}
+    ${renderActiveCrisesSection(d)}
     ${renderPowerBlocSection(d, deps)}
     ${renderSubjectsAndClaimsSection(d)}
     ${renderActiveTreatiesSection(d, formatPrice)}

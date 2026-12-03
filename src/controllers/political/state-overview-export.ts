@@ -1,5 +1,12 @@
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
-import { POWER_BLOC_CATALOG, RELATIONS, SUBJECT_TIERS, TREATY_CATALOG } from "@/data/diplomacy";
+import {
+  CASUS_BELLI_CATALOG,
+  CRISIS_CATALOG,
+  POWER_BLOC_CATALOG,
+  RELATIONS,
+  SUBJECT_TIERS,
+  TREATY_CATALOG
+} from "@/data/diplomacy";
 import {
   ECONOMIC_DOCTRINES,
   formatDoctrineEffects,
@@ -1880,6 +1887,54 @@ function exportDiplomacyPdf(d: StateDossier): void {
           SUBJECT_TIERS[sub.tier].label,
           `${sub.libertyDesire}%`,
           `${rn(sub.tributeShare * 100)}%`
+        ])
+      }
+    );
+  }
+
+  if (d.diplomacy.snapshot.activeWars.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("Active Wars"),
+        subtitle: `${d.diplomacy.snapshot.activeWars.length} ${t("active conflicts")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Conflict"), weight: 1.8 },
+          { label: t("Casus Belli"), weight: 1.2 },
+          { label: t("Warscore"), weight: 0.8, align: "right" },
+          { label: t("Occupied"), weight: 0.8, align: "right" }
+        ],
+        rows: d.diplomacy.snapshot.activeWars.map(war => [
+          war.name,
+          CASUS_BELLI_CATALOG[war.casusBelli]?.label || war.casusBelli,
+          `${Math.round(war.warscore)}%`,
+          String(Object.keys(war.occupiedProvinces).length)
+        ])
+      }
+    );
+  }
+
+  if (d.diplomacy.snapshot.activeCrises.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("Diplomatic Crises"),
+        subtitle: `${d.diplomacy.snapshot.activeCrises.length} ${t("active congresses")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Crisis"), weight: 1.8 },
+          { label: t("Flashpoint"), weight: 1.2 },
+          { label: t("Tension"), weight: 0.8, align: "right" }
+        ],
+        rows: d.diplomacy.snapshot.activeCrises.map(cr => [
+          cr.name,
+          CRISIS_CATALOG[cr.kind]?.label || cr.kind,
+          `${Math.round(cr.tension)}%`
         ])
       }
     );

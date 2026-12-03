@@ -3,6 +3,7 @@ import { Accounts } from "@/model/economy/accounts";
 import { ECONOMIC_SHOCK_TYPES, EconomicShocks, SHOCK_CATALOG } from "@/model/economy/economic-shocks";
 import { Markets } from "@/model/economy/markets-generator";
 import { EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
+import { Diplomacy } from "@/model/political/diplomacy";
 import { Politics } from "@/model/political/politics";
 import type { State } from "@/model/political/states-generator";
 import { formatPrice } from "@/model/units";
@@ -310,6 +311,14 @@ function bindEvents(): void {
       Politics.setAllowSecessions((target as HTMLInputElement).checked);
       return;
     }
+    if (target.id === "esAllowAiWars") {
+      Diplomacy.setAllowAiWars((target as HTMLInputElement).checked);
+      return;
+    }
+    if (target.id === "esAllowBorderChanges") {
+      Diplomacy.setAllowBorderChanges((target as HTMLInputElement).checked);
+      return;
+    }
     if (target.id === "esShockType") {
       populateTargetOptions();
     }
@@ -338,6 +347,14 @@ function render(): void {
       <span class="es-toggle" data-tip="${t("Allow provincial separatism at 100% to spawn independent breakaway states")}">
         <input id="esAllowSecessions" type="checkbox" class="checkbox" ${Politics.isAllowSecessions() ? "checked" : ""}/>
         <label for="esAllowSecessions" class="checkbox-label">${t("Allow Secessions")}</label>
+      </span>
+      <span class="es-toggle" data-tip="${t("Allow AI realms to declare wars and spark crises during simulation ticks")}">
+        <input id="esAllowAiWars" type="checkbox" class="checkbox" ${(Diplomacy.isAllowAiWars?.() ?? true) ? "checked" : ""}/>
+        <label for="esAllowAiWars" class="checkbox-label">${t("Allow AI Wars")}</label>
+      </span>
+      <span class="es-toggle" data-tip="${t("Allow victorious peace treaties to transfer occupied provinces across borders")}">
+        <input id="esAllowBorderChanges" type="checkbox" class="checkbox" ${(Diplomacy.isAllowBorderChanges?.() ?? true) ? "checked" : ""}/>
+        <label for="esAllowBorderChanges" class="checkbox-label">${t("Allow Border Changes")}</label>
       </span>
     </div>
     <div class="es-group">

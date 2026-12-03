@@ -8,7 +8,8 @@ import {
 } from "@/model/economy/demand";
 import { Markets } from "@/model/economy/markets-generator";
 import { Taxes } from "@/model/economy/taxes";
-import type { SocialStratumId, StrataSummary, StratumAccount } from "@/types/economy";
+import { Pack } from "@/model/graph/pack-generator";
+import type { Good, Market, SocialStratumId, StrataSummary, StratumAccount } from "@/types/economy";
 import { minmax, rn } from "@/utils/number-utils";
 
 export { blendStrataWantShares, SOCIAL_STRATA_IDS, STRATA_DEMAND_PROFILES, type StratumDemandProfile };
@@ -43,6 +44,47 @@ export function computeWeightedGini(buckets: { people: number; wage: number }[])
 }
 
 class SocialStrataModule {
+  private indexSources: unknown[] = [];
+  private indexData: {
+    foodGoods: Good[];
+    baseCost: number;
+    marketsByState: Map<number, Market[]>;
+  } | null = null;
+
+  private ensureIndex() {
+    const goodsList = options?.map?.goods ?? [];
+    const rev = typeof Pack?.revision === "number" ? Pack.revision : 0;
+    const mRev = typeof Markets?.revision === "number" ? Markets.revision : 0;
+    const sources = [pack?.deals, rev, mRev, goodsList, pack?.markets];
+    if (this.indexData && sources.every((v, i) => v === this.indexSources[i])) return this.indexData;
+
+    const foodGoods = goodsList.filter(g => (g.demandCoverage?.food || 0) > 0);
+    let baseMinCostPerUnit = Infinity;
+    for (const good of foodGoods) {
+      const cov = good.demandCoverage?.food || 0;
+      if (cov > 0 && good.value > 0) baseMinCostPerUnit = Math.min(baseMinCostPerUnit, good.value / cov);
+    }
+    const baseCost = Number.isFinite(baseMinCostPerUnit)
+      ? DEMAND_TARGET_FACTORS.food * baseMinCostPerUnit
+      : getNeedsCost(goodsList) * 0.4;
+
+    const marketsByState = new Map<number, Market[]>();
+    for (const market of pack?.markets ?? []) {
+      if (!market?.i) continue;
+      const sId = Markets.getState(market);
+      let arr = marketsByState.get(sId);
+      if (!arr) {
+        arr = [];
+        marketsByState.set(sId, arr);
+      }
+      arr.push(market);
+    }
+
+    this.indexSources = sources;
+    this.indexData = { foodGoods, baseCost, marketsByState };
+    return this.indexData;
+  }
+
   /** Weights of urban strata at one burg based on its craft product vs market center margins */
   getBurgWeights(manufacturing: number, marketMargin: number): Record<SocialStratumId, number> {
     const craft = Math.max(0, manufacturing);
@@ -245,27 +287,19 @@ class SocialStrataModule {
 
   /** Market-door and base daily food cost per population point across markets in this state */
   private getStateStapleCosts(stateId: number): { marketCost: number; baseCost: number } {
-    const goods = (options.map.goods ?? []).filter(g => (g.demandCoverage?.food || 0) > 0);
-    if (!goods.length) return { marketCost: 0, baseCost: 0 };
-
-    let baseMinCostPerUnit = Infinity;
-    for (const good of goods) {
-      const cov = good.demandCoverage?.food || 0;
-      if (cov > 0 && good.value > 0) baseMinCostPerUnit = Math.min(baseMinCostPerUnit, good.value / cov);
-    }
-    const baseCost = Number.isFinite(baseMinCostPerUnit)
-      ? DEMAND_TARGET_FACTORS.food * baseMinCostPerUnit
-      : getNeedsCost(options.map.goods ?? []) * 0.4;
+    const idx = this.ensureIndex();
+    const { foodGoods, baseCost, marketsByState } = idx;
+    if (!foodGoods.length) return { marketCost: 0, baseCost: 0 };
 
     const salesTaxRate = stateId ? pack.states?.[stateId]?.economy?.salesTax || 0 : 0;
-    const stateMarkets = (pack.markets ?? []).filter(m => m?.i && Markets.getState(m) === stateId);
+    const stateMarkets = marketsByState.get(stateId) ?? [];
     let marketCostSum = 0;
     let marketCount = 0;
     for (const market of stateMarkets) {
       const priceMult = (1 + Markets.getMarginRate(market)) * (1 + salesTaxRate);
       let cheapestStocked = Infinity;
       let cheapestListed = Infinity;
-      for (const good of goods) {
+      for (const good of foodGoods) {
         const cov = good.demandCoverage?.food || 0;
         const row = market.goods?.[good.i];
         if (!row || cov <= 0 || row.price <= 0) continue;

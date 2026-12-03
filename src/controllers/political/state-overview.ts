@@ -50,8 +50,10 @@ import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type {
+  CasusBelliKind,
   DiplomacyEditMode,
   DiplomacyLogEntry,
+  PeaceTerms,
   PowerBlocKind,
   StateDiplomacySnapshot,
   SubjectTier,
@@ -363,6 +365,7 @@ let politicsDraft: { constitution: Constitution; privileges: PrivilegeId[] } | n
 let diplomacyDraftTargetId = 0;
 let diplomacyDraftTreaty: TreatyKind = "non_aggression";
 let diplomacyDraftBlocKind: PowerBlocKind = "defensive_league";
+let diplomacyDraftCb: CasusBelliKind = "conquest";
 
 function readDockedPref(): boolean {
   try {
@@ -643,6 +646,21 @@ function onChange(event: Event): void {
     diplomacyDraftBlocKind = ((target as HTMLSelectElement).value as PowerBlocKind) || "defensive_league";
     return;
   }
+  if (target.hasAttribute("data-diplomacy-cb")) {
+    diplomacyDraftCb = ((target as HTMLSelectElement).value as CasusBelliKind) || "conquest";
+    refresh();
+    return;
+  }
+  if (target.hasAttribute("data-allow-ai-wars")) {
+    Diplomacy.setAllowAiWars((target as HTMLInputElement).checked);
+    refresh();
+    return;
+  }
+  if (target.hasAttribute("data-allow-border-changes")) {
+    Diplomacy.setAllowBorderChanges((target as HTMLInputElement).checked);
+    refresh();
+    return;
+  }
   if (target.hasAttribute("data-subject-tier")) {
     const subId = Number(target.dataset.subjectId || 0);
     const tier = ((target as HTMLSelectElement).value as SubjectTier) || "vassal";
@@ -874,6 +892,120 @@ function onClick(event: MouseEvent): void {
       refreshEditors();
       PoliticalLenses.redraw();
       tip(t("Declared Independence War against overlord"), false, "warn");
+    }
+    return;
+  }
+  if (action === "declareWar") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const cb = (actionEl.dataset.cbKind as CasusBelliKind) || diplomacyDraftCb;
+    const res = Diplomacy.declareWar(stateId, targetId, cb);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("War declared!"), false, "warn");
+    } else {
+      tip(res.reason || t("Cannot declare war"), false, "warn");
+    }
+    return;
+  }
+  if (action === "sparkCrisis") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const res = Diplomacy.startCrisis(stateId, targetId, "border_flashpoint");
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("International crisis sparked"), false, "warn");
+    } else {
+      tip(res.reason || t("Cannot spark crisis"), false, "warn");
+    }
+    return;
+  }
+  if (action === "signPeace") {
+    const warId = actionEl.dataset.warId || "";
+    const war = Diplomacy.getActiveWars(stateId).find(w => w.id === warId);
+    const body = findEl("stateOverviewBody");
+    const termSelect = Array.from(body?.querySelectorAll<HTMLSelectElement>("select[data-peace-terms]") ?? []).find(
+      el => el.dataset.warId === warId
+    );
+    const termMode = termSelect?.value || "victor_default";
+    let terms: PeaceTerms = { whitePeace: true };
+    if (termMode !== "white_peace" && war) {
+      const attFavored = war.warscore > 0 || (war.warscore === 0 && war.attackers.includes(stateId));
+      const victorSide = attFavored ? "attackers" : "defenders";
+      const victorMembers = attFavored ? war.attackers : war.defenders;
+      const occIds = Object.entries(war.occupiedProvinces)
+        .filter(([, occStateId]) => victorMembers.includes(occStateId))
+        .map(([pid]) => Number(pid))
+        .slice(0, 2);
+      if (termMode === "reparations") terms = { victorSide, reparations: true };
+      else if (termMode === "ceding") terms = { victorSide, reparations: true, cedeProvinceIds: occIds };
+      else if (termMode === "vassalize") terms = { victorSide, forcedVassalization: true };
+      else
+        terms = {
+          victorSide,
+          reparations: true,
+          cedeProvinceIds: Diplomacy.isAllowBorderChanges() ? occIds : undefined
+        };
+    }
+    const res = Diplomacy.signPeaceTreaty(warId, terms);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      if (res.cededProvinces > 0) {
+        const visLayers = (["states", "borders", "provinces", "labels", "military"] as const).filter(l =>
+          Layers.isOn(l)
+        );
+        if (visLayers.length) {
+          try {
+            Layers.draw(...visLayers);
+          } catch {
+            // Skip headless test layer redraw failures
+          }
+        }
+      }
+      tip(
+        res.cededProvinces > 0
+          ? t("Peace treaty signed ({{count}} provinces ceded)", { count: res.cededProvinces })
+          : t("Peace treaty signed"),
+        false,
+        "success"
+      );
+    } else {
+      tip(res.reason || t("Unable to sign peace"), false, "warn");
+    }
+    return;
+  }
+  if (action === "takeCrisisSide") {
+    const crisisId = actionEl.dataset.crisisId || "";
+    const side = (actionEl.dataset.side as "aggressor" | "defender" | "abstain") || "abstain";
+    if (crisisId && Diplomacy.takeCrisisSide(stateId, crisisId, side)) {
+      refreshEditors();
+      tip(t("Declared diplomatic stance in crisis"), false, "success");
+    }
+    return;
+  }
+  if (action === "resolveCrisis") {
+    const crisisId = actionEl.dataset.crisisId || "";
+    const outcome = (actionEl.dataset.outcome as "yield_demand" | "back_down" | "escalate_war") || "back_down";
+    const res = Diplomacy.resolveCrisis(crisisId, outcome);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      const visLayers = (["states", "borders", "provinces", "labels", "military"] as const).filter(l => Layers.isOn(l));
+      if (visLayers.length) {
+        try {
+          Layers.draw(...visLayers);
+        } catch {
+          // Skip headless test layer redraw failures
+        }
+      }
+      tip(
+        res.war ? t("Crisis escalated into open war!") : t("Crisis resolved at diplomatic congress"),
+        false,
+        res.war ? "warn" : "success"
+      );
+    } else {
+      tip(res.reason || t("Unable to resolve crisis"), false, "warn");
     }
     return;
   }
@@ -3217,6 +3349,7 @@ function renderDiplomacyTab(d: StateDossier): string {
     draftTargetId: diplomacyDraftTargetId,
     draftTreatyKind: diplomacyDraftTreaty,
     draftBlocKind: diplomacyDraftBlocKind,
+    draftCbKind: diplomacyDraftCb,
     relationPriority: RELATION_PRIORITY,
     relationBadgeStyles: RELATION_BADGE_STYLES,
     kinshipLabel,
@@ -3467,6 +3600,19 @@ function renderStyle(): string {
     #${dialogId} .so-dip-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(12em, 1fr)); gap: 0.5em 0.7em; align-items: end; }
     #${dialogId} .so-dip-controls .so-pol-pillar > input { width: 100%; height: auto; min-height: 2.1em; padding: 0.25em 0.45em; }
     #${dialogId} .so-dip-submit { display: flex; align-items: center; justify-content: flex-end; gap: 0.45em; flex-wrap: wrap; }
+    #${dialogId} .so-dip-head-right { display: flex; align-items: center; gap: 0.65em; flex-wrap: wrap; }
+    #${dialogId} .so-dip-rules { display: flex; align-items: center; gap: 0.55em; flex-wrap: wrap; }
+    #${dialogId} .so-dip-toggle { display: inline-flex; align-items: center; gap: 0.3em; font-size: 0.85em; cursor: pointer; user-select: none; }
+    #${dialogId} .so-dip-toggle input[type="checkbox"] { appearance: auto; -webkit-appearance: checkbox; position: static; opacity: 1; display: inline-block; width: 14px; height: 14px; margin: 0; accent-color: var(--header); cursor: pointer; flex-shrink: 0; }
+    #${dialogId} .so-dip-war-bar { display: inline-flex; align-items: center; gap: 0.35em; flex-wrap: wrap; margin-left: auto; }
+    #${dialogId} .so-dip-war-card { display: flex; flex-direction: column; gap: 0.35em; margin-bottom: 0.45em; }
+    #${dialogId} .so-dip-scorebar { position: relative; height: 8px; border-radius: 999px; background: var(--ui-notch-light, rgba(0,0,0,0.08)); overflow: hidden; }
+    #${dialogId} .so-dip-scorebar-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(0,0,0,0.28); z-index: 1; }
+    #${dialogId} .so-dip-scorebar-fill { position: absolute; top: 0; bottom: 0; }
+    #${dialogId} .so-dip-scorebar-fill.att { background: #16a34a; }
+    #${dialogId} .so-dip-scorebar-fill.def { background: #dc2626; }
+    #${dialogId} .so-dip-tension { height: 7px; border-radius: 999px; background: var(--ui-notch-light, rgba(0,0,0,0.08)); overflow: hidden; }
+    #${dialogId} .so-dip-tension-fill { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, #dc2626); }
   </style>`;
 }
 

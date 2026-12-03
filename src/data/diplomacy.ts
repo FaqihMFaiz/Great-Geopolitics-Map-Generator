@@ -1,5 +1,5 @@
 // Diplomatic relations, keyed by the value a state stores in `diplomacy` for another state
-import type { PowerBlocKind, SubjectTier, TreatyKind } from "@/types/diplomacy";
+import type { CasusBelliKind, DiplomaticCrisisKind, PowerBlocKind, SubjectTier, TreatyKind } from "@/types/diplomacy";
 import { t } from "@/utils/i18n";
 
 interface Relation {
@@ -330,3 +330,115 @@ export const POWER_BLOC_CATALOG: Record<
     description: t("Defensive coalition assembled to contain a high-infamy aggressor.")
   }
 };
+
+export const CASUS_BELLI_KINDS: CasusBelliKind[] = [
+  "conquest",
+  "reclamation",
+  "trade_war",
+  "succession",
+  "independence",
+  "coalition",
+  "regime_change",
+  "humiliation"
+];
+
+export const CASUS_BELLI_CATALOG: Record<
+  CasusBelliKind,
+  { label: string; shortLabel: string; suffix: string; badgeColor: string; infamyCost: number; description: string }
+> = {
+  conquest: {
+    label: t("Territorial Conquest"),
+    shortLabel: t("Conquest"),
+    suffix: t("Conquest War"),
+    badgeColor: "#b91c1c",
+    infamyCost: 14,
+    description: t("Campaign to annex contested borderland provinces.")
+  },
+  reclamation: {
+    label: t("Border Reclamation"),
+    shortLabel: t("Reclamation"),
+    suffix: t("Reclamation"),
+    badgeColor: "#c2410c",
+    infamyCost: 8,
+    description: t("War to recover frontier provinces held by a foreign crown.")
+  },
+  trade_war: {
+    label: t("Commercial & Trade War"),
+    shortLabel: t("Trade War"),
+    suffix: t("Trade War"),
+    badgeColor: "#b45309",
+    infamyCost: 7,
+    description: t("Enforce preferential market access and demand war reparations.")
+  },
+  succession: {
+    label: t("War of Succession"),
+    shortLabel: t("Succession"),
+    suffix: t("Succession War"),
+    badgeColor: "#9333ea",
+    infamyCost: 12,
+    description: t("Press a dynastic throne claim to establish a Personal Union.")
+  },
+  independence: {
+    label: t("War of Independence"),
+    shortLabel: t("Independence"),
+    suffix: t("Independence War"),
+    badgeColor: "#0f766e",
+    infamyCost: 0,
+    description: t("Struggle by a restless subject realm to throw off overlord rule.")
+  },
+  coalition: {
+    label: t("Coalition Containment War"),
+    shortLabel: t("Coalition"),
+    suffix: t("Coalition War"),
+    badgeColor: "#991b1b",
+    infamyCost: 4,
+    description: t("Collective intervention to curb an expansionist Great Power.")
+  },
+  regime_change: {
+    label: t("Ideological Regime War"),
+    shortLabel: t("Regime Change"),
+    suffix: t("Ideological War"),
+    badgeColor: "#4338ca",
+    infamyCost: 10,
+    description: t("Overthrow an incompatible government and impose our constitutional order.")
+  },
+  humiliation: {
+    label: t("Rival Humiliation"),
+    shortLabel: t("Humiliation"),
+    suffix: t("Rivalry War"),
+    badgeColor: "#475569",
+    infamyCost: 5,
+    description: t("Break a rival's prestige and force indemnity without annexing land.")
+  }
+};
+
+export const CRISIS_KINDS: DiplomaticCrisisKind[] = [
+  "border_flashpoint",
+  "separatist_crisis",
+  "succession_crisis",
+  "coalition_ultimatum"
+];
+
+export const CRISIS_CATALOG: Record<DiplomaticCrisisKind, { label: string; badgeColor: string; description: string }> =
+  {
+    border_flashpoint: {
+      label: t("Border Flashpoint"),
+      badgeColor: "#c2410c",
+      description: t("Disputed frontier province escalates to Great Power mediation.")
+    },
+    separatist_crisis: {
+      label: t("Separatist Crisis"),
+      badgeColor: "#0d9488",
+      description: t("Restive minority province threatens secession backed by foreign patrons.")
+    },
+    succession_crisis: {
+      label: t("Succession Congress"),
+      badgeColor: "#7c3aed",
+      description: t("Rival powers contest an unstable monarchy's royal inheritance.")
+    },
+    coalition_ultimatum: {
+      label: t("Containment Ultimatum"),
+      badgeColor: "#b91c1c",
+      description: t("Great Powers demand an aggressive hegemon surrender conquests.")
+    }
+  };

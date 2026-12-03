@@ -1,3 +1,12 @@
+**[0.4.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.4.2) - 2026-12-03**:
+
+![State Information Diplomacy Tab — Active Wars & Peace Negotiation](../images/v0.4.2-active-wars-and-peace-negotiation.jpg)
+
+- Hybrid Warfare Engine & Peace Treaties: added 8 `Casus Belli` war justifications, structured active war trackers (`warscore`, occupied provinces, battle counts, and casualties), regiment marches & skirmishes with `War Exhaustion` driving provincial unrest, opt-in `Allow AI Wars` & `Allow Border Changes` rules, and atomic province ceding & truce settlement via `Sign Peace` (`Victor's Terms`, `White Peace`, `War Reparations`, `Cede Occupied Provinces`, `Enforce Subjugation`)
+- Great Power Crises & International Congresses: added flashpoint crises (`Separatist Crisis`, `Succession Crisis`, `Border Flashpoint`, `Coalition Ultimatum`) with automatic Great Power siding, escalating `0–100%` tension bars, and `Compromise`, `Back Down`, or `Escalate War` congress resolution
+- Upgraded Diplomacy Tab, Simulation Toggles & Reports: added **Active Wars & Peace Negotiation** and **Great Power Crises & Congresses** panels inside **State Information → Diplomacy**, exposed `Allow AI Wars` and `Allow Border Changes` toggles across the Diplomatic Action Desk, **Global Political Ledger**, and **Simulation Overview**, and extended Diplomacy **PDF** exports with Active Wars and Diplomatic Crises tables
+- Multi-Cycle Simulation Performance Overhaul: eliminated redundant mid-step cache invalidations inside `EconomySimulation`, added route fingerprint caching & shared Dijkstra shortest-path trees across `TradeRoutes` and `TradeTraffic`, introduced single-pass cell indexing for `Politics`/`Unrest` and single-pass `Accounts.getTrade()`, and optimized hot loops across `Production`, `Output`, `Prosperity`, `SocialStrata`, and `EconomicShocks`
+
 **[0.4.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.4.1) - 2026-12-03**:
 
 ![State Information Diplomacy Tab — Power Blocs, Subjects & Liberty Desire](../images/v0.4.1-power-blocs-and-subjects.jpg)

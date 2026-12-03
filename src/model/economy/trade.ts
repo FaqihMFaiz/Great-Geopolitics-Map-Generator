@@ -121,6 +121,8 @@ export class TradeModule {
   private days: MarketDay[] = []; // by market, for the economy run
   private taxes: number[] = []; // by state: sales tax and tariffs collected so far in the economy run
   private carriage: Carriage[] | null = null; // by burg, for the economy run
+  private marketStates: Int32Array | null = null; // by market position, for the economy run
+  private foreignCarriageCache: Map<number, number> | null = null;
   private run: RunIndex | null = null; // for the economy run
   private licenseDue: number[] = []; // by market: what of its license its center has still to pay in the economy run
 
@@ -589,10 +591,26 @@ export class TradeModule {
     return rn(withMargin + tax + tariff + carriage, 2);
   }
 
-  measureRoutes(): void {
-    this.routeCosts = null;
-    this.getRouteCosts();
+  measureRoutes(opts?: { reuseRoutes?: boolean }): void {
+    if (opts?.reuseRoutes) {
+      this.routeCosts = TradeRoutes.measureCached(false);
+    } else {
+      this.routeCosts = null;
+      this.getRouteCosts();
+    }
+    this.routeCostsSource = [
+      pack.cells.routes,
+      pack.markets,
+      Markets.revision,
+      pack.burgs.length,
+      Routes.revision,
+      Pack.revision
+    ];
+    this.routeDiplomacyRev = TradeDiplomacy.revision;
+    this.decima = getDecima() || 1;
     this.carriage = [];
+    this.marketStates = Int32Array.from(pack.markets, m => Markets.getState(m));
+    this.foreignCarriageCache = new Map();
   }
 
   /** Route costs from every market's center, measured again once routes, markets, diplomacy or burgs change */
@@ -663,6 +681,8 @@ export class TradeModule {
       if (landTax.length) market.rural.landTax = landTax;
     }
     this.carriage = null;
+    this.marketStates = null;
+    this.foreignCarriageCache = null;
     this.run = null;
   }
 
@@ -701,7 +721,7 @@ export class TradeModule {
     for (let at = 0; at < markets.length; at++) {
       const market = markets[at];
       const distance = this.getDecimas(market, burg);
-      const foreignState = Markets.getState(market);
+      const foreignState = this.marketStates?.[at] ?? Markets.getState(market);
       const factor =
         own && own !== market && Taxes.isForeign(foreignState, ownState)
           ? this.getForeignCarriageFactor(ownState, foreignState)
@@ -717,6 +737,15 @@ export class TradeModule {
   }
 
   private getForeignCarriageFactor(ownState: number, foreignState: number): number {
+    const key = ownState * 65536 + foreignState;
+    const cached = this.foreignCarriageCache?.get(key);
+    if (cached !== undefined) return cached;
+    const factor = this.computeForeignCarriageFactor(ownState, foreignState);
+    this.foreignCarriageCache?.set(key, factor);
+    return factor;
+  }
+
+  private computeForeignCarriageFactor(ownState: number, foreignState: number): number {
     if (TradeDiplomacy.sameCustomsUnion(ownState, foreignState)) return 1;
     const state = pack.states?.[ownState];
     const pactMult = TradeDiplomacy.getPactCarriageMultiplier(ownState, foreignState);
@@ -727,7 +756,7 @@ export class TradeModule {
   getCarriageFactor(market: Market, burg: Burg): number {
     if (!this.isImportFor(market, burg)) return 1;
     const ownState = Markets.getState(Markets.ofBurg(burg));
-    return this.getForeignCarriageFactor(ownState, Markets.getState(market));
+    return this.computeForeignCarriageFactor(ownState, Markets.getState(market));
   }
 
   private isImportFor(market: Market, burg: Burg): boolean {

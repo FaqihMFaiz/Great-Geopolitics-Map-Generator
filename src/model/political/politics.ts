@@ -70,42 +70,26 @@ import {
 } from "./political-modifiers";
 import { Stability } from "./stability";
 import type { State } from "./states-generator";
-import { advanceUnrestAndCrises, computeProvinceUnrestList } from "./unrest";
+import {
+  advanceUnrestAndCrises,
+  computeProvinceUnrestList,
+  getWorldCellPoliticsIndex,
+  invalidateWorldCellPoliticsIndex
+} from "./unrest";
 
 const TRIBAL_DEV_THRESHOLD = 16;
 
 function getStateAvgDevelopment(stateId: number): number {
   const cells = pack.cells;
   if (!cells?.state || !cells?.development) return 30;
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < cells.i.length; i++) {
-    if (cells.state[i] !== stateId) continue;
-    const dev = cells.development[i] || 0;
-    if (dev > 0) {
-      sum += dev;
-      count++;
-    }
-  }
-  return count > 0 ? sum / count : 30;
+  return getWorldCellPoliticsIndex().avgDevByState.get(stateId) ?? 30;
 }
 
 function getReligiousUnity(stateId: number): number {
   const cells = pack.cells;
   const state = pack.states?.[stateId];
   if (!cells?.religion || !cells?.state || !state) return 0.7;
-  const capital = state.capital ? pack.burgs?.[state.capital] : undefined;
-  const stateRel = capital ? cells.religion[capital.cell] || 0 : 0;
-  let total = 0;
-  let matching = 0;
-  for (let i = 0; i < cells.i.length; i++) {
-    if (cells.state[i] !== stateId) continue;
-    const pop = cells.pop?.[i] || 0;
-    if (pop <= 0) continue;
-    total += pop;
-    if ((cells.religion[i] || 0) === stateRel) matching += pop;
-  }
-  return total > 0 ? matching / total : 0.75;
+  return getWorldCellPoliticsIndex().relUnityByState.get(stateId) ?? 0.75;
 }
 
 function getLegitimacyLabel(score: number): string {
@@ -140,10 +124,15 @@ function sanitizePrivileges(list: unknown): PrivilegeId[] {
 class PoliticsModule {
   private sources: unknown[] = [];
   private cache = new Map<number, PoliticsSnapshot>();
+  private statesByDynasty: Map<string, State[]> | null = null;
+  private eventsByState: Map<number, PoliticalEventEntry[]> | null = null;
 
   clearCache(): void {
     this.cache.clear();
     this.sources = [];
+    this.statesByDynasty = null;
+    this.eventsByState = null;
+    invalidateWorldCellPoliticsIndex();
   }
 
   getEditMode(): PoliticalEditMode {
@@ -483,6 +472,8 @@ class PoliticsModule {
       if (!currentSources.every((s, idx) => s === this.sources[idx])) {
         this.cache.clear();
         this.sources = currentSources;
+        this.statesByDynasty = null;
+        this.eventsByState = null;
       }
       const cached = this.cache.get(stateId);
       if (cached) return cached;
@@ -763,11 +754,24 @@ class PoliticsModule {
     const maxSeparatism = provinceUnrest.length ? Math.max(...provinceUnrest.map(p => p.separatism)) : 0;
     const effectiveTaxEfficiency = this.computeTaxEfficiency(state, constitution, privileges, leadEffects.taxMod);
 
+    if (!this.statesByDynasty) {
+      const map = new Map<string, State[]>();
+      for (const other of pack.states ?? []) {
+        const dyn = other?.i && !other.removed ? other.politics?.ruler?.dynasty : undefined;
+        if (!dyn) continue;
+        let list = map.get(dyn);
+        if (!list) {
+          list = [];
+          map.set(dyn, list);
+        }
+        list.push(other);
+      }
+      this.statesByDynasty = map;
+    }
     const sharedDynastyStates: SharedDynastyLink[] = [];
     if (ruler.dynasty) {
-      for (const other of pack.states ?? []) {
-        if (!other?.i || other.removed || other.i === stateId) continue;
-        if (other.politics?.ruler?.dynasty !== ruler.dynasty) continue;
+      for (const other of this.statesByDynasty.get(ruler.dynasty) ?? []) {
+        if (other.i === stateId) continue;
         sharedDynastyStates.push({
           stateId: other.i,
           name: other.fullName || other.name,
@@ -777,9 +781,19 @@ class PoliticsModule {
       }
     }
 
-    const recentEvents = (pack.states?.[0]?.politics?.politicalLog ?? [])
-      .filter(ev => ev.stateId === stateId)
-      .slice(0, 6);
+    if (!this.eventsByState) {
+      const evMap = new Map<number, PoliticalEventEntry[]>();
+      for (const ev of pack.states?.[0]?.politics?.politicalLog ?? []) {
+        let list = evMap.get(ev.stateId);
+        if (!list) {
+          list = [];
+          evMap.set(ev.stateId, list);
+        }
+        if (list.length < 6) list.push(ev);
+      }
+      this.eventsByState = evMap;
+    }
+    const recentEvents = this.eventsByState.get(stateId) ?? [];
 
     const lawDef = SUCCESSION_LAW_CATALOG[successionLaw];
     const nextElectionMonths = lawDef.usesElections

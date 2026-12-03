@@ -1,6 +1,7 @@
 import { CULTURAL_POLICY_CATALOG, POLITICAL_CRISIS_CATALOG, pickRulerTitle } from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
 import { Corruption } from "@/model/economy/corruption";
+import { Pack } from "@/model/graph/pack-generator";
 import { Emblems } from "@/model/political/emblems-generator";
 import { generateDynastyName, generatePersonName, pickDistinctTraits } from "@/model/political/leadership";
 import { type Province, Provinces } from "@/model/political/provinces-generator";
@@ -17,6 +18,129 @@ import type {
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
 
+export type WorldCellPoliticsIndex = {
+  provincesByState: Map<number, Province[]>;
+  avgDevByState: Map<number, number>;
+  relUnityByState: Map<number, number>;
+  provCulturePop: Map<number, Map<number, number>>;
+  provRelMismatch: Map<number, { total: number; mismatch: number }>;
+};
+
+let worldCellIdxSources: unknown[] = [];
+let worldCellIdxCache: WorldCellPoliticsIndex | null = null;
+let worldCellIdxMutSeq = 0;
+
+export function invalidateWorldCellPoliticsIndex(): void {
+  worldCellIdxMutSeq++;
+  worldCellIdxCache = null;
+}
+
+export function getWorldCellPoliticsIndex(): WorldCellPoliticsIndex {
+  const rev = typeof Pack?.revision === "number" ? Pack.revision : 0;
+  const cells = pack.cells;
+  const sources = [rev, pack.deals, cells?.i, pack.states, pack.provinces, worldCellIdxMutSeq];
+  if (worldCellIdxCache && sources.every((v, idx) => v === worldCellIdxSources[idx])) {
+    return worldCellIdxCache;
+  }
+
+  const provincesByState = new Map<number, Province[]>();
+  const provStateById = new Map<number, number>();
+  for (const p of pack.provinces ?? []) {
+    if (!p?.i || p.removed || !p.state) continue;
+    provStateById.set(p.i, p.state);
+    let list = provincesByState.get(p.state);
+    if (!list) {
+      list = [];
+      provincesByState.set(p.state, list);
+    }
+    list.push(p);
+  }
+
+  const states = pack.states ?? [];
+  const burgs = pack.burgs ?? [];
+  const stateRelById = new Map<number, number>();
+  for (const st of states) {
+    if (!st?.i || st.removed) continue;
+    const capCell = st.capital ? burgs[st.capital]?.cell : undefined;
+    stateRelById.set(st.i, capCell !== undefined && capCell >= 0 ? cells?.religion?.[capCell] || 0 : 0);
+  }
+
+  const devSums = new Map<number, { sum: number; count: number }>();
+  const relUnity = new Map<number, { total: number; matching: number }>();
+  const provCulturePop = new Map<number, Map<number, number>>();
+  const provRelMismatch = new Map<number, { total: number; mismatch: number }>();
+
+  if (cells?.i?.length && cells.state) {
+    const cIds = cells.i;
+    const cStates = cells.state;
+    const cProvs = cells.province;
+    const cDev = cells.development;
+    const cPop = cells.pop;
+    const cRel = cells.religion;
+    const cCul = cells.culture;
+    const cBurg = cells.burg;
+
+    for (let idx = 0; idx < cIds.length; idx++) {
+      const c = cIds[idx];
+      const sId = cStates[c] || 0;
+      if (!sId) continue;
+
+      if (cDev) {
+        const dev = cDev[c] || 0;
+        if (dev > 0) {
+          const acc = devSums.get(sId) ?? { sum: 0, count: 0 };
+          acc.sum += dev;
+          acc.count++;
+          devSums.set(sId, acc);
+        }
+      }
+
+      const ruralPop = cPop?.[c] || 0;
+      const cellRel = cRel?.[c] || 0;
+      const stateRel = stateRelById.get(sId) || 0;
+      if (ruralPop > 0 && cRel) {
+        const uAcc = relUnity.get(sId) ?? { total: 0, matching: 0 };
+        uAcc.total += ruralPop;
+        if (cellRel === stateRel) uAcc.matching += ruralPop;
+        relUnity.set(sId, uAcc);
+      }
+
+      if (cProvs) {
+        const pId = cProvs[c] || 0;
+        if (!pId || provStateById.get(pId) !== sId) continue;
+        const provPop = ruralPop + (cBurg?.[c] ? burgs[cBurg[c]]?.population || 0 : 0);
+        if (provPop <= 0) continue;
+
+        const cul = cCul?.[c] || 0;
+        let cMap = provCulturePop.get(pId);
+        if (!cMap) {
+          cMap = new Map();
+          provCulturePop.set(pId, cMap);
+        }
+        cMap.set(cul, (cMap.get(cul) || 0) + provPop);
+
+        const relEntry = provRelMismatch.get(pId) ?? { total: 0, mismatch: 0 };
+        relEntry.total += provPop;
+        if (cellRel !== stateRel) relEntry.mismatch += provPop;
+        provRelMismatch.set(pId, relEntry);
+      }
+    }
+  }
+
+  const avgDevByState = new Map<number, number>();
+  for (const [sId, d] of devSums) {
+    avgDevByState.set(sId, d.count > 0 ? d.sum / d.count : 30);
+  }
+  const relUnityByState = new Map<number, number>();
+  for (const [sId, u] of relUnity) {
+    relUnityByState.set(sId, u.total > 0 ? u.matching / u.total : 0.75);
+  }
+
+  worldCellIdxSources = sources;
+  worldCellIdxCache = { provincesByState, avgDevByState, relUnityByState, provCulturePop, provRelMismatch };
+  return worldCellIdxCache;
+}
+
 function safeKinship(a: number, b: number): -1 | 0 | 1 | 2 {
   if (!a || !b) return -1;
   if (a === b) return 0;
@@ -30,43 +154,17 @@ export function computeProvinceUnrestList(
   affordability: number,
   fiscalCrisis: boolean
 ): ProvinceUnrestMetrics[] {
-  const provinces = (pack.provinces ?? []).filter((p): p is Province =>
-    Boolean(p?.i && !p.removed && p.state === state.i)
-  );
-  if (!provinces.length) return [];
+  const worldIdx = getWorldCellPoliticsIndex();
+  const provinces = worldIdx.provincesByState.get(state.i);
+  if (!provinces?.length) return [];
 
   const cells = pack.cells;
   const burgs = pack.burgs ?? [];
   const capBurg = state.capital ? burgs[state.capital] : undefined;
   const capCell = capBurg?.cell ?? -1;
   const capitalProvId = capCell >= 0 ? cells?.province?.[capCell] || 0 : 0;
-  const stateRel = capCell >= 0 ? cells?.religion?.[capCell] || 0 : 0;
 
-  const provCulturePop = new Map<number, Map<number, number>>();
-  const provRelMismatch = new Map<number, { total: number; mismatch: number }>();
-  if (cells?.i && cells?.province) {
-    for (let idx = 0; idx < cells.i.length; idx++) {
-      const c = cells.i[idx];
-      if (cells.state?.[c] !== state.i) continue;
-      const pId = cells.province[c] || 0;
-      if (!pId) continue;
-      const pop = (cells.pop?.[c] || 0) + (cells.burg?.[c] ? burgs[cells.burg[c]]?.population || 0 : 0);
-      if (pop <= 0) continue;
-
-      const cul = cells.culture?.[c] || 0;
-      let cMap = provCulturePop.get(pId);
-      if (!cMap) {
-        cMap = new Map();
-        provCulturePop.set(pId, cMap);
-      }
-      cMap.set(cul, (cMap.get(cul) || 0) + pop);
-
-      const relEntry = provRelMismatch.get(pId) ?? { total: 0, mismatch: 0 };
-      relEntry.total += pop;
-      if ((cells.religion?.[c] || 0) !== stateRel) relEntry.mismatch += pop;
-      provRelMismatch.set(pId, relEntry);
-    }
-  }
+  const { provCulturePop, provRelMismatch } = worldIdx;
 
   const corrList = typeof Corruption.getProvinces === "function" ? Corruption.getProvinces(state.i) : [];
   const corrByProv = new Map(corrList.map(c => [c.id, c]));
@@ -149,6 +247,11 @@ export function computeProvinceUnrestList(
     if (fiscalCrisis) {
       unrest += 10;
       drivers.push(t("Fiscal crisis"));
+    }
+    const warExh = state.diplomacyMeta?.warExhaustion ?? 0;
+    if (warExh >= 15) {
+      unrest += Math.min(18, Math.round(warExh * 0.22));
+      drivers.push(t("War exhaustion"));
     }
     if (autonomous) {
       unrest -= 16;
@@ -265,6 +368,34 @@ export function advanceUnrestAndCrises(
   const allowSecessions = states[0]?.politics?.allowSecessions !== false;
   const years = months / 12;
 
+  let minorityCellsByState: Map<number, number[]> | null = null;
+  if (
+    pack.cells?.i &&
+    pack.cells?.culture &&
+    states.some(s => s?.i && !s.removed && s.politics?.culturalPolicy === "assimilationist")
+  ) {
+    minorityCellsByState = new Map();
+    const cIds = pack.cells.i;
+    const cStates = pack.cells.state;
+    const cCul = pack.cells.culture;
+    for (let idx = 0; idx < cIds.length; idx++) {
+      const c = cIds[idx];
+      const sId = cStates?.[c];
+      if (!sId) continue;
+      const st = states[sId];
+      if (!st?.i || st.removed || st.politics?.culturalPolicy !== "assimilationist") continue;
+      if (cCul[c] !== st.culture) {
+        let arr = minorityCellsByState.get(sId);
+        if (!arr) {
+          arr = [];
+          minorityCellsByState.set(sId, arr);
+        }
+        arr.push(c);
+      }
+    }
+  }
+  let cellCulturesChanged = false;
+
   for (const state of states) {
     if (!state?.i || state.removed || !state.politics?.constitution) continue;
     const pol = state.politics;
@@ -288,20 +419,15 @@ export function advanceUnrestAndCrises(
     if (!snap) continue;
 
     // Cultural Assimilation cell drift
-    if (pol.culturalPolicy === "assimilationist" && pack.cells?.i && pack.cells?.culture) {
-      const minorityCells: number[] = [];
-      for (let idx = 0; idx < pack.cells.i.length; idx++) {
-        const c = pack.cells.i[idx];
-        if (pack.cells.state?.[c] === state.i && pack.cells.culture[c] !== state.culture) {
-          minorityCells.push(c);
-        }
-      }
-      if (minorityCells.length) {
+    if (pol.culturalPolicy === "assimilationist" && minorityCellsByState && pack.cells?.culture) {
+      const minorityCells = minorityCellsByState.get(state.i);
+      if (minorityCells?.length) {
         const converts = Math.min(minorityCells.length, Math.max(1, Math.floor(minorityCells.length * 0.04 * years)));
         for (let k = 0; k < converts; k++) {
           const pickIdx = Math.floor(rng() * minorityCells.length);
           const cellId = minorityCells.splice(pickIdx, 1)[0];
           pack.cells.culture[cellId] = state.culture;
+          cellCulturesChanged = true;
         }
         if (converts >= 2) {
           events.push({
@@ -451,6 +577,10 @@ export function advanceUnrestAndCrises(
         });
       }
     }
+  }
+
+  if (cellCulturesChanged || secessions.length > 0) {
+    invalidateWorldCellPoliticsIndex();
   }
 
   return { events, crises, secessions };

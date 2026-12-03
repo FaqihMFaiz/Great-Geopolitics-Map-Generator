@@ -134,15 +134,25 @@ export class TradeTrafficModule {
       flowsByMarket.set(marketId, flows);
     }
 
-    const graph = TradeRoutes.buildGraph();
-    const search = TradeRoutes.createSearch();
+    const cachedTrees = TradeRoutes.getCachedTrees();
+    let graph: ReturnType<typeof TradeRoutes.buildGraph> | null = null;
+    let search: ReturnType<typeof TradeRoutes.createSearch> | null = null;
+    const controllerCache = hasTolls ? new Int16Array(cells.h.length).fill(-1) : null;
+
     for (const market of pack.markets) {
       const center = pack.burgs[market.centerBurgId];
       const flows = flowsByMarket.get(market.i);
       if (!center || !flows) continue;
 
       const marketState = center.state || 0;
-      const { cost, prevCell, prevState } = TradeRoutes.search(center.cell, -1, graph, search, marketState).search;
+      const tree = cachedTrees?.get(market.i);
+      let pathResult = tree;
+      if (!pathResult) {
+        if (!graph) graph = TradeRoutes.buildGraph();
+        if (!search) search = TradeRoutes.createSearch();
+        pathResult = TradeRoutes.search(center.cell, -1, graph, search, marketState).search;
+      }
+      const { cost, prevCell, prevState } = pathResult;
       for (const [cell, entry] of flows) {
         if (cell === center.cell) continue;
         let state = cost[cell * 2] <= cost[cell * 2 + 1] ? cell * 2 : cell * 2 + 1;
@@ -153,8 +163,12 @@ export class TradeTrafficModule {
           const from = prevCell[state];
           const to = state >> 1;
           this.add(from, to, entry.goods, (state & 1) === 1);
-          if (transitCells) {
-            const st = this.getControllerState(to);
+          if (transitCells && controllerCache) {
+            let st = controllerCache[to];
+            if (st < 0) {
+              st = this.getControllerState(to);
+              controllerCache[to] = st;
+            }
             if (st > 0 && st !== marketState && st !== entry.burgState && !transitCells.has(st)) {
               transitCells.set(st, to);
             }

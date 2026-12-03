@@ -1,15 +1,21 @@
 import { EconomicShocks } from "@/model/economy/economic-shocks";
 import { Infrastructure } from "@/model/economy/infrastructure";
+import { Markets } from "@/model/economy/markets-generator";
+import { Routes } from "@/model/economy/routes-generator";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import type { Point } from "@/model/graph/voronoi";
+import { getDecima } from "@/model/units";
 import { FlatQueue } from "@/utils/flat-queue";
+import { rn } from "@/utils/number-utils";
 
 const WATER_COST = 0.2; // per map unit; land travel costs 1
 const SWITCH_SPACINGS = 4; // loading between land and water at a port, in cell spacings
 const LANDING_SPACINGS = 40; // loading anywhere else a road meets a river route: taken only when there is no other way
 
 /** A search over the route network; states are `cell * 2`, plus 1 when arriving by water */
-type RouteSearch = { cost: Float64Array; prevCell: Int32Array; prevState: Int32Array };
+export type CachedRouteTree = { cost: Float64Array; prevCell: Int32Array; prevState: Int32Array };
+type RouteSearch = CachedRouteTree;
+type InfraMults = { roadMult: Float64Array; trailMult: Float64Array; portMult: Float64Array };
 
 /** The network as flat arrays: each cell's links from `offsets[cell]`, with their cost and mode */
 type RouteGraph = {
@@ -26,8 +32,70 @@ type RouteGraph = {
 
 /** Travel over routes, for prices and the animation: goods pay for the path they are drawn along */
 export class TradeRoutesModule {
+  private cachedCosts: Float32Array[] | null = null;
+  private cachedTrees = new Map<number, CachedRouteTree>();
+  private cachedSources: unknown[] = [];
+  private cachedFingerprint = "";
+
+  private getRouteFingerprint(): string {
+    const decima = typeof options !== "undefined" && options?.map?.graph ? getDecima() : 0;
+    const spacing = typeof grid !== "undefined" ? (grid?.spacing ?? 0) : 0;
+    let portChecksum = 0;
+    for (const b of pack.burgs ?? []) {
+      if (b?.i && !b.removed && b.port) portChecksum += b.i;
+    }
+    const piracyParts: string[] = [];
+    for (const s of EconomicShocks.getActive()) {
+      if (s.type === "maritimePiracy") piracyParts.push(`${s.id}:${s.severity}:${s.waterFeatureId ?? 0}`);
+    }
+    const stateParts: string[] = [];
+    for (const s of pack.states ?? []) {
+      if (!s?.i || s.removed) continue;
+      let enemies = "";
+      if (s.diplomacy) {
+        for (let idx = 1; idx < s.diplomacy.length; idx++) {
+          if (s.diplomacy[idx] === "Enemy") enemies += `,${idx}`;
+        }
+      }
+      const infra = typeof Infrastructure?.getStateLevel === "function" ? rn(Infrastructure.getStateLevel(s.i), 2) : 0;
+      stateParts.push(
+        `${s.i}:${infra}:${s.economy?.transitToll || 0}:${s.cells || 0}:${s.provinces?.length || 0}:${enemies}`
+      );
+    }
+    return [
+      pack.routes?.length ?? 0,
+      Routes?.revision ?? 0,
+      Markets?.revision ?? 0,
+      pack.burgs?.length ?? 0,
+      TradeDiplomacy?.revision ?? 0,
+      spacing,
+      decima,
+      portChecksum,
+      piracyParts.join(","),
+      stateParts.join("|")
+    ].join("#");
+  }
+
+  private isCacheValid(fp = this.getRouteFingerprint()): boolean {
+    if (!this.cachedCosts || fp !== this.cachedFingerprint) return false;
+    const sources = [pack.cells?.routes, pack.markets, pack.states, pack.cells?.state];
+    return sources.every((v, i) => v === this.cachedSources[i]);
+  }
+
+  getCachedTrees(): Map<number, CachedRouteTree> | null {
+    if (!this.cachedTrees.size || !this.isCacheValid()) return null;
+    return this.cachedTrees;
+  }
+
   /** Cheapest travel from a cell; with an end cell, stops there and returns its state, else -1 */
-  search(startCell: number, endCell = -1, graph = this.buildGraph(), search = this.createSearch(), originState = 0) {
+  search(
+    startCell: number,
+    endCell = -1,
+    graph = this.buildGraph(),
+    search = this.createSearch(),
+    originState = 0,
+    infraMults?: InfraMults
+  ) {
     const { offsets, targets, costs, water, paved, isPort, cellState, switchCost, landingCost } = graph;
     const { cost, prevCell, prevState } = search;
     cost.fill(Infinity);
@@ -38,19 +106,26 @@ export class TradeRoutesModule {
     const stateCount = pack.states?.length || 0;
     let blocked: Uint8Array | null = null;
     let tollMult: Float64Array | null = null;
-    let roadMult: Float64Array | null = null;
-    let trailMult: Float64Array | null = null;
-    let portMult: Float64Array | null = null;
+    let roadMult: Float64Array | null =
+      infraMults && infraMults.roadMult.length >= stateCount ? infraMults.roadMult : null;
+    let trailMult: Float64Array | null =
+      infraMults && infraMults.trailMult.length >= stateCount ? infraMults.trailMult : null;
+    let portMult: Float64Array | null =
+      infraMults && infraMults.portMult.length >= stateCount ? infraMults.portMult : null;
     if (originState > 0 && stateCount > 0) {
       blocked = new Uint8Array(stateCount);
       tollMult = new Float64Array(stateCount).fill(1);
-      roadMult = new Float64Array(stateCount).fill(1);
-      trailMult = new Float64Array(stateCount).fill(1);
-      portMult = new Float64Array(stateCount).fill(1);
+      if (!roadMult || !trailMult || !portMult) {
+        roadMult = new Float64Array(stateCount).fill(1);
+        trailMult = new Float64Array(stateCount).fill(1);
+        portMult = new Float64Array(stateCount).fill(1);
+        for (let s = 1; s < stateCount; s++) {
+          roadMult[s] = Infrastructure.getRoadCostMultiplier(s, true);
+          trailMult[s] = Infrastructure.getRoadCostMultiplier(s, false);
+          portMult[s] = Infrastructure.getPortSwitchMultiplier(s);
+        }
+      }
       for (let s = 1; s < stateCount; s++) {
-        roadMult[s] = Infrastructure.getRoadCostMultiplier(s, true);
-        trailMult[s] = Infrastructure.getRoadCostMultiplier(s, false);
-        portMult[s] = Infrastructure.getPortSwitchMultiplier(s);
         if (s === originState) continue;
         if (TradeDiplomacy.isTransitBlocked(originState, s)) blocked[s] = 1;
         const toll = pack.states?.[s]?.economy?.transitToll || 0;
@@ -119,20 +194,52 @@ export class TradeRoutesModule {
   measure(): Float32Array[] {
     const graph = this.buildGraph();
     const search = this.createSearch();
+    const stateCount = pack.states?.length || 0;
+    const roadMult = new Float64Array(stateCount).fill(1);
+    const trailMult = new Float64Array(stateCount).fill(1);
+    const portMult = new Float64Array(stateCount).fill(1);
+    for (let s = 1; s < stateCount; s++) {
+      roadMult[s] = Infrastructure.getRoadCostMultiplier(s, true);
+      trailMult[s] = Infrastructure.getRoadCostMultiplier(s, false);
+      portMult[s] = Infrastructure.getPortSwitchMultiplier(s);
+    }
+    const infraMults: InfraMults = { roadMult, trailMult, portMult };
+    const storeTrees = (pack.markets?.length || 0) * (pack.cells?.h?.length || 0) <= 4_000_000;
+    const trees = new Map<number, CachedRouteTree>();
     const costs: Float32Array[] = [];
     for (const market of pack.markets) {
       const center = pack.burgs[market.centerBurgId];
       if (!center) continue;
 
-      const { cost } = this.search(center.cell, -1, graph, search, center.state || 0).search;
+      const { cost, prevCell, prevState } = this.search(
+        center.cell,
+        -1,
+        graph,
+        search,
+        center.state || 0,
+        infraMults
+      ).search;
       const row = new Float32Array(pack.burgs.length).fill(Infinity);
       for (const burg of pack.burgs) {
         if (!burg?.i || burg.removed) continue;
         row[burg.i] = burg.cell === center.cell ? 0 : Math.min(cost[burg.cell * 2], cost[burg.cell * 2 + 1]);
       }
       costs[market.i] = row;
+      if (storeTrees) {
+        trees.set(market.i, { cost: cost.slice(), prevCell: prevCell.slice(), prevState: prevState.slice() });
+      }
     }
+    this.cachedCosts = costs;
+    this.cachedTrees = trees;
+    this.cachedSources = [pack.cells?.routes, pack.markets, pack.states, pack.cells?.state];
+    this.cachedFingerprint = this.getRouteFingerprint();
     return costs;
+  }
+
+  measureCached(force = false): Float32Array[] {
+    const fp = this.getRouteFingerprint();
+    if (!force && this.isCacheValid(fp)) return this.cachedCosts!;
+    return this.measure();
   }
 
   createSearch(): RouteSearch {
@@ -150,6 +257,19 @@ export class TradeRoutesModule {
       isPavedRoute[route.i] = route.group === "roads" || route.group === "traderoutes";
     }
 
+    const hasPiracy = EconomicShocks.getActive().some(s => s.type === "maritimePiracy");
+    const seaCostByFeature = hasPiracy ? new Map<number, number>() : null;
+    const getSeaMult = (c: number): number => {
+      if (!seaCostByFeature) return 1;
+      const feat = cells.f?.[c] ?? 0;
+      let val = seaCostByFeature.get(feat);
+      if (val === undefined) {
+        val = EconomicShocks.getSeaCostMultiplier(c);
+        seaCostByFeature.set(feat, val);
+      }
+      return val;
+    };
+
     const cellCount = cells.h.length;
     const offsets = new Int32Array(cellCount + 1);
     const targets: number[] = [];
@@ -165,9 +285,7 @@ export class TradeRoutesModule {
         const routeId = links[+next];
         const isWater = isWaterRoute[routeId] ?? false;
         const [x2, y2] = this.getCellPoint(+next);
-        const seaShock = isWater
-          ? Math.max(EconomicShocks.getSeaCostMultiplier(cell), EconomicShocks.getSeaCostMultiplier(+next))
-          : 1;
+        const seaShock = isWater ? Math.max(getSeaMult(cell), getSeaMult(+next)) : 1;
         targets.push(+next);
         costs.push(Math.hypot(x2 - x1, y2 - y1) * (isWater ? WATER_COST * seaShock : 1));
         water.push(isWater ? 1 : 0);

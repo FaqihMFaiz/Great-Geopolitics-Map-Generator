@@ -71,9 +71,23 @@ const MAX_ACTIVE_SHOCKS = 6;
 const MAX_SHOCK_LOG = 30;
 
 class EconomicShocksModule {
+  private geoSources: unknown[] = [];
+  private geoCache: {
+    marketsByState: Map<number, Set<number>>;
+    biomesByState: Map<number, Set<number>> | null;
+    coastalFeaturesByState: Map<number, Set<number>> | null;
+  } | null = null;
+
   getActive(): EconomicShock[] {
     const economy = pack.states?.[0]?.economy;
     return economy?.shocks ?? [];
+  }
+
+  hasActiveFoodShocks(): boolean {
+    for (const s of this.getActive()) {
+      if (s.type === "harvestBlight" || s.type === "bumperHarvest") return true;
+    }
+    return false;
   }
 
   getLog(): EconomicShockLogEntry[] {
@@ -117,31 +131,85 @@ class EconomicShocksModule {
     Pack.markChanged();
   }
 
+  private ensureGeoIndex(needsBiomes: boolean, needsCoastal: boolean) {
+    const rev = typeof Pack?.revision === "number" ? Pack.revision : 0;
+    const sources = [rev, pack.states, pack.markets, pack.cells?.i];
+    if (!this.geoCache || sources.some((v, i) => v !== this.geoSources[i])) {
+      const marketsByState = new Map<number, Set<number>>();
+      for (const m of pack.markets ?? []) {
+        const sId = m?.i ? pack.burgs?.[m.centerBurgId]?.state : 0;
+        if (!sId) continue;
+        let set = marketsByState.get(sId);
+        if (!set) {
+          set = new Set();
+          marketsByState.set(sId, set);
+        }
+        set.add(m.i);
+      }
+      this.geoSources = sources;
+      this.geoCache = { marketsByState, biomesByState: null, coastalFeaturesByState: null };
+    }
+
+    if ((needsBiomes && !this.geoCache.biomesByState) || (needsCoastal && !this.geoCache.coastalFeaturesByState)) {
+      const biomesByState = needsBiomes ? new Map<number, Set<number>>() : this.geoCache.biomesByState;
+      const coastalFeaturesByState = needsCoastal
+        ? new Map<number, Set<number>>()
+        : this.geoCache.coastalFeaturesByState;
+      const { state, biome, c, h, f } = pack.cells ?? {};
+      if (state) {
+        for (let cellId = 0; cellId < state.length; cellId++) {
+          const sId = state[cellId];
+          if (!sId) continue;
+          if (biomesByState && biome?.[cellId] !== undefined) {
+            let bSet = biomesByState.get(sId);
+            if (!bSet) {
+              bSet = new Set();
+              biomesByState.set(sId, bSet);
+            }
+            bSet.add(biome[cellId]);
+          }
+          if (coastalFeaturesByState && h?.[cellId] >= 20 && c?.[cellId]) {
+            let cfSet = coastalFeaturesByState.get(sId);
+            for (const n of c[cellId]) {
+              if (h[n] < 20 && f?.[n]) {
+                if (!cfSet) {
+                  cfSet = new Set();
+                  coastalFeaturesByState.set(sId, cfSet);
+                }
+                cfSet.add(f[n]);
+              }
+            }
+          }
+        }
+      }
+      this.geoCache.biomesByState = biomesByState;
+      this.geoCache.coastalFeaturesByState = coastalFeaturesByState;
+    }
+
+    return this.geoCache;
+  }
+
   getForState(stateId: number): EconomicShock[] {
     const shocks = this.getActive();
     if (!shocks.length || !stateId) return [];
 
-    const marketIds = new Set<number>();
-    for (const m of pack.markets ?? []) {
-      if (m?.i && pack.burgs?.[m.centerBurgId]?.state === stateId) marketIds.add(m.i);
+    let needsBiomes = false;
+    let needsCoastal = false;
+    for (const s of shocks) {
+      if (s.biomeId !== undefined && !s.stateId) needsBiomes = true;
+      if (s.waterFeatureId) needsCoastal = true;
     }
-    const stateBiomes = new Set<number>();
-    const coastalFeatures = new Set<number>();
-    const { state, biome, c, h, f } = pack.cells;
-    for (let cellId = 0; cellId < state.length; cellId++) {
-      if (state[cellId] !== stateId) continue;
-      if (biome?.[cellId] !== undefined) stateBiomes.add(biome[cellId]);
-      if (h?.[cellId] >= 20 && c?.[cellId]) {
-        for (const n of c[cellId]) if (h[n] < 20 && f?.[n]) coastalFeatures.add(f[n]);
-      }
-    }
+    const geo = this.ensureGeoIndex(needsBiomes, needsCoastal);
+    const marketIds = geo.marketsByState.get(stateId);
+    const stateBiomes = geo.biomesByState?.get(stateId);
+    const coastalFeatures = geo.coastalFeaturesByState?.get(stateId);
 
     return shocks.filter(s => {
       if (s.stateId === stateId) return true;
-      if (s.marketId && marketIds.has(s.marketId)) return true;
+      if (s.marketId && marketIds?.has(s.marketId)) return true;
       if (s.burgId && pack.burgs?.[s.burgId]?.state === stateId) return true;
-      if (s.biomeId !== undefined && !s.stateId && stateBiomes.has(s.biomeId)) return true;
-      if (s.waterFeatureId && coastalFeatures.has(s.waterFeatureId)) return true;
+      if (s.biomeId !== undefined && !s.stateId && stateBiomes?.has(s.biomeId)) return true;
+      if (s.waterFeatureId && coastalFeatures?.has(s.waterFeatureId)) return true;
       return !s.stateId && !s.marketId && !s.burgId && s.biomeId === undefined && !s.waterFeatureId;
     });
   }
@@ -185,19 +253,7 @@ class EconomicShocksModule {
 
     const pick = <T>(arr: readonly T[]): T | undefined =>
       arr.length ? arr[Math.floor(rng() * arr.length)] : undefined;
-    const livingStates = (pack.states ?? []).filter(s => s?.i && !s.removed && s.form !== "Anarchy");
-    const livingBurgs = (pack.burgs ?? []).filter(b => b?.i && !b.removed);
-    const markets = (pack.markets ?? []).filter(m => m?.i);
-    const landBiomes = Array.from(
-      new Set((pack.cells?.biome ?? []).filter((b, idx) => (pack.cells?.h?.[idx] ?? 0) >= 20 && b > 0))
-    );
-    const depositCells = (pack.cells?.i ?? []).filter(id => (pack.cells?.good?.[id] || 0) > 0);
-    const oceanFeatures = Array.from(
-      new Set((pack.features ?? []).filter(ft => ft && ft.type === "ocean").map(ft => ft.i))
-    );
-
-    const candidates: EconomicShockType[] = [...ECONOMIC_SHOCK_TYPES];
-    const type = pick(candidates);
+    const type = pick(ECONOMIC_SHOCK_TYPES);
     if (!type) return null;
 
     const meta = SHOCK_CATALOG[type];
@@ -205,7 +261,15 @@ class EconomicShocksModule {
     const duration = Math.max(2, Math.round(meta.defaultDuration * (0.7 + rng() * 0.6)));
 
     if (type === "harvestBlight" || type === "bumperHarvest") {
-      const biomeId = pick(landBiomes);
+      const landBiomesSet = new Set<number>();
+      const biomes = pack.cells?.biome;
+      const heights = pack.cells?.h;
+      if (biomes) {
+        for (let idx = 0; idx < biomes.length; idx++) {
+          if ((heights?.[idx] ?? 0) >= 20 && biomes[idx] > 0) landBiomesSet.add(biomes[idx]);
+        }
+      }
+      const biomeId = pick(Array.from(landBiomesSet));
       if (biomeId === undefined) return null;
       const biomeName = pack.biomes?.[biomeId]?.name ?? `${t("Biome")} #${biomeId}`;
       return this.add({
@@ -219,6 +283,7 @@ class EconomicShocksModule {
     }
 
     if (type === "mineralRush") {
+      const depositCells = (pack.cells?.i ?? []).filter(id => (pack.cells?.good?.[id] || 0) > 0);
       const cellId = pick(depositCells);
       if (cellId === undefined) return null;
       const goodId = pack.cells.good[cellId];
@@ -240,7 +305,11 @@ class EconomicShocksModule {
     }
 
     if (type === "maritimePiracy") {
-      const waterFeatureId = pick(oceanFeatures);
+      const oceanSet = new Set<number>();
+      for (const ft of pack.features ?? []) {
+        if (ft && ft.type === "ocean") oceanSet.add(ft.i);
+      }
+      const waterFeatureId = pick(Array.from(oceanSet));
       if (!waterFeatureId) return null;
       return this.add({
         type,
@@ -253,6 +322,7 @@ class EconomicShocksModule {
     }
 
     if (type === "tradeFair") {
+      const markets = (pack.markets ?? []).filter(m => m?.i);
       const market = pick(markets);
       if (!market) return null;
       const mName = market.name || pack.burgs?.[market.centerBurgId]?.name || `#${market.i}`;
@@ -267,6 +337,7 @@ class EconomicShocksModule {
       });
     }
 
+    const livingBurgs = (pack.burgs ?? []).filter(b => b?.i && !b.removed);
     const burg = pick(livingBurgs);
     if (burg) {
       return this.add({
@@ -279,6 +350,7 @@ class EconomicShocksModule {
         stateId: burg.state || undefined
       });
     }
+    const livingStates = (pack.states ?? []).filter(s => s?.i && !s.removed && s.form !== "Anarchy");
     const state = pick(livingStates);
     if (!state) return null;
     return this.add({

@@ -23,19 +23,21 @@ const PRODUCTIVITY_START = 30; // development past this makes more of every good
 class OutputModule {
   private zoneCellSets: Map<number, Set<number>> | null = null; // lazy zoneId -> cells lookup, built only when a good uses zone multipliers
   private zoneCellSetsSource: Zone[] | null = null;
-  private ambientCache: { goodsRef: unknown; fish?: Good; stone?: Good } | null = null;
+  private ambientCache: { goodsRef: unknown; fish?: Good; stone?: Good; coal?: Good; tools?: Good } | null = null;
 
   forgetZones(): void {
     this.zoneCellSets = null;
   }
 
-  private getAmbientGoods(): { fish?: Good; stone?: Good } {
+  private getAmbientGoods(): { fish?: Good; stone?: Good; coal?: Good; tools?: Good } {
     const goods = options.map?.goods;
     if (!this.ambientCache || this.ambientCache.goodsRef !== goods) {
       this.ambientCache = {
         goodsRef: goods,
         fish: goods?.find(g => g.name === "Fish"),
-        stone: goods?.find(g => g.name === "Stone")
+        stone: goods?.find(g => g.name === "Stone"),
+        coal: goods?.find(g => g.name === "Coal"),
+        tools: goods?.find(g => g.name === "Tools")
       };
     }
     return this.ambientCache;
@@ -91,6 +93,7 @@ class OutputModule {
     let hasOutput = false;
 
     const modifier = (good: Good) => this.getModifiers(good, cellId);
+    const hasFoodShocks = EconomicShocks.hasActiveFoodShocks();
     const ruralMult = this.getRuralPolicyMultiplier(cellId);
     const add = (goodId: number, amount: number) => {
       produced[goodId] = rn((produced[goodId] || 0) + amount * RURAL_OUTPUT_FACTOR, 2);
@@ -101,7 +104,7 @@ class OutputModule {
       const good = Goods.get(goodId);
       if (good) {
         const isFood = Boolean(good.tags?.includes("food") || (good.demandCoverage?.food ?? 0));
-        const foodShock = isFood ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
+        const foodShock = isFood && hasFoodShocks ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
         add(
           goodId,
           pop * production * modifier(good) * ruralMult * this.getRuralMethodMultiplier(good, cellId) * foodShock
@@ -111,7 +114,7 @@ class OutputModule {
 
     const deposit = Goods.get(pack.cells.good[cellId]);
     if (deposit) {
-      const yieldAmount = this.getDeposit(deposit, cellId);
+      const yieldAmount = this.getDeposit(deposit, cellId, ruralMult);
       if (yieldAmount > 0) {
         produced[deposit.i] = rn((produced[deposit.i] || 0) + yieldAmount, 2);
         hasOutput = true;
@@ -121,13 +124,13 @@ class OutputModule {
     if ((pack.cells.h?.[cellId] ?? 20) >= 20) {
       const { fish, stone } = this.getAmbientGoods();
       if (fish && deposit?.i !== fish.i) {
-        const fishMod = modifier(fish);
-        if (fishMod > 0) {
-          const isCoast = pack.cells.t?.[cellId] === 1;
-          const isRiver = (pack.cells.r?.[cellId] ?? 0) > 0;
-          const fishRate = isCoast ? 0.035 : isRiver ? 0.02 : 0;
-          if (fishRate > 0) {
-            const foodShock = EconomicShocks.getFoodOutputMultiplier(cellId);
+        const isCoast = pack.cells.t?.[cellId] === 1;
+        const isRiver = !isCoast && (pack.cells.r?.[cellId] ?? 0) > 0;
+        const fishRate = isCoast ? 0.035 : isRiver ? 0.02 : 0;
+        if (fishRate > 0) {
+          const fishMod = modifier(fish);
+          if (fishMod > 0) {
+            const foodShock = hasFoodShocks ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
             add(fish.i, pop * fishRate * fishMod * ruralMult * foodShock);
           }
         }
@@ -164,7 +167,7 @@ class OutputModule {
   }
 
   /** Units a day, capped by people; sqrt-scaled above DEPOSIT_MAP_CELLS as deposits scale up too */
-  getDeposit(good: Good, cellId: number): number {
+  getDeposit(good: Good, cellId: number, ruralMultOverride?: number): number {
     if (this.isDepositDormant(good, cellId)) return 0;
     const pop = Math.min(this.getCellPopulation(cellId), DEPOSIT_MAX_POPULATION);
     const cellCount = pack.cells.i.length;
@@ -175,7 +178,7 @@ class OutputModule {
       DEPOSIT_RICHNESS *
       mapScale *
       this.getModifiers(good, cellId, this.getDepositDevelopment(cellId)) *
-      this.getRuralPolicyMultiplier(cellId) *
+      (ruralMultOverride ?? this.getRuralPolicyMultiplier(cellId)) *
       EconomicShocks.getDepositMultiplier(good.i, cellId)
     );
   }
@@ -185,24 +188,21 @@ class OutputModule {
     const working = this.getWorkingCell(cellId);
     const dev = Development.ofCell(working);
     const market = Markets.get(pack.cells.market?.[working]);
-    const hasStock = (goodName: string) => {
-      if (!market?.goods) return false;
-      const g = options.map.goods?.find(item => item.name === goodName);
-      return Boolean(g && (market.goods[g.i]?.stock ?? 0) > 0);
-    };
+    const { coal, tools } = this.getAmbientGoods();
+    const hasCoal = Boolean(coal && (market?.goods?.[coal.i]?.stock ?? 0) > 0);
+    const hasTools = Boolean(tools && (market?.goods?.[tools.i]?.stock ?? 0) > 0);
 
     if (dev >= PRODUCTION_METHOD_TIERS.mechanized) {
-      const boosted = hasStock("Coal") || hasStock("Tools");
       return {
         name: "Mechanized Farming",
-        multiplier: boosted ? 2.8 : 2.2,
+        multiplier: hasCoal || hasTools ? 2.8 : 2.2,
         minDevelopment: PRODUCTION_METHOD_TIERS.mechanized
       };
     }
     if (dev >= PRODUCTION_METHOD_TIERS.ironTools) {
       return {
         name: "Iron Tools Farming",
-        multiplier: hasStock("Tools") ? 1.6 : 1.35,
+        multiplier: hasTools ? 1.6 : 1.35,
         minDevelopment: PRODUCTION_METHOD_TIERS.ironTools
       };
     }
@@ -212,7 +212,17 @@ class OutputModule {
   /** Agrarian crop yields scale across iron-plow and mechanized development tiers */
   private getRuralMethodMultiplier(good: Good, cellId: number): number {
     if (!good.biomeOutput || (!good.tags?.includes("food") && !(good.demandCoverage?.food ?? 0))) return 1;
-    return this.getRuralFarmingMethod(cellId).multiplier;
+    const working = this.getWorkingCell(cellId);
+    const dev = Development.ofCell(working);
+    if (dev < PRODUCTION_METHOD_TIERS.ironTools) return 1;
+    const market = Markets.get(pack.cells.market?.[working]);
+    const { coal, tools } = this.getAmbientGoods();
+    const hasTools = Boolean(tools && (market?.goods?.[tools.i]?.stock ?? 0) > 0);
+    if (dev >= PRODUCTION_METHOD_TIERS.mechanized) {
+      const hasCoal = Boolean(coal && (market?.goods?.[coal.i]?.stock ?? 0) > 0);
+      return hasCoal || hasTools ? 2.8 : 2.2;
+    }
+    return hasTools ? 1.6 : 1.35;
   }
 
   /** A land cell's people, or a water cell's from the land around it */

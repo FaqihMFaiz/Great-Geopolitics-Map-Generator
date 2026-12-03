@@ -4,6 +4,18 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.4.2] — 2026-12-03 (Hybrid Warfare, Peace Treaties, Great Power Crises & Simulation Performance Overhaul)
+
+![State Information Diplomacy Tab — Active Wars & Peace Negotiation](docs/images/v0.4.2-active-wars-and-peace-negotiation.jpg)
+
+### Added
+- **Hybrid Warfare Engine & Peace Treaties (`Warfare`, `Diplomacy`):** Added 8 structured **Casus Belli** types (`Territorial Conquest`, `Core Reclamation`, `Trade Conflict`, `Succession War`, `Independence War`, `Coalition War`, `Regime Change`, `Humiliation`), active war tracking (`warscore`, occupied provinces, battle counts, and casualties), regiment marches & clashes pushing War Exhaustion into provincial unrest (`unrest.ts`), opt-in `Allow AI Wars` and `Allow Border Changes` rules, atomic province ceding (`transferProvinceOwnership`), and `Sign Peace` negotiation terms (`Victor's Terms`, `White Peace`, `War Reparations`, `Cede Occupied Provinces`, `Enforce Subjugation`).
+- **Great Power Crises & Congresses:** Added international flashpoint crises (`Separatist Crisis`, `Succession Crisis`, `Border Flashpoint`, `Coalition Ultimatum`) with `0–100%` tension meters, Great Power backing/abstention (`Back Demand`, `Back Defender`), and `Compromise`, `Back Down`, or `Escalate War` resolution.
+- **Diplomacy UI, Simulation Toggles & Reports:** Added **Active Wars & Peace Negotiation** and **Great Power Crises & Congresses** sections to [state-diplomacy-tab.ts](src/controllers/political/state-diplomacy-tab.ts), wired `Allow AI Wars` / `Allow Border Changes` checkboxes into the Diplomatic Action Desk, **Global Political Ledger**, and **Simulation Overview**, and extended Diplomacy **PDF** exports with Active Wars and Diplomatic Crises tables.
+
+### Improved
+- **Multi-Cycle Simulation Performance Overhaul:** Eliminated redundant mid-step cache invalidations in `EconomySimulation`, added route fingerprint caching & shared Dijkstra shortest-path trees across `TradeRoutes` / `TradeTraffic`, introduced single-pass world cell indexing (`WorldCellPoliticsIndex`) for `Politics` / `Unrest` and single-pass `Accounts.getTrade()`, and optimized hot loops in `Production`, `Output`, `Prosperity`, `SocialStrata`, and `EconomicShocks`.
+
 ## [v0.4.1] — 2026-12-03 (5-Tier Subjects, Liberty Desire, Royal Marriages, Power Blocs & Anti-Hegemonic Coalitions)
 
 ![State Information Diplomacy Tab — Power Blocs, Subjects & Liberty Desire](docs/images/v0.4.1-power-blocs-and-subjects.jpg)
