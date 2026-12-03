@@ -1,3 +1,11 @@
+**[0.3.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.3.3) - 2026-12-03**:
+
+![Global Political Ledger — Regimes, Legitimacy, Dynasties & Crises](../images/v0.3.3-global-political-ledger.jpg)
+
+- 4 Toggleable Political Map Lenses: added **Government Regimes**, **Stability & Unrest Heatmap**, **Legitimacy & Control** (`By State` / `By Province`), and **Dominant Factions** (`By Estate` / `By Party`) to the Floating Map HUD, **Layers** panel, interactive legend, and map hover tooltips, with mutual choropleth exclusion alongside Economic Lenses and clean `#politicalLensFill` stripping on `.map` saves
+- Global Political Ledger Dialog: added a searchable, sortable 6-tab world governance command center (**Regimes & Legitimacy**, **Factions & Parliaments**, **Dynasties & Rulers** with multi-state shared house groupings, **Crises & Unrest** with inline `Concede` and map-zoom `Suppress` actions, **Political Log**, and **Trends** with 4 SVG sparklines), unified `+1 Mo / +1 Yr / +5 Yr / Reset / Auto-roll Shocks / Allow Secessions` controls, and direct **CSV** & Landscape **PDF Report** exports
+- World Political Trends & Polish: recorded 24-cycle `worldHistory` metrics inside `Politics.advanceCycle()`, registered `Global Political Ledger` across Tools, HUD, and Omnibar, ensured clean `#dialogs` container mounting in `PoliticalLedger.open()`, and added test suites across `political-lenses-data`, `political-ledger`, and `map-hud`
+
 **[0.3.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.3.2) - 2026-12-03**:
 
 ![Cultural Integration Policy & Provincial Unrest](../images/v0.3.2-cultural-policy-and-provincial-unrest.jpg)

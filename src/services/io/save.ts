@@ -122,6 +122,7 @@ function prepareMapData(viewOnly = false): string {
   cloneEl.querySelector("#journeyTravel")?.remove(); // transient journey travel animation
   cloneEl.querySelector("#economicLensFill")?.remove(); // transient economic lens choropleths
   cloneEl.querySelector("#economicLensFlows")?.remove(); // transient economic lens trade-flow arcs
+  cloneEl.querySelector("#politicalLensFill")?.remove(); // transient political lens choropleths
 
   const serializedSVG = new XMLSerializer().serializeToString(cloneEl);
 

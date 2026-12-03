@@ -1224,6 +1224,36 @@ class PoliticsModule {
     }
 
     this.clearCache();
+
+    // Record world political trend snapshot on state 0 root
+    const polRoot = pack.states?.[0]?.politics;
+    if (polRoot) {
+      const living = (pack.states ?? []).filter((s): s is State => Boolean(s?.i && !s.removed));
+      let sumLegit = 0;
+      let sumUnrest = 0;
+      let activeCrises = 0;
+      for (const s of living) {
+        const snap = this.analyze(s.i);
+        if (!snap) continue;
+        sumLegit += snap.legitimacy.total;
+        sumUnrest += snap.avgUnrest;
+        if (snap.activeCrisis || snap.successionCrisis?.active) activeCrises++;
+      }
+      const prevHist = polRoot.worldHistory ?? [];
+      const prevSec = prevHist.length ? prevHist[prevHist.length - 1].secessionsTotal : 0;
+      polRoot.worldHistory = [
+        ...prevHist,
+        {
+          cycle: nextCycle,
+          avgLegitimacy: living.length ? rn(sumLegit / living.length, 1) : 0,
+          avgUnrest: living.length ? rn(sumUnrest / living.length, 1) : 0,
+          activeCrises,
+          stateCount: living.length,
+          secessionsTotal: prevSec + unrestRes.secessions.length
+        }
+      ].slice(-24);
+    }
+
     return {
       events: [...leadEvents, ...unrestRes.events],
       crises: unrestRes.crises,

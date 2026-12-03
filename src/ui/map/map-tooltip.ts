@@ -15,6 +15,7 @@ import { goodBadge } from "@/renderers/draw-goods";
 import { Layers } from "@/renderers/layers";
 import { isDevelopmentOverlayShown } from "@/renderers/overlays/development-overlay";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { Good } from "@/types/economy";
 import type { Point } from "@/types/global";
 import { developmentTip } from "@/ui/development-view";
@@ -52,7 +53,7 @@ export function handleMouseMove(event: MouseEvent | TouchEvent): void {
   const gridCellId = Grid.findCell(point[0], point[1]);
 
   const targetId = (event.target as Element | null)?.id ?? "";
-  const stateKey = `${cellId}|${gridCellId}|${targetId}|${Pack.revision}|${Layers.revision ?? 0}|${EconomicLenses.revision ?? 0}|${isDevelopmentOverlayShown() ? 1 : 0}`;
+  const stateKey = `${cellId}|${gridCellId}|${targetId}|${Pack.revision}|${Layers.revision ?? 0}|${EconomicLenses.revision ?? 0}|${PoliticalLenses.revision ?? 0}|${isDevelopmentOverlayShown() ? 1 : 0}`;
   if (stateKey === lastHoverStateKey) return;
   lastHoverStateKey = stateKey;
 
@@ -384,6 +385,10 @@ function showLayerTip(point: Point, cellId: number, gridCellId: number, isLand: 
   if (EconomicLenses.isAnyActive() && isLand) {
     const lensCellTip = EconomicLenses.getCellTip(cellId);
     if (lensCellTip) return void tip(lensCellTip);
+  }
+  if (PoliticalLenses.isAnyActive() && isLand) {
+    const polLensTip = PoliticalLenses.getCellTip(cellId);
+    if (polLensTip) return void tip(polLensTip);
   }
   if (Layers.isOn("biomes") && cells.biome[cellId]) {
     const biomeId = cells.biome[cellId];

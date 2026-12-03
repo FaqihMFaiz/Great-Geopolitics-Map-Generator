@@ -35,6 +35,7 @@ import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { unfog } from "@/renderers/overlays/fogging";
+import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { Services } from "@/services";
 import { toggleSaveReminder } from "@/services/autosave";
 import { copyMapURL } from "@/services/url-params";
@@ -347,6 +348,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     link: true,
     aliases: "gdp ranking wealth inflation debt trade balance burgs markets csv pdf",
     run: () => Controllers.EconomicLedger.open()
+  },
+  {
+    id: "openPoliticalLedger",
+    name: t("Global Political Ledger"),
+    link: true,
+    aliases: "regimes legitimacy unrest dynasties crises cabinet elections secession csv pdf",
+    run: () => Controllers.PoliticalLedger.open()
   },
   {
     id: "editTradeAnimationButton",
@@ -973,6 +981,7 @@ function regenerateStates(): void {
     "emblems"
   );
   EconomicLenses.redraw();
+  PoliticalLenses.redraw();
 }
 
 function regenerateBurgs(): void {
@@ -982,6 +991,7 @@ function regenerateBurgs(): void {
   Production.regenerate();
   Layers.draw("burgIcons", "labels", "routes", "population", "markets", "goods", "trade", "emblems");
   EconomicLenses.redraw();
+  PoliticalLenses.redraw();
 }
 
 function regenerateEconomy(parts: Set<EconomyPart>): void {
@@ -1007,6 +1017,7 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
   if (economyLayers.some(id => Layers.isOn(id))) {
     Layers.draw("markets", "goods", "trade", ...plazaLayers);
     EconomicLenses.redraw();
+    PoliticalLenses.redraw();
     return;
   }
   const primary: LayerId[] = [];
@@ -1015,6 +1026,7 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
   const secondary: LayerId[] = [...economyLayers.filter(id => !primary.includes(id)), ...plazaLayers];
   drawRegenerated(primary, secondary);
   EconomicLenses.redraw();
+  PoliticalLenses.redraw();
 }
 
 function regenerateEmblems(): void {

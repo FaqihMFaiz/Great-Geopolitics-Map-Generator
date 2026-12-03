@@ -45,6 +45,7 @@ import {
 import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
+import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
 import type {
   CabinetRoleId,
@@ -695,17 +696,20 @@ function onClick(event: MouseEvent): void {
   if (action === "openStabilityOverview") return void Controllers.StabilityOverview.open(stateId);
   if (action === "toggleProvinceAutonomy" && id) {
     Politics.toggleProvinceAutonomy(stateId, id);
+    PoliticalLenses.redraw();
     refreshEditors();
     return;
   }
   if (action === "suppressUnrest" && id) {
     Politics.suppressUnrest(stateId, id);
+    PoliticalLenses.redraw();
     refreshEditors();
     tip(t("Suppressed provincial unrest (-25% separatism)"), false, "success");
     return;
   }
   if (action === "resolvePoliticalCrisis") {
     Politics.resolveCrisis(stateId);
+    PoliticalLenses.redraw();
     refreshEditors();
     tip(t("Concessions ended the active crisis"), false, "success");
     return;
@@ -733,6 +737,7 @@ function onClick(event: MouseEvent): void {
       const mode = Politics.getEditMode();
       const res = Politics.applyReform(stateId, politicsDraft.constitution, politicsDraft.privileges, mode);
       politicsDraft = null;
+      PoliticalLenses.redraw();
       refreshEditors();
       if (res) {
         tip(
@@ -764,6 +769,7 @@ function onClick(event: MouseEvent): void {
       }
     }
     refreshEditors();
+    PoliticalLenses.redraw();
     tip(
       t("Simulated 1 month") +
         (res.spawnedShocks.length ? ` · ${res.spawnedShocks[0].label}` : "") +
@@ -789,6 +795,7 @@ function onClick(event: MouseEvent): void {
       }
     }
     refreshEditors();
+    PoliticalLenses.redraw();
     tip(
       t("Simulated 1 year") +
         (res.spawnedShocks.length ? ` · ${res.spawnedShocks.length} ${t("shock(s)")}` : "") +

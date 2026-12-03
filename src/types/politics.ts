@@ -159,6 +159,15 @@ export type PoliticalEventEntry = {
   detail: string;
 };
 
+export type PoliticalWorldHistoryEntry = {
+  cycle: number;
+  avgLegitimacy: number;
+  avgUnrest: number;
+  activeCrises: number;
+  stateCount: number;
+  secessionsTotal: number;
+};
+
 export type StatePolitics = {
   constitution: Constitution;
   privileges: PrivilegeId[];
@@ -177,6 +186,7 @@ export type StatePolitics = {
   provinceSeparatism?: Record<number, number>;
   activeCrisis?: ActivePoliticalCrisis | null;
   politicalLog?: PoliticalEventEntry[]; // stored on state 0 root
+  worldHistory?: PoliticalWorldHistoryEntry[]; // stored on state 0 root
 };
 
 export type AdminCapacityMetrics = {

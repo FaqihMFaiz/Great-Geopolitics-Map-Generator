@@ -1,6 +1,7 @@
 import { Controllers } from "@/controllers";
 import { type LayerId, Layers } from "@/renderers/layers";
 import { EconomicLenses, type EconomicLensId } from "@/renderers/overlays/economic-lenses";
+import { PoliticalLenses, type PoliticalLensId } from "@/renderers/overlays/political-lenses";
 import { resetZoom } from "@/ui/map/zoom";
 import { cycleUiTheme, onUiThemeChange, UI_THEME_META } from "@/ui/theme";
 import { isCtrlClick } from "@/utils/common-utils";
@@ -31,8 +32,17 @@ const QUICK_LENSES: readonly QuickLens[] = [
   { id: "priceStress", label: () => t("Stress"), tip: () => t("Toggle Price Stress & Shortage lens") }
 ];
 
+type QuickPolLens = { id: PoliticalLensId; label: () => string; tip: () => string };
+const QUICK_POL_LENSES: readonly QuickPolLens[] = [
+  { id: "regime", label: () => t("Regimes"), tip: () => t("Toggle Government Regime Lens") },
+  { id: "unrest", label: () => t("Unrest"), tip: () => t("Toggle Stability & Unrest Heatmap Lens") },
+  { id: "legitimacy", label: () => t("Legit"), tip: () => t("Toggle Legitimacy & Control Lens") },
+  { id: "faction", label: () => t("Factions"), tip: () => t("Toggle Dominant Faction Lens") }
+];
+
 let unsubscribeLayers: (() => void) | null = null;
 let unsubscribeLenses: (() => void) | null = null;
+let unsubscribePolLenses: (() => void) | null = null;
 let unsubscribeTheme: (() => void) | null = null;
 
 /** Mount the floating geopolitical quick-navigation HUD into #optionsContainer */
@@ -43,6 +53,7 @@ export function initMapHud(): void {
   findEl("mapHud")?.remove();
   unsubscribeLayers?.();
   unsubscribeLenses?.();
+  unsubscribePolLenses?.();
   unsubscribeTheme?.();
 
   const collapsed = safeGetCollapsed();
@@ -62,6 +73,11 @@ export function initMapHud(): void {
       `<button type="button" class="map-hud-btn" data-hud-lens="${id}" data-tip="${tip()}">${label()}</button>`
   ).join("");
 
+  const polLensButtons = QUICK_POL_LENSES.map(
+    ({ id, label, tip }) =>
+      `<button type="button" class="map-hud-btn" data-hud-pol-lens="${id}" data-tip="${tip()}">${label()}</button>`
+  ).join("");
+
   hud.innerHTML = /* html */ `
     <button type="button" id="mapHudToggle" class="map-hud-btn map-hud-toggle" aria-expanded="${!collapsed}" data-tip="${collapsed ? t("Expand quick bar") : t("Collapse quick bar")}">${collapsed ? "»" : "«"}</button>
     <div class="map-hud-items">
@@ -69,6 +85,9 @@ export function initMapHud(): void {
       <span class="map-hud-sep" aria-hidden="true"></span>
       ${lensButtons}
       <button type="button" id="mapHudLedger" class="map-hud-btn" data-tip="${t("Open Global Economic Ledger")}">${t("Ledger")}</button>
+      <span class="map-hud-sep" aria-hidden="true"></span>
+      ${polLensButtons}
+      <button type="button" id="mapHudPoliticalLedger" class="map-hud-btn" data-tip="${t("Open Global Political Ledger")}">${t("Politics")}</button>
       <span class="map-hud-sep" aria-hidden="true"></span>
       <button type="button" id="mapHudSearch" class="map-hud-btn icon-search" data-shortcut="Space" data-tip="${t("Search map and commands")}">${t("Search")}</button>
       <button type="button" id="mapHudZoom" class="map-hud-btn icon-resize-normal" data-shortcut="0" data-tip="${t("Reset map zoom")}">${t("Reset")}</button>
@@ -81,6 +100,7 @@ export function initMapHud(): void {
 
   unsubscribeLayers = Layers.subscribe(syncMapHud);
   unsubscribeLenses = EconomicLenses.subscribe(syncMapHud);
+  unsubscribePolLenses = PoliticalLenses.subscribe(syncMapHud);
   unsubscribeTheme = onUiThemeChange(() => syncMapHud());
   syncMapHud();
 }
@@ -100,6 +120,13 @@ export function syncMapHud(): void {
   for (const button of hud.querySelectorAll<HTMLElement>("[data-hud-lens]")) {
     const id = button.dataset.hudLens as EconomicLensId;
     const isOn = EconomicLenses.isOn(id);
+    button.classList.toggle("active", isOn);
+    button.setAttribute("aria-pressed", String(isOn));
+  }
+
+  for (const button of hud.querySelectorAll<HTMLElement>("[data-hud-pol-lens]")) {
+    const id = button.dataset.hudPolLens as PoliticalLensId;
+    const isOn = PoliticalLenses.isOn(id);
     button.classList.toggle("active", isOn);
     button.setAttribute("aria-pressed", String(isOn));
   }
@@ -133,6 +160,18 @@ function onHudClick(event: MouseEvent): void {
 
   if (target.id === "mapHudLedger") {
     void Controllers.EconomicLedger.open();
+    return;
+  }
+
+  const polLensId = target.dataset.hudPolLens as PoliticalLensId | undefined;
+  if (polLensId) {
+    PoliticalLenses.toggle(polLensId);
+    syncMapHud();
+    return;
+  }
+
+  if (target.id === "mapHudPoliticalLedger") {
+    void Controllers.PoliticalLedger.open();
     return;
   }
 

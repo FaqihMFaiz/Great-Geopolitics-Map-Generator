@@ -75,7 +75,7 @@ States whose **Legislature** is `Parliamentary Chamber`, `Oligarchic Senate`, or
 
 ## Rulers, Shared Dynasties, Cabinet & Succession (`v0.3.1`)
 
-- **Head of State & Shared Dynasties:** Procedural **Title** (`Emperor`, `King`, `Doge`, `Archon`, `Grand Vizier`, `Khan`, etc.), **Name** from the state's official culture namebase, **Age**, **2–3 Ruler Traits** (e.g. *Reformer*, *Mercantile*, *Pious*, *Miser*, *Martial*, *Corrupt*, *Popular*), and **Dynasty Name**. Shared dynasties across multiple states create visible dynastic ties for diplomacy (`v0.7`).
+- **Head of State & Shared Dynasties:** Procedural **Title** (`Emperor`, `King`, `Doge`, `Archon`, `Grand Vizier`, `Khan`, etc.), **Name** from the state's official culture namebase, **Age**, **2–3 Ruler Traits** (e.g. *Reformer*, *Mercantile*, *Pious*, *Miser*, *Martial*, *Corrupt*, *Popular*), and **Dynasty Name**. Shared dynasties across multiple states create visible dynastic ties for diplomacy (`v0.4`).
 - **4-Slot Cabinet / Key Ministers:** `Chancellor / Prime Minister`, `Treasurer`, `Marshal`, and `High Cleric / Envoy`, drawn from Estates or ruling Coalition Parties. Appointing a minister from a faction grants that faction Approval & Clout while applying concrete state modifiers (e.g. Treasurer tax/inflation tuning, Marshal readiness, Chancellor admin capacity).
 - **Succession & Term Cycles:** Driven by the Executive & Legislature modules — *Primogeniture*, *Elective Monarchy* (high-clout Nobility/Senate vote), *Seniority*, *Open/Steppe Succession*, or *Term-Limited Elections* (shifting ruling parties & preferred economic doctrines). Deaths without an adult heir or transitions below `< 35` Legitimacy trigger **Regencies** or **Succession Crises**.
 
@@ -88,7 +88,7 @@ States whose **Legislature** is `Parliamentary Chamber`, `Oligarchic Senate`, or
   - *Pluralist / Tolerant* (minimizes diversity unrest; lowers Clergy approval).
   - *Kin-Preference* (uses `v0.1` `culture.origins` clades to welcome sister subcultures while penalizing/taxing non-kin minorities).
   - *Assimilationist* (slowly shifts minority cell culture over multi-year cycles at the cost of elevated short-term separatism).
-  - *Province Status:* Lightweight **`Core` vs. `Autonomous`** toggle per province (lowering tax extraction in exchange for reduced separatism and sprawl), leaving deep provincial charters and legal codes to `v0.8`.
+  - *Province Status:* Lightweight **`Core` vs. `Autonomous`** toggle per province (lowering tax extraction in exchange for reduced separatism and sprawl), leaving deep provincial charters and legal codes to `v0.5`.
 - **Multi-Cycle Political Crises & Opt-In Secessions:**
   - Crises roll and escalate during multi-cycle simulation: **Bread Riots / Jacquerie**, **Burgher / Guild Uprisings**, **Military Coups / Palace Revolutions**, **Constitutional Revolutions**, and **Breakaway States / Civil Wars**.
   - **`Allow Secessions` Toggle:** Enabled (`true`) by default in multi-cycle simulation so sustained `100%` provincial separatism spawns real **Breakaway States** on the map (adopting local culture & emblem); worldbuilders can toggle it **OFF** anytime to lock map borders while keeping non-territorial political crises active.

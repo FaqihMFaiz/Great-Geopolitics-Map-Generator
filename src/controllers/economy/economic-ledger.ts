@@ -16,6 +16,7 @@ import { Politics } from "@/model/political/politics";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { getFileName } from "@/services/io/file-name";
 import { downloadReportPdf, type PdfReportBlock, type PdfReportDocument } from "@/services/io/pdf";
 import type { BankingHubRank, EconomicShock, EconomicShockLogEntry, EconomicShockType } from "@/types/economy";
@@ -813,6 +814,7 @@ function afterSimStep(res: SimulationStepResult): void {
     }
   }
   EconomicLenses.redraw();
+  PoliticalLenses.redraw();
   refreshEditors();
 
   const msg = t("Simulated {{cycles}} cycles ({{months}} mo)", {
@@ -910,6 +912,7 @@ function triggerShock(): void {
 
   EconomicShocks.add({ type, label: `${meta.label()}: ${targetName}`, severity, remainingCycles, ...extra });
   EconomicLenses.redraw();
+  PoliticalLenses.redraw();
   refreshEditors();
   render();
 }

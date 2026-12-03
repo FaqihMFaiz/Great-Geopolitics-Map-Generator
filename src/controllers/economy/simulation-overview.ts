@@ -8,6 +8,7 @@ import type { State } from "@/model/political/states-generator";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { EconomicShockType } from "@/types/economy";
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
@@ -97,6 +98,7 @@ function redrawEconomyLayers(): void {
   const active = (["goods", "trade", "routes", "markets"] as const).filter(id => Layers.isOn(id));
   if (active.length) Layers.draw(...active);
   EconomicLenses.redraw();
+  PoliticalLenses.redraw();
 }
 
 function afterStep(res: SimulationStepResult): void {

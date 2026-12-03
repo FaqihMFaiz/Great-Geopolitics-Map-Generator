@@ -382,7 +382,10 @@ class EconomySimulationModule {
       delete root.shockLog;
     }
     const polRoot = pack.states?.[0]?.politics;
-    if (polRoot) delete polRoot.politicalLog;
+    if (polRoot) {
+      delete polRoot.politicalLog;
+      delete polRoot.worldHistory;
+    }
     for (const state of pack.states ?? []) {
       if (!state?.i || state.removed) continue;
       if (state.politics) {

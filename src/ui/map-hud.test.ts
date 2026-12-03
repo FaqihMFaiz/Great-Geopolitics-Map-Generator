@@ -1,23 +1,27 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { openOmnibar, openStyleEditor, openEconomicLedger, resetZoomMock } = vi.hoisted(() => ({
+const { openOmnibar, openStyleEditor, openEconomicLedger, openPoliticalLedger, resetZoomMock } = vi.hoisted(() => ({
   openOmnibar: vi.fn(),
   openStyleEditor: vi.fn(),
   openEconomicLedger: vi.fn(),
+  openPoliticalLedger: vi.fn(),
   resetZoomMock: vi.fn()
 }));
 
 const activeLayers = new Set<string>(["states", "borders"]);
 const activeLenses = new Set<string>();
+const activePolLenses = new Set<string>();
 const listeners = new Set<() => void>();
 const lensListeners = new Set<() => void>();
+const polLensListeners = new Set<() => void>();
 
 vi.mock("@/controllers", () => ({
   Controllers: {
     Omnibar: { open: openOmnibar },
     StyleEditor: { open: openStyleEditor },
-    EconomicLedger: { open: openEconomicLedger }
+    EconomicLedger: { open: openEconomicLedger },
+    PoliticalLedger: { open: openPoliticalLedger }
   }
 }));
 vi.mock("@/renderers/layers", () => ({
@@ -55,6 +59,23 @@ vi.mock("@/renderers/overlays/economic-lenses", () => ({
     }
   }
 }));
+vi.mock("@/renderers/overlays/political-lenses", () => ({
+  PoliticalLenses: {
+    isOn: (id: string) => activePolLenses.has(id),
+    toggle: (id: string) => {
+      if (activePolLenses.has(id)) activePolLenses.delete(id);
+      else {
+        activePolLenses.clear();
+        activePolLenses.add(id);
+      }
+      for (const listener of polLensListeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      polLensListeners.add(listener);
+      return () => polLensListeners.delete(listener);
+    }
+  }
+}));
 vi.mock("@/ui/map/zoom", () => ({ resetZoom: resetZoomMock }));
 vi.mock("@/model/options/options-model", () => ({
   DEFAULT_THEME_COLOR: "#997787",
@@ -73,12 +94,15 @@ describe("Floating Map HUD", () => {
     openOmnibar.mockReset();
     openStyleEditor.mockReset();
     openEconomicLedger.mockReset();
+    openPoliticalLedger.mockReset();
     resetZoomMock.mockReset();
     activeLayers.clear();
     activeLayers.add("states");
     activeLenses.clear();
+    activePolLenses.clear();
     listeners.clear();
     lensListeners.clear();
+    polLensListeners.clear();
     localStorage.clear();
 
     document.body.innerHTML = `<div id="optionsContainer"></div>`;
@@ -149,5 +173,20 @@ describe("Floating Map HUD", () => {
 
     document.getElementById("mapHudLedger")!.click();
     expect(openEconomicLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles political lenses and opens the Global Political Ledger from the HUD", () => {
+    const regimeBtn = document.querySelector<HTMLElement>('[data-hud-pol-lens="regime"]')!;
+    const unrestBtn = document.querySelector<HTMLElement>('[data-hud-pol-lens="unrest"]')!;
+
+    regimeBtn.click();
+    expect(regimeBtn.classList.contains("active")).toBe(true);
+
+    unrestBtn.click();
+    expect(unrestBtn.classList.contains("active")).toBe(true);
+    expect(regimeBtn.classList.contains("active")).toBe(false);
+
+    document.getElementById("mapHudPoliticalLedger")!.click();
+    expect(openPoliticalLedger).toHaveBeenCalledTimes(1);
   });
 });

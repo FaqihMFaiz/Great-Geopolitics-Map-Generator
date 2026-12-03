@@ -4,6 +4,18 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.3.3] — 2026-12-03 (Political Map Lenses, Global Political Ledger & World Political Trends)
+
+![Global Political Ledger — Regimes, Legitimacy, Dynasties & Crises](docs/images/v0.3.3-global-political-ledger.jpg)
+
+### Added
+- **4 Toggleable Political Map Lenses:** Added **Government Regimes** (`regime` family choropleth + ruler/constitution tooltips), **Stability & Unrest Heatmap** (province-level unrest & separatism with flashpoint counts), **Legitimacy & Control** (`By State` / `By Province` granularity showing frontier & autonomous softness), and **Dominant Factions** (`By Estate` / `By Party` modes) across the Floating Map HUD, `Layers` panel, interactive floating legend, cell hover tooltips, mutual choropleth exclusion with Economic Lenses, and clean `#politicalLensFill` stripping on `.map` saves.
+- **Global Political Ledger Dialog:** Added a 6-tab world political dashboard (**Regimes & Legitimacy**, **Factions & Parliaments**, **Dynasties & Rulers** with multi-state shared house cards, **Crises & Unrest** with inline `Concede` and zoomable flashpoint `Suppress` controls, **Political Log**, and **Trends** with 4 world SVG sparklines) sharing the unified `+1 Mo / +1 Yr / +5 Yr / Reset / Auto-roll Shocks / Allow Secessions` simulation bar plus per-tab **CSV** and Landscape **PDF Report** exports.
+- **World Political Trends History & Test Suite:** Recorded 24-cycle `worldHistory` snapshots on `pack.states[0].politics`, registered `openPoliticalLedger` across Tools tab, HUD, and Omnibar, and added unit tests in [political-lenses-data.test.ts](src/model/political/political-lenses-data.test.ts), [political-ledger.test.ts](src/controllers/political/political-ledger.test.ts), and [map-hud.test.ts](src/ui/map-hud.test.ts).
+
+### Improved
+- **Ledger Container Initialization:** Fixed `PoliticalLedger.open()` mounting `#politicalLedger` into `#dialogs` with responsive sizing and clean close lifecycle parity with `Global Economic Ledger`.
+
 ## [v0.3.2] — 2026-12-03 (Provincial Unrest, Cultural Policy, Political Crises, Opt-In Secessions & Economy–Politics Integration)
 
 ![Cultural Integration Policy & Provincial Unrest](docs/images/v0.3.2-cultural-policy-and-provincial-unrest.jpg)

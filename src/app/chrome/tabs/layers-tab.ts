@@ -4,9 +4,11 @@ import { Controllers } from "@/controllers";
 import { LAYER_TOGGLES, underlineHotkey } from "@/data/layer-labels";
 import type { GdpGranularity, StressCategory } from "@/model/economy/economic-lenses-data";
 import { Options } from "@/model/options/options-model";
+import type { FactionLensMode, LegitimacyGranularity } from "@/model/political/political-lenses-data";
 import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
 import { EconomicLenses, type EconomicLensId } from "@/renderers/overlays/economic-lenses";
+import { PoliticalLenses, type PoliticalLensId } from "@/renderers/overlays/political-lenses";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { isCtrlClick } from "@/utils/common-utils";
 import { sentences, t } from "@/utils/i18n";
@@ -67,6 +69,11 @@ const TEMPLATE = /* html */ `
     <div style="font-size: 0.92em; font-weight: 600; opacity: 0.85;">${t("Economic Lenses")}</div>
     <div id="economicLensesGrid" class="layers-econ-lenses"></div>
     <div id="economicLensesSub" class="layers-econ-sub" style="display: none;"></div>
+  </div>
+  <div id="politicalLensesSection" style="margin: 0.35em 0 0.4em;">
+    <div style="font-size: 0.92em; font-weight: 600; opacity: 0.85;">${t("Political Lenses")}</div>
+    <div id="politicalLensesGrid" class="layers-econ-lenses"></div>
+    <div id="politicalLensesSub" class="layers-econ-sub" style="display: none;"></div>
   </div>
   <div class="tip">${t("Click to toggle the layer")}. ${t("Ctrl + click to edit layer style")}</div>
   <div id="viewMode" data-tip="${t("Set view mode")}">
@@ -157,6 +164,43 @@ function render(): void {
     subRow.style.display = "none";
     subRow.innerHTML = "";
   }
+
+  const polLenses: { id: PoliticalLensId; label: string; tip: string }[] = [
+    { id: "regime", label: t("Regimes"), tip: t("Government regime family choropleth") },
+    { id: "unrest", label: t("Unrest"), tip: t("Provincial stability and separatism heatmap") },
+    { id: "legitimacy", label: t("Legitimacy"), tip: t("State legitimacy and administrative control") },
+    { id: "faction", label: t("Factions"), tip: t("Dominant estate or ruling parliamentary party") }
+  ];
+  ensureEl("politicalLensesGrid").innerHTML = polLenses
+    .map(
+      ({ id, label, tip }) =>
+        `<button type="button" data-pol-lens="${id}" data-tip="${tip}" class="${PoliticalLenses.isOn(id) ? "" : "buttonoff"}">${label}</button>`
+    )
+    .join("");
+
+  const polSubRow = ensureEl("politicalLensesSub");
+  if (PoliticalLenses.isOn("legitimacy")) {
+    const mode = PoliticalLenses.getLegitimacyGranularity();
+    polSubRow.style.display = "flex";
+    polSubRow.innerHTML = (["state", "province"] as LegitimacyGranularity[])
+      .map(
+        m =>
+          `<button type="button" data-pol-gran="${m}" class="${mode === m ? "pressed" : "buttonoff"}">${m === "province" ? t("By Province") : t("By State")}</button>`
+      )
+      .join("");
+  } else if (PoliticalLenses.isOn("faction")) {
+    const mode = PoliticalLenses.getFactionMode();
+    polSubRow.style.display = "flex";
+    polSubRow.innerHTML = (["estates", "parties"] as FactionLensMode[])
+      .map(
+        m =>
+          `<button type="button" data-pol-faction="${m}" class="${mode === m ? "pressed" : "buttonoff"}">${m === "estates" ? t("By Estate") : t("By Party")}</button>`
+      )
+      .join("");
+  } else {
+    polSubRow.style.display = "none";
+    polSubRow.innerHTML = "";
+  }
 }
 
 ensureEl("economicLensesSection").addEventListener("click", event => {
@@ -165,6 +209,14 @@ ensureEl("economicLensesSection").addEventListener("click", event => {
   if (btn.dataset.lens) EconomicLenses.toggle(btn.dataset.lens as EconomicLensId);
   else if (btn.dataset.lensGran) EconomicLenses.setGdpGranularity(btn.dataset.lensGran as GdpGranularity);
   else if (btn.dataset.lensStress) EconomicLenses.setStressCategory(btn.dataset.lensStress as StressCategory);
+});
+
+ensureEl("politicalLensesSection").addEventListener("click", event => {
+  const btn = (event.target as HTMLElement | null)?.closest<HTMLElement>("button");
+  if (!btn) return;
+  if (btn.dataset.polLens) PoliticalLenses.toggle(btn.dataset.polLens as PoliticalLensId);
+  else if (btn.dataset.polGran) PoliticalLenses.setLegitimacyGranularity(btn.dataset.polGran as LegitimacyGranularity);
+  else if (btn.dataset.polFaction) PoliticalLenses.setFactionMode(btn.dataset.polFaction as FactionLensMode);
 });
 
 ensureEl("culturesCladeMode").addEventListener("click", () => {
@@ -187,6 +239,7 @@ ensureEl("layersOrderButton").addEventListener("click", () => void Controllers.L
 
 Layers.subscribe(render);
 EconomicLenses.subscribe(render);
+PoliticalLenses.subscribe(render);
 Layers.subscribe(() => ViewportLayers.renderNow());
 
 // the 3d view renders the map as a texture: refresh it on any layer change, once the batch has settled

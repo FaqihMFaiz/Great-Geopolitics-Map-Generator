@@ -6,12 +6,14 @@ import { Layers } from "@/renderers/layers";
 import { legendPositions } from "@/renderers/legend-positions";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { unfog } from "@/renderers/overlays/fogging";
+import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { ensureEl } from "@/utils/node-utils";
 
 /** Clear the map: every layer and the transient defs */
 export function undraw(): void {
   Layers.eraseAll();
   EconomicLenses.clearDom();
+  PoliticalLenses.clearDom();
   for (const el of ensureEl("deftemp").querySelectorAll("path, clipPath, svg")) el.remove();
   removeLakeEmbellishments();
   ensureEl("coas").innerHTML = ""; // auto-generated emblems are re-created on demand
