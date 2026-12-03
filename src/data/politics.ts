@@ -1,5 +1,6 @@
 import type { EconomicDoctrineId } from "@/data/economic-doctrines";
 import type {
+  CabinetRoleId,
   Constitution,
   ConstitutionPillar,
   EstateId,
@@ -10,7 +11,9 @@ import type {
   PartyId,
   PrivilegeId,
   RegimeFamily,
-  StateStructureType
+  RulerTraitId,
+  StateStructureType,
+  SuccessionLawId
 } from "@/types/politics";
 import { t } from "@/utils/i18n";
 
@@ -610,4 +613,314 @@ export function computeConstitutionalDistance(a: Constitution, b: Constitution):
   if (a.judiciary !== b.judiciary) distance += 1;
   if (a.franchise !== b.franchise) distance += 1;
   return distance;
+}
+
+export const RULER_TRAIT_IDS: readonly RulerTraitId[] = [
+  "reformer",
+  "mercantile",
+  "pious",
+  "martial",
+  "miser",
+  "popular",
+  "scholarly",
+  "corrupt",
+  "just",
+  "ambitious"
+];
+
+export const RULER_TRAIT_CATALOG: Record<
+  RulerTraitId,
+  {
+    id: RulerTraitId;
+    label: () => string;
+    description: () => string;
+    tone: "pos" | "neg" | "mixed";
+    legitimacyMod: number;
+    corruptionMod: number;
+    taxMod: number;
+    adminCapMod: number;
+    estateApproval?: Partial<Record<EstateId, number>>;
+  }
+> = {
+  reformer: {
+    id: "reformer",
+    label: () => t("Reformer"),
+    description: () => t("+8 Admin Capacity & +4 Artisans approval; -4 Nobility approval"),
+    tone: "mixed",
+    legitimacyMod: 1,
+    corruptionMod: -1.5,
+    taxMod: 0.02,
+    adminCapMod: 8,
+    estateApproval: { artisans: 4, nobility: -4 }
+  },
+  mercantile: {
+    id: "mercantile",
+    label: () => t("Mercantile"),
+    description: () => t("+4% Tax Efficiency & +6 Merchants approval"),
+    tone: "pos",
+    legitimacyMod: 1,
+    corruptionMod: 0,
+    taxMod: 0.04,
+    adminCapMod: 2,
+    estateApproval: { merchants: 6 }
+  },
+  pious: {
+    id: "pious",
+    label: () => t("Pious"),
+    description: () => t("+4 Legitimacy & +8 Clergy approval"),
+    tone: "pos",
+    legitimacyMod: 4,
+    corruptionMod: -0.5,
+    taxMod: 0,
+    adminCapMod: 0,
+    estateApproval: { clergy: 8 }
+  },
+  martial: {
+    id: "martial",
+    label: () => t("Martial Commander"),
+    description: () => t("+3 Legitimacy & +8 Officer Corps approval"),
+    tone: "pos",
+    legitimacyMod: 3,
+    corruptionMod: 0,
+    taxMod: -0.01,
+    adminCapMod: 2,
+    estateApproval: { military: 8 }
+  },
+  miser: {
+    id: "miser",
+    label: () => t("Austere Miser"),
+    description: () => t("+5% Tax Efficiency & -2% Corruption; -5 Nobility & Clergy approval"),
+    tone: "mixed",
+    legitimacyMod: -1,
+    corruptionMod: -2,
+    taxMod: 0.05,
+    adminCapMod: 0,
+    estateApproval: { nobility: -5, clergy: -5 }
+  },
+  popular: {
+    id: "popular",
+    label: () => t("Beloved Sovereign"),
+    description: () => t("+6 Legitimacy, +6 Peasantry & +5 Artisans approval"),
+    tone: "pos",
+    legitimacyMod: 6,
+    corruptionMod: 0,
+    taxMod: 0,
+    adminCapMod: 0,
+    estateApproval: { peasantry: 6, artisans: 5 }
+  },
+  scholarly: {
+    id: "scholarly",
+    label: () => t("Scholar-Administrator"),
+    description: () => t("+10 Admin Capacity & -2% Corruption"),
+    tone: "pos",
+    legitimacyMod: 2,
+    corruptionMod: -2,
+    taxMod: 0.01,
+    adminCapMod: 10
+  },
+  corrupt: {
+    id: "corrupt",
+    label: () => t("Venal & Corrupt"),
+    description: () => t("+5% Corruption tendency & -5 Legitimacy; -5 Peasantry approval"),
+    tone: "neg",
+    legitimacyMod: -5,
+    corruptionMod: 5,
+    taxMod: -0.04,
+    adminCapMod: -4,
+    estateApproval: { peasantry: -5, merchants: -3 }
+  },
+  just: {
+    id: "just",
+    label: () => t("Just Arbiter"),
+    description: () => t("+5 Legitimacy & -3% Corruption; broadly respects law across estates"),
+    tone: "pos",
+    legitimacyMod: 5,
+    corruptionMod: -3,
+    taxMod: 0.01,
+    adminCapMod: 4,
+    estateApproval: { peasantry: 4, merchants: 4 }
+  },
+  ambitious: {
+    id: "ambitious",
+    label: () => t("Ambitious Autocrat"),
+    description: () => t("+6 Admin Capacity & +4 Military approval; -3 Legitimacy among checks"),
+    tone: "mixed",
+    legitimacyMod: -3,
+    corruptionMod: 1.5,
+    taxMod: 0.02,
+    adminCapMod: 6,
+    estateApproval: { military: 4, nobility: -3 }
+  }
+};
+
+export const SUCCESSION_LAW_IDS: readonly SuccessionLawId[] = [
+  "primogeniture",
+  "elective_monarchy",
+  "seniority",
+  "open_steppe",
+  "term_election",
+  "conclave",
+  "junta_appointment"
+];
+
+export const SUCCESSION_LAW_CATALOG: Record<
+  SuccessionLawId,
+  {
+    id: SuccessionLawId;
+    label: () => string;
+    description: () => string;
+    usesHeir: boolean;
+    usesElections: boolean;
+    defaultTermMonths?: number;
+    crisisBaseRisk: number;
+    legitimacyMod: number;
+  }
+> = {
+  primogeniture: {
+    id: "primogeniture",
+    label: () => t("Primogeniture"),
+    description: () => t("Dynastic heir inherits automatically; steadies succession (+4 Legitimacy)"),
+    usesHeir: true,
+    usesElections: false,
+    crisisBaseRisk: 0.12,
+    legitimacyMod: 4
+  },
+  elective_monarchy: {
+    id: "elective_monarchy",
+    label: () => t("Elective Crown"),
+    description: () => t("Magnates and estates select each monarch upon the throne's vacancy"),
+    usesHeir: false,
+    usesElections: false,
+    crisisBaseRisk: 0.2,
+    legitimacyMod: 1
+  },
+  seniority: {
+    id: "seniority",
+    label: () => t("House Seniority"),
+    description: () => t("Eldest dynastic kinsman succeeds (+2 Legitimacy; lower child-regency risk)"),
+    usesHeir: true,
+    usesElections: false,
+    crisisBaseRisk: 0.18,
+    legitimacyMod: 2
+  },
+  open_steppe: {
+    id: "open_steppe",
+    label: () => t("Open / Steppe Succession"),
+    description: () => t("Strongest claimant takes the mantle; high succession crisis risk if weak"),
+    usesHeir: true,
+    usesElections: false,
+    crisisBaseRisk: 0.42,
+    legitimacyMod: -2
+  },
+  term_election: {
+    id: "term_election",
+    label: () => t("Term-Limited Elections"),
+    description: () => t("Regular 4-year electoral cycles refresh leadership and cabinet coalitions"),
+    usesHeir: false,
+    usesElections: true,
+    defaultTermMonths: 48,
+    crisisBaseRisk: 0.08,
+    legitimacyMod: 4
+  },
+  conclave: {
+    id: "conclave",
+    label: () => t("Sacred Conclave"),
+    description: () => t("High priesthood elects a lifelong successor from senior clerics (+3 Legitimacy)"),
+    usesHeir: false,
+    usesElections: false,
+    crisisBaseRisk: 0.1,
+    legitimacyMod: 3
+  },
+  junta_appointment: {
+    id: "junta_appointment",
+    label: () => t("Marshal Appointment"),
+    description: () => t("Senior military command designates the next commander upon vacancy"),
+    usesHeir: false,
+    usesElections: false,
+    crisisBaseRisk: 0.25,
+    legitimacyMod: -1
+  }
+};
+
+export const CABINET_ROLE_IDS: readonly CabinetRoleId[] = ["chancellor", "treasurer", "marshal", "envoy"];
+
+export const CABINET_ROLE_CATALOG: Record<
+  CabinetRoleId,
+  {
+    id: CabinetRoleId;
+    label: () => string;
+    description: () => string;
+    defaultEstate: EstateId;
+    effectSummary: (skill: number) => string;
+  }
+> = {
+  chancellor: {
+    id: "chancellor",
+    label: () => t("Chancellor"),
+    description: () => t("Governs central chancery: scales Administrative Capacity & Legitimacy"),
+    defaultEstate: "nobility",
+    effectSummary: skill =>
+      t("+{{cap}} Admin Cap · +{{leg}} Legitimacy", { cap: skill * 4, leg: Math.max(1, Math.floor(skill / 2)) })
+  },
+  treasurer: {
+    id: "treasurer",
+    label: () => t("Grand Treasurer"),
+    description: () => t("Oversees revenue & audit: improves Tax Efficiency and curbs corruption"),
+    defaultEstate: "merchants",
+    effectSummary: skill => t("+{{tax}}% Tax Eff. · -{{cor}}% Graft", { tax: skill * 1.5, cor: skill })
+  },
+  marshal: {
+    id: "marshal",
+    label: () => t("Lord Marshal"),
+    description: () => t("Commands armed retainers: bolsters Military morale & deterrence Legitimacy"),
+    defaultEstate: "military",
+    effectSummary: skill =>
+      t("+{{app}} Mil. Approval · +{{leg}} Legitimacy", { app: skill * 2, leg: Math.ceil(skill / 2) })
+  },
+  envoy: {
+    id: "envoy",
+    label: () => t("High Cleric / Envoy"),
+    description: () => t("Mediates provinces & faiths: reduces provincial remoteness friction"),
+    defaultEstate: "clergy",
+    effectSummary: skill => t("-{{rem}}% Remoteness Friction", { rem: skill * 3 })
+  }
+};
+
+export function pickDefaultSuccessionLaw(constitution: Constitution): SuccessionLawId {
+  if (constitution.executive === "supreme_cleric") return "conclave";
+  if (constitution.executive === "military_dictator") return "junta_appointment";
+  if (constitution.executive === "elected_president" || constitution.executive === "collective_council") {
+    return "term_election";
+  }
+  if (constitution.executive === "elective_monarch") return "elective_monarchy";
+  if (constitution.executive === "tribal_chief") return "open_steppe";
+  return "primogeniture";
+}
+
+export function pickRulerTitle(constitution: Constitution, formName?: string): string {
+  const f = (formName || "").toLowerCase();
+  if (f.includes("empire") || f.includes("imperium") || f.includes("tsardom")) return t("Emperor");
+  if (f.includes("caliphate")) return t("Caliph");
+  if (f.includes("sultanate")) return t("Sultan");
+  if (f.includes("khaganate")) return t("Khagan");
+  if (f.includes("horde")) return t("Khan");
+  if (f.includes("grand duchy")) return t("Grand Duke");
+  if (f.includes("duchy")) return t("Duke");
+  if (f.includes("principality")) return t("Prince");
+
+  switch (constitution.executive) {
+    case "hereditary_monarch":
+    case "elective_monarch":
+      return constitution.legislature === "parliamentary" ? t("Constitutional Monarch") : t("King");
+    case "elected_president":
+      return t("Consul");
+    case "collective_council":
+      return t("Grand Syndic");
+    case "supreme_cleric":
+      return t("High Pontiff");
+    case "military_dictator":
+      return t("Supreme Marshal");
+    case "tribal_chief":
+      return t("High Chieftain");
+  }
 }

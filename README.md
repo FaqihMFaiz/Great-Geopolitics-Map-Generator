@@ -2,11 +2,11 @@
   <img src="public/images/icons/icon_x512.png" alt="Great Geopolitics Map Generator" width="180" />
 </p>
 
-# Great Geopolitics Map Generator (`v0.3`)
+# Great Geopolitics Map Generator (`v0.3.1`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.3 States, Politics & Government Update** builds atop our Imperial Parchment geopolitical foundation and **v0.2** Economy Update with a **5-Pillar Modular Constitution Builder**, **Two-Layer Internal Politics (6 Economic Estates & Ideological Parties with 100-Seat SVG Parliament)**, **Regime-Specific Legitimacy & Administrative Capacity / Overextension**, **What-If Reform Previews (`Reform Mode` vs. `Instant Edit`)**, **Economic Map Lenses**, **Global Economic Ledger & Simulation**, **Multi-Cycle Sovereign Debt & Shocks**, **Custom Doctrines & Unions**, and **Structured State Report PDFs**.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.3 States, Politics & Government Update (`v0.3` – `v0.3.1`)** builds atop our Imperial Parchment geopolitical foundation and **v0.2** Economy Update with a **5-Pillar Modular Constitution Builder**, **Heads of State, Shared Cross-State Dynasties, 4-Slot Cabinet Ministers & Succession Cycles**, **Two-Layer Internal Politics (6 Economic Estates & Ideological Parties with 100-Seat SVG Parliament)**, **Regime-Specific Legitimacy & Administrative Capacity / Overextension**, **What-If Reform Previews (`Reform Mode` vs. `Instant Edit`)**, **Economic Map Lenses**, **Global Economic Ledger & Simulation**, **Multi-Cycle Sovereign Debt & Shocks**, **Custom Doctrines & Unions**, and **Structured State Report PDFs**.
 
 ## Roadmap
 
@@ -16,13 +16,21 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | --- | --- | --- |
 | **v0.1** | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
 | **v0.2 – v0.2.3** | **Economy & Industrialization Update** | Economic Map Lenses, Global Economic Ledger & What-If Policy Preview; Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt, Banking Hubs, Minting/Inflation & World Shocks; Structured State Report PDFs & `Continents & Arcs` culture rules; Economic Doctrines, Customs Unions & Chokepoints; Development-Tiered Production Methods & 4-Class Social Strata |
-| **v0.3** *(Current)* | **States and Politics Update** | 5-pillar Modular Constitution & Emergent Regimes, 6 Strata-Linked Estates & Ideological Parliamentary Parties (100-seat SVG Hemicycle), Legitimacy & Administrative Capacity/Overextension, What-If Reform Preview, and Political/Constitutional CSV & PDF Reports |
+| **v0.3 – v0.3.1** *(Current)* | **States and Politics Update** | 5-pillar Modular Constitution & Emergent Regimes; Heads of State, Shared Dynasties, 4-Slot Cabinet Ministers, Elections, Regencies & Succession Crises; 6 Strata-Linked Estates & Parliamentary Parties (100-seat SVG Hemicycle); Legitimacy, Admin Capacity & Political CSV/PDF Reports |
 | **v0.4** | **Religions Update** | Expanded religious hierarchies, schisms, doctrines, syncretism, and confessional geopolitics |
 | **v0.5** | **Geography Update** | Terrain generation refinements, climate/biome depth, strategic chokepoints, and worldbuilding tools |
 | **v0.6** | **Banner and Flag Update** | Enhanced heraldry, national banners, state flags, and historical vexillology |
 | **v0.7** | **Diplomacy and International Relations** | Treaties, alliances, spheres of influence, vassalage tiers, wars, and congresses |
 | **v0.8** | **Laws, Regions and Autonomy Update** | Constitutional laws, regional governance, decentralized autonomy, and administrative charters |
 | **v0.9** | **Modern Era Update** | Industrialization, modern borders, ideologies, demographic shifts, and contemporary geopolitics |
+
+## What's New in v0.3.1 — Rulers, Shared Dynasties, Cabinet & Succession
+
+![Head of State, Shared Dynasties, Succession & 4-Slot Cabinet Ministers](docs/images/v0.3.1-rulers-dynasties-and-cabinet.jpg)
+
+- **Head of State, Ruler Traits & Shared Dynasties:** Procedurally generates culture-named rulers, titles, heirs, and 10 mechanical traits (`Reformer`, `Mercantile`, `Pious`, `Martial Commander`, `Austere Miser`, etc.), plus deterministic shared houses across kin and allied realms with clickable **Shared House** navigation in **State Information**.
+- **4-Slot Cabinet & Estate Appointments:** Appoint Ministers across **Chancellor**, **Grand Treasurer**, **Lord Marshal**, and **High Cleric / Envoy** (`1–5` star competence) from any Estate to boost their Clout (`+4`) & Approval (`+6`) while scaling Admin Capacity, Tax Efficiency, Corruption, Military morale, and Remoteness friction.
+- **Succession Laws, Term Elections, Regencies & Crises:** Seven selectable succession/mandate laws (`Primogeniture`, `Elective Crown`, `House Seniority`, `Open / Steppe Succession`, `Term-Limited Elections`, `Sacred Conclave`, `Marshal Appointment`) tick forward inside the unified multi-cycle clock, driving aging, electoral handovers, regency councils, succession crises, and expanded Political CSV/PDF reports.
 
 ## What's New in v0.3 — The States, Politics & Government Update
 

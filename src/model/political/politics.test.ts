@@ -312,4 +312,73 @@ describe("PoliticsModule generation, estates, parliament, admin & reforms", () =
     Politics.decayTransitionPenalties(12);
     expect(Politics.analyze(1)!.legitimacy.reformPenalty).toBe(0);
   });
+
+  it("generates ruler, heir, 4-slot cabinet, and detects shared dynasties", () => {
+    Politics.backfillDefaults();
+    const snap = Politics.analyze(1)!;
+    expect(snap.ruler.name.length).toBeGreaterThan(1);
+    expect(snap.ruler.dynasty.length).toBeGreaterThan(1);
+    expect(snap.cabinet).toHaveLength(4);
+
+    // Add a second state sharing the same dynasty
+    pack.states.push({
+      i: 2,
+      name: "Boreal",
+      culture: 1,
+      capital: 1,
+      diplomacy: ["", "Ally"],
+      provinces: [],
+      economy: noFinance(),
+      politics: {
+        constitution: snap.constitution,
+        privileges: [],
+        ruler: { ...snap.ruler, name: "Kaelen" },
+        successionLaw: "primogeniture",
+        cabinet: snap.cabinet
+      }
+    } as unknown as State);
+    Politics.clearCache();
+    const updated = Politics.analyze(1)!;
+    expect(updated.sharedDynastyStates).toHaveLength(1);
+    expect(updated.sharedDynastyStates[0].stateId).toBe(2);
+  });
+
+  it("appoints cabinet ministers, runs elections, graduates regencies, and triggers succession crises", () => {
+    Politics.backfillDefaults();
+    const beforeMerchants = Politics.analyze(1)!.estates.find(e => e.id === "merchants")!.clout;
+    const afterAppoint = Politics.appointMinister(1, "chancellor", "merchants")!;
+    expect(afterAppoint.cabinet.find(m => m.role === "chancellor")!.estate).toBe("merchants");
+    expect(afterAppoint.estates.find(e => e.id === "merchants")!.clout).toBeGreaterThan(beforeMerchants);
+
+    // Term election cycle firing
+    Politics.setSuccessionLaw(1, "term_election");
+    pack.states[1].politics!.nextElectionMonths = 6;
+    const elecEvents = Politics.advanceCycle(12, 2, () => 0.9);
+    expect(elecEvents.some(e => e.kind === "election")).toBe(true);
+    expect(Politics.analyze(1)!.recentEvents.length).toBeGreaterThan(0);
+
+    // Regency graduation at age 16 + mortality/succession crisis under low legitimacy
+    Politics.setSuccessionLaw(1, "open_steppe");
+    pack.states[1].politics!.ruler = {
+      name: "Young Aldric",
+      title: "King",
+      dynasty: "Alderid",
+      age: 15,
+      traits: ["popular"],
+      tenureMonths: 24,
+      inRegency: true,
+      regentName: "Lord Regent"
+    };
+    Politics.advanceCycle(18, 3, () => 0.99);
+    expect(Politics.analyze(1)!.ruler.inRegency).toBeFalsy();
+
+    // Force mortality & crisis with low legitimacy (rng = 0)
+    pack.states[1].politics!.reformPenalty = 30;
+    pack.states[1].politics!.ruler!.age = 82;
+    pack.states[1].politics!.heir = { name: "Weak Heir", dynasty: "Alderid", age: 19, traits: [], claimStrength: 30 };
+    const deathEvents = Politics.advanceCycle(12, 4, () => 0.0);
+    expect(deathEvents.some(e => e.kind === "succession_crisis" || e.kind === "succession")).toBe(true);
+    expect(Politics.analyze(1)!.ruler.name).toBe("Weak Heir");
+    expect(Politics.analyze(1)!.successionCrisis?.active).toBe(true);
+  });
 });

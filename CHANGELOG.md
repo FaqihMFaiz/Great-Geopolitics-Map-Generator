@@ -4,6 +4,18 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.3.1] — 2026-12-03 (Rulers, Shared Dynasties, Cabinet Ministers & Succession)
+
+![Head of State, Shared Dynasties, Succession & 4-Slot Cabinet Ministers](docs/images/v0.3.1-rulers-dynasties-and-cabinet.jpg)
+
+### Added
+- **Head of State, Ruler Traits & Shared Cross-State Dynasties:** Generated culture-named rulers, royal/civic titles, heirs, and 10 mechanical traits (`Reformer`, `Mercantile`, `Pious`, `Martial Commander`, `Austere Miser`, `Beloved Sovereign`, `Scholar-Administrator`, `Venal & Corrupt`, `Just Arbiter`, `Ambitious Autocrat`) with deterministic cross-state dynasty seeding across kin/allied realms (`Cultures.getKinship`) and clickable **Shared House** links in `StateOverview` (`Main` & `Politics` tabs).
+- **4-Slot Cabinet & Estate Appointments:** Added **Chancellor**, **Grand Treasurer**, **Lord Marshal**, and **High Cleric / Envoy** cabinet offices with `1–5` star competence ratings and inline Estate selection — boosting each appointed Estate's Clout (`+4`) and Approval (`+6`) while scaling Administrative Capacity, Tax Efficiency, Corruption tendency, Military morale, and Remoteness friction.
+- **Succession Laws, Term Elections, Regencies & Succession Crises:** Added 7 selectable succession/mandate laws (`Primogeniture`, `Elective Crown`, `House Seniority`, `Open / Steppe Succession`, `Term-Limited Elections`, `Sacred Conclave`, `Marshal Appointment`) wired into the unified multi-cycle simulation clock (`Politics.advanceCycle()`), simulating aging, minister retirement at 72, 4-year electoral terms, child regency councils (graduating at age 16), mortality transitions, succession crises, and per-state event logging.
+
+### Improved
+- **Political Reports & Backfill Migration:** Extended `Politics` **CSV** and Portrait **PDF** reports with Head of State, traits, dynasty ties, active succession crises, and the 4-slot Cabinet table, and extended `Politics.backfillDefaults()` to upgrade `v0.3.0` and legacy `.map` saves non-destructively.
+
 ## [v0.3] — 2026-12-02 (The States, Politics & Government Update)
 
 ![State Information Politics Tab — Modular Constitution, Estates & Legitimacy](docs/images/v0.3-politics-constitution-and-estates.jpg)

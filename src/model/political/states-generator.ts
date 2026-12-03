@@ -1286,6 +1286,7 @@ class StatesModule {
       s.economy.subsidies = fiscal.subsidies;
       if (!s.politics || !s.lock) s.politics = Politics.generateForState(s);
     }
+    if (!list) Politics.seedSharedDynasties();
   }
 
   defineDoctrine(state: State): EconomicDoctrineId {

@@ -9,6 +9,9 @@ import {
   PARTY_IDS,
   PRIVILEGE_CATALOG,
   PRIVILEGE_IDS,
+  pickDefaultSuccessionLaw,
+  pickRulerTitle,
+  SUCCESSION_LAW_CATALOG,
   synthesizeRegime
 } from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
@@ -16,11 +19,22 @@ import { Corruption } from "@/model/economy/corruption";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Pack } from "@/model/graph/pack-generator";
+import {
+  advancePoliticalCycle,
+  computeLeadershipEffects,
+  createMinister,
+  generateDynastyName,
+  generateLeadership,
+  generatePersonName,
+  pickDistinctTraits,
+  seedSharedDynasties
+} from "@/model/political/leadership";
 import { Military } from "@/model/political/military-generator";
 import { Stability } from "@/model/political/stability";
 import type { State } from "@/model/political/states-generator";
 import type {
   AdminCapacityMetrics,
+  CabinetRoleId,
   Constitution,
   EstateId,
   EstateMetrics,
@@ -32,11 +46,15 @@ import type {
   PartyId,
   PartySeat,
   PoliticalEditMode,
+  PoliticalEventEntry,
   PoliticsSnapshot,
   PrivilegeId,
   ReformPreview,
+  Ruler,
+  SharedDynastyLink,
   StatePolitics,
-  StateStructureType
+  StateStructureType,
+  SuccessionLawId
 } from "@/types/politics";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
@@ -228,10 +246,13 @@ class PoliticsModule {
       privileges.push("free_commons");
     }
 
+    const constitution: Constitution = { executive, legislature, judiciary, franchise, structure };
+    const leadership = generateLeadership(state, constitution, rng);
     return {
-      constitution: { executive, legislature, judiciary, franchise, structure },
+      constitution,
       privileges,
-      reformPenalty: 0
+      reformPenalty: 0,
+      ...leadership
     };
   }
 
@@ -253,6 +274,7 @@ class PoliticsModule {
       states[0].politics.defaultEditMode ??= "reform";
     }
 
+    const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
     for (const state of states) {
       if (!state?.i || state.removed) continue;
       if (!state.politics?.constitution) {
@@ -260,8 +282,24 @@ class PoliticsModule {
       } else {
         state.politics.privileges = sanitizePrivileges(state.politics.privileges);
         state.politics.reformPenalty = minmax(state.politics.reformPenalty || 0, 0, 30);
+        if (!state.politics.ruler || !state.politics.cabinet || !state.politics.successionLaw) {
+          const rng = Alea(`${mapSeed}-politics-fill-${state.i}-${state.name}`);
+          const lead = generateLeadership(state, state.politics.constitution, rng);
+          state.politics.successionLaw ??= lead.successionLaw;
+          state.politics.ruler ??= lead.ruler;
+          if (state.politics.heir === undefined) state.politics.heir = lead.heir;
+          state.politics.termMonths ??= lead.termMonths;
+          state.politics.nextElectionMonths ??= lead.nextElectionMonths;
+          state.politics.cabinet ??= lead.cabinet;
+        }
       }
     }
+    seedSharedDynasties();
+    this.clearCache();
+  }
+
+  seedSharedDynasties(): void {
+    seedSharedDynasties();
     this.clearCache();
   }
 
@@ -270,8 +308,14 @@ class PoliticsModule {
     if (!state?.i || state.removed || !state.politics?.constitution) return 0;
     const constitution = state.politics.constitution;
     const privileges = sanitizePrivileges(state.politics.privileges);
-    const admin = this.computeAdminMetrics(state, constitution);
-    let mod = admin.corruptionPenalty;
+    const leadEffects = computeLeadershipEffects(
+      state.politics.ruler,
+      state.politics.cabinet,
+      state.politics.successionLaw,
+      state.politics.successionCrisis
+    );
+    const admin = this.computeAdminMetrics(state, constitution, leadEffects.adminCapMod, leadEffects.remotenessMod);
+    let mod = admin.corruptionPenalty + leadEffects.corruptionMod;
     for (const { key, options: opts } of CONSTITUTION_PILLARS) {
       const opt = opts.find(o => o.id === constitution[key]);
       if (opt) mod += opt.corruptionMod;
@@ -280,7 +324,12 @@ class PoliticsModule {
     return rn(mod, 1);
   }
 
-  computeAdminMetrics(state: State, constitution: Constitution): AdminCapacityMetrics {
+  computeAdminMetrics(
+    state: State,
+    constitution: Constitution,
+    adminCapBonus = 0,
+    remotenessModBonus = 0
+  ): AdminCapacityMetrics {
     const avgDev = getStateAvgDevelopment(state.i);
     const courtSpent = state.economy?.spent?.court || 0;
     const courtBudget = state.economy?.budget?.court || 0;
@@ -294,7 +343,7 @@ class PoliticsModule {
     const avgRemoteness = provList.length ? provList.reduce((sum, p) => sum + p.share * p.remoteness, 0) : 0;
 
     const structureOpt = getPillarOption("structure", constitution.structure);
-    let modRemoteness = 1 + structureOpt.remotenessMod;
+    let modRemoteness = 1 + structureOpt.remotenessMod + remotenessModBonus;
     let courtCostMod = 1 + structureOpt.courtCostMod;
     for (const pillar of CONSTITUTION_PILLARS) {
       if (pillar.key === "structure") continue;
@@ -304,7 +353,7 @@ class PoliticsModule {
     }
 
     const effectiveCourt = courtProvision / Math.max(0.65, courtCostMod);
-    const capacity = rn(18 + effectiveCourt * 36 + avgDev * 0.65 + infraLevel * 24, 1);
+    const capacity = rn(Math.max(5, 18 + effectiveCourt * 36 + avgDev * 0.65 + infraLevel * 24 + adminCapBonus), 1);
     const sprawl = rn(
       Math.max(
         8,
@@ -342,7 +391,22 @@ class PoliticsModule {
     const privileges = sanitizePrivileges(override?.privileges ?? basePolitics.privileges);
     const reformPenalty = minmax(override?.reformPenalty ?? basePolitics.reformPenalty ?? 0, 0, 30);
 
-    const admin = this.computeAdminMetrics(state, constitution);
+    const leadSeedRng = Alea(`${(globalThis as { seed?: string }).seed || "ggmg"}-lead-${stateId}-${state.name}`);
+    const fallbackLead =
+      !basePolitics.ruler || !basePolitics.cabinet || !basePolitics.successionLaw
+        ? generateLeadership(state, constitution, leadSeedRng)
+        : null;
+    const successionLaw: SuccessionLawId = basePolitics.successionLaw ?? fallbackLead!.successionLaw!;
+    const successionCrisis = basePolitics.successionCrisis ?? null;
+    const baseRuler = basePolitics.ruler ?? fallbackLead!.ruler!;
+    const ruler: Ruler = override?.constitution
+      ? { ...baseRuler, title: pickRulerTitle(constitution, state.formName) }
+      : baseRuler;
+    const heir = basePolitics.heir !== undefined ? basePolitics.heir : (fallbackLead?.heir ?? null);
+    const cabinet = basePolitics.cabinet ?? fallbackLead!.cabinet!;
+    const leadEffects = computeLeadershipEffects(ruler, cabinet, successionLaw, successionCrisis);
+
+    const admin = this.computeAdminMetrics(state, constitution, leadEffects.adminCapMod, leadEffects.remotenessMod);
     const regime = synthesizeRegime(constitution);
     const religiousUnity = getReligiousUnity(stateId);
     const acc = Accounts.ofState(stateId);
@@ -377,9 +441,9 @@ class PoliticsModule {
       peasantry: 10 + peasantShare * 0.62
     };
 
-    let taxEfficiency = 1;
+    let taxEfficiency = 1 + leadEffects.taxMod;
     let courtCostMultiplier = 1;
-    let corruptionModifier = admin.corruptionPenalty;
+    let corruptionModifier = admin.corruptionPenalty + leadEffects.corruptionMod;
 
     for (const pillar of CONSTITUTION_PILLARS) {
       const opt = getPillarOption(pillar.key, constitution[pillar.key]);
@@ -391,6 +455,8 @@ class PoliticsModule {
         if (w) rawClout[eid] += w;
       }
     }
+
+    for (const eid of ESTATE_IDS) rawClout[eid] += leadEffects.estateCloutBonus[eid] || 0;
 
     let privilegeLegitimacyBonus = 0;
     const privSet = new Set(privileges);
@@ -497,6 +563,9 @@ class PoliticsModule {
         addDriver(pBonus, PRIVILEGE_CATALOG[cat.privilegeId].label());
       }
 
+      const leadApp = leadEffects.estateApprovalBonus[id] || 0;
+      if (leadApp !== 0) addDriver(leadApp, t("Leadership & Cabinet"));
+
       if (reformPenalty > 0) addDriver(-Math.round(reformPenalty * 0.4), t("Transition turmoil"));
 
       tagged.sort((a, b) => Math.abs(b.score) - Math.abs(a.score));
@@ -540,10 +609,43 @@ class PoliticsModule {
     const factionSupport = rn(minmax((weightedApproval - 50) * 0.42, -20, 20), 1);
     const baseLegitimacy = 44;
     const totalLegitimacy = Math.round(
-      minmax(baseLegitimacy + regimePillar + factionSupport + privilegeLegitimacyBonus - reformPenalty, 0, 100)
+      minmax(
+        baseLegitimacy +
+          regimePillar +
+          factionSupport +
+          privilegeLegitimacyBonus +
+          leadEffects.legitimacyBonus -
+          leadEffects.crisisPenalty -
+          reformPenalty,
+        0,
+        100
+      )
     );
 
     const dominantEstate = estates.reduce((best, cur) => (cur.clout > best.clout ? cur : best), estates[0]);
+
+    const sharedDynastyStates: SharedDynastyLink[] = [];
+    if (ruler.dynasty) {
+      for (const other of pack.states ?? []) {
+        if (!other?.i || other.removed || other.i === stateId) continue;
+        if (other.politics?.ruler?.dynasty !== ruler.dynasty) continue;
+        sharedDynastyStates.push({
+          stateId: other.i,
+          name: other.fullName || other.name,
+          color: other.color || "#999",
+          relation: state.diplomacy?.[other.i] || "Neutral"
+        });
+      }
+    }
+
+    const recentEvents = (pack.states?.[0]?.politics?.politicalLog ?? [])
+      .filter(ev => ev.stateId === stateId)
+      .slice(0, 6);
+
+    const lawDef = SUCCESSION_LAW_CATALOG[successionLaw];
+    const nextElectionMonths = lawDef.usesElections
+      ? Math.max(0, Math.round(basePolitics.nextElectionMonths ?? lawDef.defaultTermMonths ?? 48))
+      : null;
 
     const snapshot: PoliticsSnapshot = {
       stateId,
@@ -559,6 +661,8 @@ class PoliticsModule {
         regimePillar,
         factionSupport,
         privilegeBonus: privilegeLegitimacyBonus,
+        leadershipBonus: leadEffects.legitimacyBonus,
+        crisisPenalty: leadEffects.crisisPenalty,
         reformPenalty: rn(reformPenalty, 1)
       },
       admin,
@@ -568,7 +672,16 @@ class PoliticsModule {
       taxEfficiency: rn(minmax(taxEfficiency, 0.72, 1.3), 3),
       courtCostMultiplier: rn(minmax(courtCostMultiplier, 0.65, 1.35), 3),
       corruptionModifier: rn(corruptionModifier, 1),
-      avgApproval: Math.round(weightedApproval)
+      avgApproval: Math.round(weightedApproval),
+      ruler,
+      heir,
+      successionLaw,
+      successionLabel: lawDef.label(),
+      nextElectionMonths,
+      successionCrisis,
+      cabinet,
+      sharedDynastyStates,
+      recentEvents
     };
 
     if (!override) this.cache.set(stateId, snapshot);
@@ -662,16 +775,121 @@ class PoliticsModule {
     const prevPenalty = state.politics?.reformPenalty || 0;
     const nextPenalty = mode === "reform" ? Math.min(30, prevPenalty + (preview?.transitionPenalty || 0)) : 0;
 
+    const prevPol = state.politics;
+    const execChanged = prevPol?.constitution?.executive !== cleanDraft.executive;
+    const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
+    const rng = Alea(`${mapSeed}-reform-${stateId}-${cleanDraft.executive}`);
+    const leadFallback = !prevPol?.ruler || !prevPol?.cabinet ? generateLeadership(state, cleanDraft, rng) : null;
+    const prevRuler = prevPol?.ruler ?? leadFallback!.ruler!;
+    const ruler: Ruler = { ...prevRuler, title: pickRulerTitle(cleanDraft, state.formName) };
+    const successionLaw = execChanged
+      ? pickDefaultSuccessionLaw(cleanDraft)
+      : (prevPol?.successionLaw ?? pickDefaultSuccessionLaw(cleanDraft));
+    const lawDef = SUCCESSION_LAW_CATALOG[successionLaw];
+
+    const heir = lawDef.usesHeir
+      ? (prevPol?.heir ?? {
+          name: generatePersonName(state.culture || 0, rng),
+          dynasty: ruler.dynasty || generateDynastyName(state.culture || 0, rng),
+          age: Math.max(5, Math.floor(ruler.age - 22)),
+          traits: pickDistinctTraits(rng, 1),
+          claimStrength: 70
+        })
+      : null;
+
+    const termMonths = lawDef.usesElections ? (prevPol?.termMonths ?? lawDef.defaultTermMonths ?? 48) : undefined;
+    const nextElectionMonths = lawDef.usesElections ? (prevPol?.nextElectionMonths ?? termMonths) : undefined;
+
     state.politics = {
       constitution: cleanDraft,
       privileges: cleanPrivs,
-      reformPenalty: nextPenalty
+      reformPenalty: nextPenalty,
+      ruler,
+      heir,
+      successionLaw,
+      termMonths,
+      nextElectionMonths,
+      successionCrisis: prevPol?.successionCrisis ?? null,
+      cabinet: prevPol?.cabinet ?? leadFallback!.cabinet!
     };
     state.form = synthesizeRegime(cleanDraft).stateForm;
 
     this.clearCache();
     Pack.markChanged();
     return this.analyze(stateId);
+  }
+
+  appointMinister(stateId: number, role: CabinetRoleId, estateId: EstateId): PoliticsSnapshot | null {
+    const state = pack.states?.[stateId];
+    if (!stateId || !state || state.removed) return null;
+    if (!state.politics?.constitution) state.politics = this.generateForState(state);
+
+    const pol = state.politics;
+    const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
+    const counter = (pack.states?.[0]?.economy?.simCycle || 0) + (pol.cabinet?.length || 0);
+    const rng = Alea(`${mapSeed}-minister-${stateId}-${role}-${estateId}-${counter}-${Math.random()}`);
+    const nextMinister = createMinister(state, role, estateId, rng);
+    const prev = pol.cabinet ?? [];
+    const exists = prev.some(m => m.role === role);
+    pol.cabinet = exists ? prev.map(m => (m.role === role ? nextMinister : m)) : [...prev, nextMinister];
+
+    this.clearCache();
+    Pack.markChanged();
+    return this.analyze(stateId);
+  }
+
+  setSuccessionLaw(stateId: number, law: SuccessionLawId): PoliticsSnapshot | null {
+    const state = pack.states?.[stateId];
+    if (!stateId || !state || state.removed || !SUCCESSION_LAW_CATALOG[law]) return null;
+    if (!state.politics?.constitution) state.politics = this.generateForState(state);
+
+    const pol = state.politics;
+    pol.successionLaw = law;
+    const lawDef = SUCCESSION_LAW_CATALOG[law];
+    const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
+    const rng = Alea(`${mapSeed}-law-${stateId}-${law}`);
+
+    if (lawDef.usesHeir && !pol.heir) {
+      const dynasty = pol.ruler?.dynasty || generateDynastyName(state.culture || 0, rng);
+      pol.heir = {
+        name: generatePersonName(state.culture || 0, rng),
+        dynasty,
+        age: Math.max(5, Math.floor((pol.ruler?.age || 35) - 21)),
+        traits: pickDistinctTraits(rng, 1),
+        claimStrength: 72
+      };
+    } else if (!lawDef.usesHeir) {
+      pol.heir = null;
+    }
+
+    if (lawDef.usesElections) {
+      pol.termMonths = pol.termMonths || lawDef.defaultTermMonths || 48;
+      pol.nextElectionMonths = pol.nextElectionMonths ?? pol.termMonths;
+    } else {
+      delete pol.termMonths;
+      delete pol.nextElectionMonths;
+    }
+
+    this.clearCache();
+    Pack.markChanged();
+    return this.analyze(stateId);
+  }
+
+  advanceCycle(months: number, nextCycle: number, rng: () => number = Math.random): PoliticalEventEntry[] {
+    if (months <= 0) return [];
+    const events = advancePoliticalCycle(
+      months,
+      nextCycle,
+      rng,
+      sId => this.analyze(sId)?.legitimacy.total ?? 50,
+      sId => {
+        const snap = this.analyze(sId);
+        if (!snap?.estates.length) return "nobility";
+        return snap.estates.reduce((low, cur) => (cur.approval < low.approval ? cur : low), snap.estates[0]).id;
+      }
+    );
+    this.clearCache();
+    return events;
   }
 
   decayTransitionPenalties(months: number): void {

@@ -8,7 +8,14 @@ import {
 } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
 import { EXPENSE_LABELS, PROSPERITY_LEVEL_LABELS } from "@/data/id-labels";
-import { CONSTITUTION_PILLARS, getPillarOption, PRIVILEGE_CATALOG } from "@/data/politics";
+import {
+  CABINET_ROLE_CATALOG,
+  CONSTITUTION_PILLARS,
+  ESTATE_CATALOG,
+  getPillarOption,
+  PRIVILEGE_CATALOG,
+  RULER_TRAIT_CATALOG
+} from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { SOCIAL_STRATA_IDS } from "@/model/economy/demand";
@@ -2538,12 +2545,34 @@ function exportPoliticsCsv(d: StateDossier): void {
     tip(t("No political data to export"), false, "error");
     return;
   }
+  const traitsText = snap.ruler.traits.map(tid => RULER_TRAIT_CATALOG[tid]?.label() || tid).join(", ") || "None";
+  const heirOrElection = snap.heir
+    ? `${snap.heir.name} (Age ${Math.floor(snap.heir.age)}, Claim ${snap.heir.claimStrength}%)`
+    : snap.nextElectionMonths !== null
+      ? `${snap.nextElectionMonths}m until election`
+      : snap.successionLabel;
   const rows: string[][] = [
     ["Regime", "Emergent Regime", snap.regimeLabel, snap.stateForm],
+    [
+      "Leadership",
+      "Head of State",
+      `${snap.ruler.title} ${snap.ruler.name}`,
+      `House ${snap.ruler.dynasty} · Age ${Math.floor(snap.ruler.age)}`
+    ],
+    ["Leadership", "Ruler Traits", traitsText, snap.ruler.inRegency ? "Regency Council Active" : "Direct Rule"],
+    ["Leadership", "Succession Law", snap.successionLabel, heirOrElection],
+    ...snap.cabinet.map(m => [
+      "Cabinet",
+      CABINET_ROLE_CATALOG[m.role]?.label() || m.role,
+      `${m.name} (${ESTATE_CATALOG[m.estate]?.shortLabel() || m.estate})`,
+      `Skill ${m.skill}/5 · ${CABINET_ROLE_CATALOG[m.role]?.effectSummary(m.skill) || ""}`
+    ]),
     ["Legitimacy", "Total", String(snap.legitimacy.total), snap.legitimacy.label],
     ["Legitimacy", "Regime Pillar", String(snap.legitimacy.regimePillar), ""],
     ["Legitimacy", "Faction Support", String(snap.legitimacy.factionSupport), ""],
     ["Legitimacy", "Privilege Bonus", String(snap.legitimacy.privilegeBonus), ""],
+    ["Legitimacy", "Leadership & Cabinet", String(snap.legitimacy.leadershipBonus), ""],
+    ["Legitimacy", "Regency / Crisis Drag", String(snap.legitimacy.crisisPenalty), ""],
     ["Legitimacy", "Transition Penalty", String(snap.legitimacy.reformPenalty), ""],
     ["Admin", "Capacity / Sprawl", `${snap.admin.capacity} / ${snap.admin.sprawl}`, `${snap.admin.ratio}x`],
     ["Admin", "Overextension Graft", `${snap.admin.corruptionPenalty}%`, `${snap.admin.remotenessMultiplier}x`],
@@ -2599,6 +2628,16 @@ function exportPoliticsPdf(d: StateDossier): void {
     }
   );
 
+  const traitsText = snap.ruler.traits.map(tid => RULER_TRAIT_CATALOG[tid]?.label() || tid).join(", ") || t("None");
+  const heirOrElection = snap.heir
+    ? `${snap.heir.name} (${t("Age")} ${Math.floor(snap.heir.age)}, ${t("Claim")} ${snap.heir.claimStrength}%)`
+    : snap.nextElectionMonths !== null
+      ? `${t("Next Election in")} ${snap.nextElectionMonths}m`
+      : snap.successionLabel;
+  const dynastyNote = snap.sharedDynastyStates.length
+    ? `${t("Shared with")}: ${snap.sharedDynastyStates.map(s => s.name).join(", ")}`
+    : t("Unshared House");
+
   const blocks: PdfReportBlock[] = [
     { type: "narrative", title: t("Constitutional & Governance Summary"), text: narrative },
     {
@@ -2629,6 +2668,42 @@ function exportPoliticsPdf(d: StateDossier): void {
           tone: "neutral"
         }
       ]
+    },
+    { type: "section", title: t("Head of State, Dynasty & Cabinet") },
+    {
+      type: "keyValue",
+      columns: 2,
+      items: [
+        {
+          label: t("Head of State"),
+          value: `${snap.ruler.title} ${snap.ruler.name}`,
+          note: `${t("House")} ${snap.ruler.dynasty} · ${t("Age")} ${Math.floor(snap.ruler.age)} · ${traitsText}`
+        },
+        {
+          label: t("Succession & Dynasty Ties"),
+          value: `${snap.successionLabel} · ${heirOrElection}`,
+          note: snap.successionCrisis?.active
+            ? `${t("Active Crisis")}: ${snap.successionCrisis.claimantName}`
+            : dynastyNote
+        }
+      ]
+    },
+    {
+      type: "table",
+      columns: [
+        { label: t("Office"), weight: 1.5 },
+        { label: t("Minister"), weight: 1.6 },
+        { label: t("Aligned Estate"), weight: 1.3 },
+        { label: t("Skill"), weight: 0.7, align: "right" },
+        { label: t("Governance Bonus"), weight: 2.3 }
+      ],
+      rows: snap.cabinet.map(m => [
+        CABINET_ROLE_CATALOG[m.role]?.label() || m.role,
+        m.name,
+        ESTATE_CATALOG[m.estate]?.shortLabel() || m.estate,
+        `${m.skill}/5`,
+        CABINET_ROLE_CATALOG[m.role]?.effectSummary(m.skill) || "-"
+      ])
     },
     { type: "section", title: t("Constitutional Architecture") },
     {

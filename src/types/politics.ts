@@ -41,11 +41,88 @@ export type PoliticalEditMode = "reform" | "instant";
 
 export type RegimeFamily = "monarchy" | "republic" | "theocracy" | "military" | "tribal";
 
+export type RulerTraitId =
+  | "reformer"
+  | "mercantile"
+  | "pious"
+  | "martial"
+  | "miser"
+  | "popular"
+  | "scholarly"
+  | "corrupt"
+  | "just"
+  | "ambitious";
+
+export type SuccessionLawId =
+  | "primogeniture"
+  | "elective_monarchy"
+  | "seniority"
+  | "open_steppe"
+  | "term_election"
+  | "conclave"
+  | "junta_appointment";
+
+export type CabinetRoleId = "chancellor" | "treasurer" | "marshal" | "envoy";
+
+export type Ruler = {
+  name: string;
+  title: string;
+  dynasty: string;
+  age: number;
+  traits: RulerTraitId[];
+  tenureMonths: number;
+  inRegency?: boolean;
+  regentName?: string;
+  regentEstate?: EstateId;
+};
+
+export type Heir = {
+  name: string;
+  dynasty: string;
+  age: number;
+  traits: RulerTraitId[];
+  claimStrength: number; // 0..100
+};
+
+export type CabinetMinister = {
+  role: CabinetRoleId;
+  name: string;
+  estate: EstateId;
+  skill: number; // 1..5
+  age: number;
+};
+
+export type SuccessionCrisisState = {
+  active: boolean;
+  monthsRemaining: number;
+  claimantName: string;
+  claimantEstate: EstateId;
+  legitimacyDrag: number;
+};
+
+export type PoliticalEventKind = "election" | "succession" | "regency" | "succession_crisis" | "crisis_resolved";
+
+export type PoliticalEventEntry = {
+  cycle: number;
+  stateId: number;
+  kind: PoliticalEventKind;
+  headline: string;
+  detail: string;
+};
+
 export type StatePolitics = {
   constitution: Constitution;
   privileges: PrivilegeId[];
   reformPenalty?: number;
   defaultEditMode?: PoliticalEditMode; // stored on state 0 as world edit-mode preference
+  ruler?: Ruler;
+  heir?: Heir | null;
+  successionLaw?: SuccessionLawId;
+  termMonths?: number;
+  nextElectionMonths?: number;
+  successionCrisis?: SuccessionCrisisState | null;
+  cabinet?: CabinetMinister[];
+  politicalLog?: PoliticalEventEntry[]; // stored on state 0 root
 };
 
 export type AdminCapacityMetrics = {
@@ -94,7 +171,16 @@ export type LegitimacyBreakdown = {
   regimePillar: number;
   factionSupport: number;
   privilegeBonus: number;
+  leadershipBonus: number;
+  crisisPenalty: number;
   reformPenalty: number;
+};
+
+export type SharedDynastyLink = {
+  stateId: number;
+  name: string;
+  color: string;
+  relation: string;
 };
 
 export type PoliticsSnapshot = {
@@ -113,6 +199,15 @@ export type PoliticsSnapshot = {
   courtCostMultiplier: number;
   corruptionModifier: number;
   avgApproval: number;
+  ruler: Ruler;
+  heir: Heir | null;
+  successionLaw: SuccessionLawId;
+  successionLabel: string;
+  nextElectionMonths: number | null;
+  successionCrisis: SuccessionCrisisState | null;
+  cabinet: CabinetMinister[];
+  sharedDynastyStates: SharedDynastyLink[];
+  recentEvents: PoliticalEventEntry[];
 };
 
 export type ReformPreview = {

@@ -1,3 +1,12 @@
+**[0.3.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.3.1) - 2026-12-03**:
+
+![Head of State, Shared Dynasties, Succession & 4-Slot Cabinet Ministers](../images/v0.3.1-rulers-dynasties-and-cabinet.jpg)
+
+- Head of State, Ruler Traits & Shared Cross-State Dynasties: generated culture-named rulers, titles, heirs, and 10 mechanical traits (`Reformer`, `Mercantile`, `Pious`, `Martial Commander`, `Austere Miser`, `Beloved Sovereign`, `Scholar-Administrator`, `Venal & Corrupt`, `Just Arbiter`, `Ambitious Autocrat`) with cross-state dynasty seeding across kin/allied realms (`Cultures.getKinship`) and clickable **Shared House** links in **State Information** (`Main` & `Politics` tabs)
+- 4-Slot Cabinet & Estate Appointments: added **Chancellor**, **Grand Treasurer**, **Lord Marshal**, and **High Cleric / Envoy** offices with `1–5` star competence ratings and inline Estate appointment dropdowns — boosting each appointed Estate's Clout (`+4`) & Approval (`+6`) while scaling Administrative Capacity, Tax Efficiency, Corruption, Military approval, and Remoteness friction
+- Succession Laws, Term Elections, Regencies & Succession Crises: added 7 selectable succession/mandate laws (`Primogeniture`, `Elective Crown`, `House Seniority`, `Open / Steppe Succession`, `Term-Limited Elections`, `Sacred Conclave`, `Marshal Appointment`) wired into the unified multi-cycle simulation clock (`Politics.advanceCycle()`), driving ruler/heir aging, minister retirement, 4-year electoral cycles, child regency councils (graduating at age 16), mortality successions, succession crises, and a per-state political event log
+- Upgraded Reports & Non-Destructive Backfill: extended `Politics` **CSV** and Portrait **PDF** reports with Head of State, traits, dynasty ties, succession law, active crises, and the 4-slot Cabinet table, and updated `Politics.backfillDefaults()` to upgrade `v0.3.0` and pre-`0.3` `.map` saves cleanly
+
 **[0.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.3) - 2026-12-02**:
 
 ![State Information Politics Tab — Modular Constitution, Estates & Legitimacy](../images/v0.3-politics-constitution-and-estates.jpg)

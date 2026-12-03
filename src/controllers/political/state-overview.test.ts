@@ -1073,5 +1073,27 @@ describe("StateOverview", () => {
     expect(pack.states[1].form).toBe("Republic");
     expect(pack.states[1].politics?.constitution.legislature).toBe("parliamentary");
     expect(document.querySelector("svg.so-pol-hemicycle")).not.toBeNull();
+
+    // Verify Ruler, Dynasty, Succession & 4-slot Cabinet controls + CSV/PDF export
+    const polText = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(polText).toContain("Head of State, Dynasty & Succession");
+    expect(polText).toContain("Cabinet & Key Ministers");
+
+    const cabinetSel = document.querySelector<HTMLSelectElement>('select[data-cabinet-role="treasurer"]')!;
+    cabinetSel.value = "clergy";
+    cabinetSel.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[1].politics?.cabinet?.find(c => c.role === "treasurer")?.estate).toBe("clergy");
+
+    const lawSel = document.querySelector<HTMLSelectElement>("select[data-politics-succession]")!;
+    lawSel.value = "primogeniture";
+    lawSel.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[1].politics?.successionLaw).toBe("primogeniture");
+
+    csvDownloadMock.mockClear();
+    pdfDownloadMock.mockClear();
+    document.querySelector<HTMLElement>('[data-action="exportTabCsv"]')!.click();
+    expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[2])).toContain("Head of State");
+    document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
+    expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Head of State, Dynasty & Cabinet");
   });
 });

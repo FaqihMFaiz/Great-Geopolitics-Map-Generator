@@ -348,7 +348,7 @@ class EconomySimulationModule {
         const spawned = EconomicShocks.rollRandom(nextCycle, rng);
         if (spawned) spawnedShocks.push(spawned);
       }
-      Politics.decayTransitionPenalties(monthsPerStep);
+      Politics.advanceCycle(monthsPerStep, nextCycle, rng);
       Pack.markChanged();
     }
 
@@ -371,8 +371,14 @@ class EconomySimulationModule {
       delete root.shocks;
       delete root.shockLog;
     }
+    const polRoot = pack.states?.[0]?.politics;
+    if (polRoot) delete polRoot.politicalLog;
     for (const state of pack.states ?? []) {
       if (!state?.i || state.removed) continue;
+      if (state.politics) {
+        state.politics.successionCrisis = null;
+        state.politics.reformPenalty = 0;
+      }
       delete state.economy.treasuryReserve;
       delete state.economy.debt;
       delete state.economy.interestRate;

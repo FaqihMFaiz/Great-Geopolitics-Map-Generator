@@ -45,7 +45,15 @@ import {
 import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
-import type { Constitution, ConstitutionPillar, PoliticalEditMode, PrivilegeId } from "@/types/politics";
+import type {
+  CabinetRoleId,
+  Constitution,
+  ConstitutionPillar,
+  EstateId,
+  PoliticalEditMode,
+  PrivilegeId,
+  SuccessionLawId
+} from "@/types/politics";
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { dialogState } from "@/ui/dialog/state";
@@ -569,6 +577,24 @@ function onChange(event: Event): void {
     else next.delete(privId);
     draft.privileges = Array.from(next);
     refresh();
+    return;
+  }
+  const cabinetRole = target.dataset.cabinetRole as CabinetRoleId | undefined;
+  if (cabinetRole) {
+    const estateId = (target as HTMLSelectElement).value as EstateId;
+    const snap = Politics.appointMinister(lastDossier.stateId, cabinetRole, estateId);
+    refreshEditors();
+    if (snap) {
+      const m = snap.cabinet.find(c => c.role === cabinetRole);
+      if (m) tip(t("Appointed {{name}} ({{estate}}) to Cabinet", { name: m.name, estate: m.estate }), false, "success");
+    }
+    return;
+  }
+  if (target.hasAttribute("data-politics-succession")) {
+    const law = (target as HTMLSelectElement).value as SuccessionLawId;
+    Politics.setSuccessionLaw(lastDossier.stateId, law);
+    refreshEditors();
+    tip(t("Updated succession law"), false, "success");
   }
 }
 
@@ -1726,6 +1752,11 @@ function renderMainTab(d: StateDossier): string {
           <div><b>${t("Short name")}:</b> ${escapeHtml(state.name)}</div>
           <div><b>${t("Government form")}:</b> ${escapeHtml(state.formName || state.form || "—")}</div>
           <div><b>${t("Regime & Legitimacy")}:</b> ${regimeValue}${politicsSnap ? ` (${politicsSnap.legitimacy.total}/100)` : ""}</div>
+          ${
+            politicsSnap
+              ? `<div><b>${t("Head of State")}:</b> ${escapeHtml(politicsSnap.ruler.title)} ${escapeHtml(politicsSnap.ruler.name)} (${t("House")} ${escapeHtml(politicsSnap.ruler.dynasty)})</div>`
+              : ""
+          }
           <div><b>${t("Capital")}:</b> ${capitalHtml}</div>
           <div><b>${t("Type")}:</b> ${escapeHtml(state.type || "Generic")}</div>
           <div><b>${t("Provinces")}:</b> ${d.provinces.length}</div>
@@ -3128,6 +3159,16 @@ function renderStyle(): string {
     #${dialogId} .so-pol-priv-toggle { display: inline-flex; align-items: center; gap: 0.4em; cursor: pointer; font-size: 0.9em; }
     #${dialogId} .so-pol-priv-toggle input[type="checkbox"] { appearance: auto; -webkit-appearance: checkbox; position: static; opacity: 1; display: inline-block; width: 14px; height: 14px; margin: 0; accent-color: var(--header); cursor: pointer; flex-shrink: 0; }
     #${dialogId} .so-pol-mini-delta { font-size: 0.82em; color: var(--header); font-weight: 600; }
+    #${dialogId} .so-pol-ruler-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15em, 1fr)); gap: 0.65em; align-items: start; margin-top: 0.35em; }
+    #${dialogId} .so-pol-ruler-name { font-size: 1.06em; }
+    #${dialogId} .so-pol-traits { display: flex; flex-wrap: wrap; gap: 0.3em; margin-top: 0.35em; }
+    #${dialogId} .so-pol-succession-box { display: flex; flex-direction: column; gap: 0.35em; }
+    #${dialogId} .so-pol-heir-line { display: flex; flex-wrap: wrap; gap: 0.35em; font-size: 0.88em; align-items: center; }
+    #${dialogId} .so-pol-dynasty-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35em; margin-top: 0.45em; padding-top: 0.35em; border-top: 1px solid var(--ui-notch-dark, rgba(0,0,0,0.08)); font-size: 0.86em; }
+    #${dialogId} .so-pol-alert { margin-top: 0.35em; padding: 0.35em 0.55em; border-radius: 4px; font-size: 0.86em; font-weight: 600; }
+    #${dialogId} .so-pol-alert.warn { background: #fdf3d7; color: #7a5200; border: 1px solid #e0be6b; }
+    #${dialogId} .so-pol-alert.crisis { background: #f8d7da; color: #842029; border: 1px solid #d99aa1; }
+    #${dialogId} .so-pol-cabinet-select { height: auto; min-height: 1.9em; padding: 0.18em 1.6em 0.18em 0.4em; font-size: 0.9em; }
   </style>`;
 }
 

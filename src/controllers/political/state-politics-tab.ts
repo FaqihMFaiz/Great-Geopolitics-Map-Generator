@@ -1,4 +1,14 @@
-import { CONSTITUTION_PILLARS, PRIVILEGE_CATALOG, PRIVILEGE_IDS } from "@/data/politics";
+import {
+  CABINET_ROLE_CATALOG,
+  CONSTITUTION_PILLARS,
+  ESTATE_CATALOG,
+  ESTATE_IDS,
+  PRIVILEGE_CATALOG,
+  PRIVILEGE_IDS,
+  RULER_TRAIT_CATALOG,
+  SUCCESSION_LAW_CATALOG,
+  SUCCESSION_LAW_IDS
+} from "@/data/politics";
 import { Politics } from "@/model/political/politics";
 import type { Constitution, PoliticalEditMode, PoliticsSnapshot, PrivilegeId, ReformPreview } from "@/types/politics";
 import { t } from "@/utils/i18n";
@@ -12,6 +22,141 @@ function renderDeltaBadge(label: string, delta: number, unit = "", invertGood = 
   const isGood = invertGood ? rounded < 0 : rounded > 0;
   const cls = rounded === 0 ? "neutral" : isGood ? "pos" : "neg";
   return `<span class="so-pol-delta ${cls}">${escapeHtml(label)} ${sign}${rounded}${unit}</span>`;
+}
+
+function formatDurationMonths(months: number): string {
+  const m = Math.max(0, Math.round(months));
+  const y = Math.floor(m / 12);
+  const rem = m % 12;
+  if (y && rem) return `${y}y ${rem}m`;
+  if (y) return `${y}y`;
+  return `${rem}m`;
+}
+
+function renderLeadershipSection(snap: PoliticsSnapshot): string {
+  const { ruler, heir, successionLaw, nextElectionMonths, successionCrisis, sharedDynastyStates } = snap;
+  const traitBadges = ruler.traits
+    .map(tid => {
+      const tr = RULER_TRAIT_CATALOG[tid];
+      if (!tr) return "";
+      const cls = tr.tone === "pos" ? "accent" : tr.tone === "neg" ? "warn" : "";
+      return `<span class="so-badge ${cls}" data-tip="${escapeHtml(tr.description())}">${escapeHtml(tr.label())}</span>`;
+    })
+    .join(" ");
+
+  const regencyBanner = ruler.inRegency
+    ? `<div class="so-pol-alert warn">${t(
+        "Regency Council active ({{regent}}) until ruler reaches age 16 (-6 Legitimacy)",
+        {
+          regent: ruler.regentName || t("Council")
+        }
+      )}</div>`
+    : "";
+
+  const crisisBanner = successionCrisis?.active
+    ? `<div class="so-pol-alert crisis">${t(
+        "Succession Crisis: Claimant {{claimant}} ({{estate}}) challenges the throne — {{rem}} remaining (-{{drag}} Legitimacy)",
+        {
+          claimant: successionCrisis.claimantName,
+          estate: ESTATE_CATALOG[successionCrisis.claimantEstate]?.shortLabel() || successionCrisis.claimantEstate,
+          rem: formatDurationMonths(successionCrisis.monthsRemaining),
+          drag: successionCrisis.legitimacyDrag
+        }
+      )}</div>`
+    : "";
+
+  const lawOptions = SUCCESSION_LAW_IDS.map(id => {
+    const def = SUCCESSION_LAW_CATALOG[id];
+    return `<option value="${id}"${id === successionLaw ? " selected" : ""}>${escapeHtml(def.label())}</option>`;
+  }).join("");
+
+  const heirOrElectionHtml = heir
+    ? `<span><b>${escapeHtml(heir.name)}</b> · ${t("Age")} ${Math.floor(heir.age)} · ${t("Claim")} ${heir.claimStrength}%</span>`
+    : nextElectionMonths !== null
+      ? `<span>${t("Next Election in")} <b>${formatDurationMonths(nextElectionMonths)}</b></span>`
+      : `<span class="so-muted">${escapeHtml(SUCCESSION_LAW_CATALOG[successionLaw].description())}</span>`;
+
+  const dynastyLinksHtml = sharedDynastyStates.length
+    ? `<div class="so-pol-dynasty-links">
+        <span class="so-muted">${t("Shared House {{dynasty}}:", { dynasty: ruler.dynasty })}</span>
+        ${sharedDynastyStates
+          .map(
+            link =>
+              `<button type="button" class="so-pill so-link-btn" data-action="inspectState" data-id="${link.stateId}"><span class="so-swatch" style="background:${escapeHtml(link.color)}"></span>${escapeHtml(link.name)} (${escapeHtml(link.relation)})</button>`
+          )
+          .join(" ")}
+      </div>`
+    : "";
+
+  return /* html */ `
+    <div class="so-panel">
+      <div class="so-section-head">
+        <h4>${t("Head of State, Dynasty & Succession")}</h4>
+        <span class="so-badge accent">${t("House {{dynasty}}", { dynasty: ruler.dynasty })}</span>
+      </div>
+      ${crisisBanner}${regencyBanner}
+      <div class="so-pol-ruler-grid">
+        <div class="so-pol-ruler-main">
+          <div class="so-pol-ruler-name">${escapeHtml(ruler.title)} <b>${escapeHtml(ruler.name)}</b></div>
+          <div class="so-card-note">${t("Age")} ${Math.floor(ruler.age)} · ${t("Tenure")} ${formatDurationMonths(ruler.tenureMonths)}</div>
+          <div class="so-pol-traits">${traitBadges || `<span class="so-muted">${t("No notable traits")}</span>`}</div>
+        </div>
+        <div class="so-pol-succession-box">
+          <label class="so-pol-pillar" data-tip="${escapeHtml(SUCCESSION_LAW_CATALOG[successionLaw].description())}">
+            <span>${t("Succession / Mandate Law")}</span>
+            <select data-politics-succession>${lawOptions}</select>
+          </label>
+          <div class="so-pol-heir-line">
+            <span class="so-muted">${heir ? t("Heir Apparent:") : nextElectionMonths !== null ? t("Electoral Term:") : t("Order:")}</span>
+            ${heirOrElectionHtml}
+          </div>
+        </div>
+      </div>
+      ${dynastyLinksHtml}
+    </div>`;
+}
+
+function renderCabinetSection(snap: PoliticsSnapshot): string {
+  const rows = snap.cabinet
+    .map(m => {
+      const roleDef = CABINET_ROLE_CATALOG[m.role];
+      const estDef = ESTATE_CATALOG[m.estate];
+      const stars = "★".repeat(m.skill) + "☆".repeat(Math.max(0, 5 - m.skill));
+      const estateOpts = ESTATE_IDS.map(
+        eid =>
+          `<option value="${eid}"${eid === m.estate ? " selected" : ""}>${escapeHtml(ESTATE_CATALOG[eid].shortLabel())}</option>`
+      ).join("");
+      return `<tr>
+        <td><b>${escapeHtml(roleDef.label())}</b><div class="so-card-note">${escapeHtml(roleDef.effectSummary(m.skill))}</div></td>
+        <td>${escapeHtml(m.name)} <span class="so-muted">(${Math.floor(m.age)})</span></td>
+        <td data-tip="${t("Minister competence scale (1–5)")}"><span class="so-badge accent">${stars}</span></td>
+        <td>
+          <select class="so-pol-cabinet-select" data-cabinet-role="${m.role}" data-tip="${t("Appoint minister from an Estate (+4 Clout, +6 Approval)")}" style="border-left: 3px solid ${estDef.color}">
+            ${estateOpts}
+          </select>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-panel">
+      <div class="so-section-head">
+        <h4>${t("Cabinet & Key Ministers")}</h4>
+        <span class="so-muted">${t("Appointing a minister boosts their Estate's Clout (+4) & Approval (+6)")}</span>
+      </div>
+      <div class="so-table-wrap">
+        <table class="so-table">
+          <thead><tr>
+            <th>${t("Office")}</th>
+            <th>${t("Minister")}</th>
+            <th>${t("Skill")}</th>
+            <th>${t("Aligned Estate")}</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
 }
 
 function renderParliamentHemicycle(snapshot: PoliticsSnapshot): string {
@@ -268,6 +413,8 @@ export function renderPoliticsTab(
       </div>
     </div>
 
+    ${renderLeadershipSection(viewSnap)}
+
     <div class="so-panel">
       <div class="so-section-head">
         <h4>${t("Modular Constitution Builder")}</h4>
@@ -281,6 +428,8 @@ export function renderPoliticsTab(
     </div>
 
     ${renderParliamentHemicycle(viewSnap)}
+
+    ${renderCabinetSection(viewSnap)}
 
     <div class="so-section" data-filter-group="politics" data-filter-id="politics-estates">
       <div class="so-section-head">
@@ -309,6 +458,8 @@ export function renderPoliticsTab(
         <div class="so-kv"><span>${t("Regime Pillar")}</span><b>${viewSnap.legitimacy.regimePillar >= 0 ? "+" : ""}${viewSnap.legitimacy.regimePillar}</b></div>
         <div class="so-kv"><span>${t("Faction Support")}</span><b>${viewSnap.legitimacy.factionSupport >= 0 ? "+" : ""}${viewSnap.legitimacy.factionSupport}</b></div>
         <div class="so-kv"><span>${t("Estate Privileges")}</span><b>${viewSnap.legitimacy.privilegeBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.privilegeBonus}</b></div>
+        <div class="so-kv"><span>${t("Leadership & Cabinet")}</span><b>${viewSnap.legitimacy.leadershipBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.leadershipBonus}</b></div>
+        <div class="so-kv"><span>${t("Regency / Succession Crisis")}</span><b>-${viewSnap.legitimacy.crisisPenalty}</b></div>
         <div class="so-kv"><span>${t("Transition Penalty")}</span><b>-${viewSnap.legitimacy.reformPenalty}</b></div>
         <div class="so-kv total"><span>${t("Total Legitimacy")}</span><b>${viewSnap.legitimacy.total}/100 (${escapeHtml(viewSnap.legitimacy.label)})</b></div>
       </div>
@@ -321,5 +472,18 @@ export function renderPoliticsTab(
         <div class="so-kv"><span>${t("Tax Collection Efficiency")}</span><b>${rn(viewSnap.taxEfficiency * 100)}%</b></div>
         <div class="so-kv"><span>${t("Court Cost Multiplier")}</span><b>${rn(viewSnap.courtCostMultiplier * 100)}%</b></div>
       </div>
-    </div>`;
+    </div>
+    ${
+      viewSnap.recentEvents.length
+        ? `<div class="so-panel">
+            <div class="so-section-head"><h4>${t("Recent Succession & Electoral Events")}</h4></div>
+            ${viewSnap.recentEvents
+              .map(
+                ev =>
+                  `<div class="so-kv"><span><b>[Cycle ${ev.cycle}]</b> ${escapeHtml(ev.headline)}</span><span class="so-muted">${escapeHtml(ev.detail)}</span></div>`
+              )
+              .join("")}
+          </div>`
+        : ""
+    }`;
 }
