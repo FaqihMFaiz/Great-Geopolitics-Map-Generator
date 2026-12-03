@@ -243,3 +243,74 @@ describe("claiming water deposits", () => {
     expect(Array.from(pack.cells.market)).toEqual([1, 0, 0, 2]);
   });
 });
+
+describe("market scaling and cross-border expansion", () => {
+  it("prevents high burg counts from collapsing spacing and honors marketScale", () => {
+    options.map.graph = { width: 1280, height: 800, points: 10000, sampling: "square", jitter: 0.9 };
+    const prevScale = options.generation.markets.scale;
+    options.generation.markets.scale = 1;
+
+    const burgs = Array.from({ length: 1500 }, (_, i) => ({
+      i: i + 1,
+      x: ((i * 53) % 1200) + 40,
+      y: ((i * 97) % 720) + 40
+    })) as Burg[];
+    globalThis.pack = { burgs: [{ i: 0 } as Burg, ...burgs] } as typeof pack;
+
+    const mod = new MarketsModule();
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    const spacing1 = mod["getSpacing"](burgs, () => 1);
+    const minSpacing1 = Math.min(...spacing1.values());
+    expect(minSpacing1).toBeGreaterThanOrEqual((1280 + 800) * 0.065 * 0.6 * 0.99);
+
+    options.generation.markets.scale = 2;
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    const spacing2 = mod["getSpacing"](burgs, () => 1);
+    expect(spacing2.get(1)!).toBeGreaterThan(spacing1.get(1)! * 1.8);
+    expect(spacing2.get(1)!).toBeLessThan(spacing1.get(1)! * 2.2);
+    options.generation.markets.scale = prevScale;
+  });
+
+  it("expands across allied or customs-union borders once while respecting enemy embargoes", () => {
+    const line = (n: number) => Array.from({ length: n }, (_, i) => i);
+    const c = line(6).map(i => [i > 0 ? i - 1 : -1, i < 5 ? i + 1 : -1].filter(x => x >= 0));
+    globalThis.pack = {
+      cells: {
+        i: line(6),
+        c,
+        h: [30, 30, 30, 30, 30, 30],
+        f: [1, 1, 1, 1, 1, 1],
+        r: [0, 0, 0, 0, 0, 0],
+        routes: {},
+        state: [1, 1, 2, 2, 2, 2],
+        good: Uint16Array.from([0, 0, 0, 0, 0, 0])
+      },
+      burgs: [
+        { i: 0 },
+        { i: 1, cell: 1, state: 1, population: 100, capital: 1 },
+        { i: 2, cell: 5, state: 2, population: 5, capital: 0 }
+      ],
+      states: [
+        { i: 0, economy: {} },
+        { i: 1, diplomacy: ["", "x", "Ally"], economy: { tradePacts: { 2: "freeTrade" } } },
+        { i: 2, diplomacy: ["", "Ally", "x"], economy: { tradePacts: { 1: "freeTrade" } } }
+      ],
+      markets: [
+        { i: 1, centerBurgId: 1, color: "#f00", goods: {} },
+        { i: 2, centerBurgId: 2, color: "#0f0", goods: {} }
+      ]
+    } as any;
+
+    const mod = new MarketsModule();
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    const allied = Array.from(mod["expandMarkets"](pack.markets));
+    // Strong allied hub at cell 1 crosses border into state 2's cell 2 & 3
+    expect(allied[2]).toBe(1);
+
+    pack.states[1].diplomacy![2] = "Enemy";
+    pack.states[2].diplomacy![1] = "Enemy";
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    const blocked = Array.from(mod["expandMarkets"](pack.markets));
+    expect(blocked[2]).toBe(2);
+  });
+});

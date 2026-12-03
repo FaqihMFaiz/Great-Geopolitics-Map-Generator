@@ -1110,4 +1110,50 @@ describe("StateOverview", () => {
     expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Head of State, Dynasty & Cabinet");
     expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Cultural Policy & Provincial Unrest");
   });
+
+  it("renders v0.4.0 Diplomacy KPIs, Action Desk, treaty signing/breaking, and opinion breakdown", () => {
+    StateOverview.open(1, "diplomacy");
+    const body = document.getElementById("stateOverviewBody")!;
+    const initialText = body.textContent || "";
+    expect(initialText).toContain("Great Power Rank");
+    expect(initialText).toContain("Diplomatic Action Desk");
+    expect(initialText).toContain("Opinion");
+
+    // Switch to Instant Sandbox mode so any treaty can be signed cleanly
+    body.querySelector<HTMLElement>('[data-action="setDiplomacyEditMode"][data-mode="sandbox"]')!.click();
+    expect(pack.states[0].worldDiplomacy?.editMode).toBe("sandbox");
+
+    const treatySel = body.querySelector<HTMLSelectElement>("select[data-diplomacy-treaty]")!;
+    treatySel.value = "defensive_pact";
+    treatySel.dispatchEvent(new Event("change", { bubbles: true }));
+
+    body.querySelector<HTMLElement>('[data-action="signDiplomaticTreaty"]')!.click();
+    const afterSignText = body.textContent || "";
+    expect(afterSignText).toContain("Active Treaties");
+    expect(afterSignText).toContain("Defensive Pact");
+    expect(pack.states[0].worldDiplomacy?.treaties).toHaveLength(1);
+
+    // Verify Active Treaties badge appears in Relations table row
+    const rowText = body.querySelector('table[data-sort-table="diplomacy-list"] tbody tr')?.textContent || "";
+    expect(rowText).toContain("Def. Pact");
+
+    // Break treaty and confirm removal + infamy increment
+    body.querySelector<HTMLElement>('[data-action="breakDiplomaticTreaty"]')!.click();
+    expect(pack.states[0].worldDiplomacy?.treaties).toHaveLength(0);
+    expect(pack.states[1].diplomacyMeta?.infamy).toBe(10);
+  });
+
+  it("renders Prospect and Expand controls on Regions -> Goods and upgrades province industrialTier", () => {
+    StateOverview.open(1, "regions");
+    const body = document.getElementById("stateOverviewBody")!;
+    body.querySelector<HTMLElement>('[data-subtab="goods"]')!.click();
+
+    expect(body.textContent).toContain("Investment");
+    const expandBtn = body.querySelector<HTMLElement>('[data-action="expandProvinceIndustry"]')!;
+    expect(expandBtn).not.toBeNull();
+    expandBtn.click();
+
+    expect(pack.provinces[1].industrialTier).toBe(1);
+    expect(body.textContent).toContain("Lv.1");
+  });
 });

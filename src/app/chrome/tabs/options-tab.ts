@@ -156,6 +156,18 @@ const OPTION_BINDINGS: Record<string, OptionBinding> = {
     pin: "manors",
     effect: syncManors
   }),
+  marketScale: option({
+    read: o => o.generation.markets.scale,
+    write: (o, value) => (o.generation.markets.scale = value),
+    parse: Number,
+    pin: "marketScale"
+  }),
+  resourceAbundance: option({
+    read: o => o.generation.goods.abundance,
+    write: (o, value) => (o.generation.goods.abundance = value),
+    parse: Number,
+    pin: "resourceAbundance"
+  }),
   sizeVariety: option({
     read: o => o.generation.states.sizeVariety,
     write: (o, value) => (o.generation.states.sizeVariety = o.generation.cultures.sizeVariety = value),
@@ -372,6 +384,30 @@ const TEMPLATE = /* html */ `
       </td>
       <td>
         <output id="manorsOutput" data-option-output="manors" value="auto"></output>
+      </td>
+    </tr>
+    <tr data-tip="${t("Scale spacing between markets; higher values create larger regional and international markets")}">
+      <td>
+        <i data-locked="0" id="lock_marketScale" class="icon-lock-open"></i>
+      </td>
+      <td>${t("Market scale")}</td>
+      <td colspan="2">
+        <slider-input id="marketScale" data-option="marketScale" min="0.5" max="2.5" step="0.1"></slider-input>
+      </td>
+    </tr>
+    <tr data-tip="${t("Scale deposit frequency across provinces and continents")}">
+      <td>
+        <i data-locked="0" id="lock_resourceAbundance" class="icon-lock-open"></i>
+      </td>
+      <td>${t("Resource abundance")}</td>
+      <td colspan="2">
+        <slider-input
+          id="resourceAbundance"
+          data-option="resourceAbundance"
+          min="0.5"
+          max="3"
+          step="0.1"
+        ></slider-input>
       </td>
     </tr>
     <tr

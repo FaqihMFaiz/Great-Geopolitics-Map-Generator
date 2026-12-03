@@ -31,6 +31,7 @@ import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
 import { Tags } from "@/model/tags";
+import type { StateDiplomacyMeta, WorldDiplomacyRoot } from "@/types/diplomacy";
 import type { EconomicShock, EconomicShockLogEntry, StateEconomySnapshot } from "@/types/economy";
 import type { Emblem } from "@/types/emblems";
 import type { StatePolitics } from "@/types/politics";
@@ -43,6 +44,7 @@ import { getPolesOfInaccessibility } from "@/utils/path-utils";
 import { each, gauss, generateSeed, P, ra, rand, rw } from "@/utils/probability-utils";
 import { escapeHtml } from "@/utils/string-utils";
 import { requireAdjustments, requireName, requireOneOf } from "@/utils/validation-utils";
+import { Diplomacy } from "./diplomacy";
 import type { Regiment } from "./military-generator";
 import { Politics } from "./politics";
 import type { Province } from "./provinces-generator";
@@ -84,6 +86,8 @@ export interface State {
   alert?: number;
   economy: StateFinance;
   politics?: StatePolitics;
+  diplomacyMeta?: StateDiplomacyMeta;
+  worldDiplomacy?: WorldDiplomacyRoot;
   label?: Label;
   note?: string;
 }
@@ -1287,6 +1291,7 @@ class StatesModule {
       if (!s.politics || !s.lock) s.politics = Politics.generateForState(s);
     }
     if (!list) Politics.seedSharedDynasties();
+    Diplomacy.backfillDefaults();
   }
 
   defineDoctrine(state: State): EconomicDoctrineId {

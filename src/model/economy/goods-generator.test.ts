@@ -231,4 +231,42 @@ describe("GoodsModule", () => {
     expect(cheap + dear).toBeCloseTo(1, 5);
     expect(none).toBe(0);
   });
+
+  it("scales deposit counts on large maps and with resourceAbundance, while capping cluster streaks", () => {
+    const prevAbundance = options.generation.goods.abundance;
+    const bigN = 20000; // sqrt(20000/5000) = 2x scale
+    globalThis.grid = { cells: { temp: new Array(bigN).fill(20) } } as any;
+    globalThis.pack.cells = {
+      i: Array.from({ length: bigN }, (_, i) => i),
+      biome: new Uint8Array(bigN),
+      h: new Uint8Array(bigN).fill(20),
+      t: new Uint16Array(bigN).fill(1),
+      r: new Uint16Array(bigN),
+      g: new Uint16Array(bigN),
+      f: new Uint16Array(bigN),
+      c: Array.from({ length: bigN }, (_, i) => (i + 1 < bigN ? [i + 1] : [0])),
+      good: new Uint16Array(bigN)
+    } as any;
+
+    options.map.goods[1].deposits = [0, 0];
+    options.generation.goods.abundance = 1;
+    goodsModule.generate({ randomSeed: 7 });
+    // deposits [2, 2] * sqrt(4) = 4
+    expect(Array.from(pack.cells.good).filter(id => id === 1)).toHaveLength(4);
+
+    options.generation.goods.abundance = 2;
+    goodsModule.generate({ randomSeed: 7 });
+    // deposits [2, 2] * 2 * 2 = 8
+    expect(Array.from(pack.cells.good).filter(id => id === 1)).toHaveLength(8);
+    options.generation.goods.abundance = prevAbundance;
+  });
+
+  it("prospects an empty province cell for a matching deposit", () => {
+    globalThis.pack.cells.province = Uint16Array.from([1, 1, 2, 2]);
+    globalThis.pack.cells.good = Uint16Array.from([0, 0, 0, 0]);
+    const res = goodsModule.prospectProvince(1);
+    expect(res.ok).toBe(true);
+    expect([0, 1]).toContain(res.cellId);
+    expect(pack.cells.good[res.cellId!]).toBe(res.good!.i);
+  });
 });

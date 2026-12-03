@@ -105,7 +105,7 @@ const layersBranch = (): WheelNode =>
 
 export const OPTION_GROUPS = [
   { label: "World", icon: "icon-globe", rows: ["pointsInput", "templateInput", "seedInput"] },
-  { label: "Realms", icon: "icon-flag", rows: ["statesNumber", "manorsInput"] },
+  { label: "Realms", icon: "icon-flag", rows: ["statesNumber", "manorsInput", "marketScale", "resourceAbundance"] },
   { label: "People", icon: "icon-users", rows: ["culturesInput", "culturesSet", "religionsNumber"] },
   { label: "Language", icon: "icon-tag", rows: ["interfaceLanguage"] },
   {

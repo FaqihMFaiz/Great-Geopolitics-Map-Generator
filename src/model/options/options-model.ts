@@ -98,7 +98,9 @@ class OptionsModel {
         states: { limit: 18, sizeVariety: 4, growthRate: 1 },
         provinces: { ratio: 20 },
         religions: { limit: 6 },
-        burgs: { limit: 1000 }
+        burgs: { limit: 1000 },
+        markets: { scale: 1 },
+        goods: { abundance: 1 }
       },
       app: {
         mode: null,
@@ -250,6 +252,8 @@ class OptionsModel {
       ? gauss(20, 10, 20, 100)
       : Pins.valueOr("provincesRatio", provinces.ratio);
     burgs.limit = Pins.rolls("manors") ? AUTO_BURG_LIMIT : Pins.valueOr("manors", burgs.limit);
+    generation.markets.scale = Pins.valueOr("marketScale", generation.markets.scale);
+    generation.goods.abundance = Pins.valueOr("resourceAbundance", generation.goods.abundance);
     religions.limit = Pins.rolls("religionsNumber")
       ? gauss(6, 3, 2, 10)
       : Pins.valueOr("religionsNumber", religions.limit);

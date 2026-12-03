@@ -1,6 +1,6 @@
 import { Controllers } from "@/controllers";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
-import { RELATIONS } from "@/data/diplomacy";
+import { RELATIONS, TREATY_CATALOG } from "@/data/diplomacy";
 import {
   ECONOMIC_DOCTRINES,
   formatDoctrineEffects,
@@ -18,13 +18,16 @@ import { EconomicShocks, SHOCK_CATALOG } from "@/model/economy/economic-shocks";
 import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
+import { Production } from "@/model/economy/production-generator";
 import { PROSPERITY_LEVELS, Prosperity } from "@/model/economy/prosperity";
 import { EconomySimulation } from "@/model/economy/simulation";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
+import { Pack } from "@/model/graph/pack-generator";
 import { Icons } from "@/model/icons";
 import type { Burg } from "@/model/political/burgs-generator";
+import { Diplomacy } from "@/model/political/diplomacy";
 import { Military, type Regiment } from "@/model/political/military-generator";
 import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
@@ -46,6 +49,7 @@ import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
+import type { DiplomacyEditMode, DiplomacyLogEntry, StateDiplomacySnapshot, TreatyKind } from "@/types/diplomacy";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
 import type {
   CabinetRoleId,
@@ -67,6 +71,7 @@ import { t } from "@/utils/i18n";
 import { ensureEl, findEl } from "@/utils/node-utils";
 import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
+import { renderDiplomacyTabContent } from "./state-diplomacy-tab";
 import {
   collectProvinceGoodSummary,
   exportRegionsCsv,
@@ -241,6 +246,10 @@ export type StateDiplomacyRow = {
   color: string;
   relation: string;
   relationColor: string;
+  opinion: number;
+  opinionDrivers: string;
+  trust: number;
+  treaties: string[];
   kinship: -1 | 0 | 1 | 2;
   tradeStatus: string;
   population: number;
@@ -319,6 +328,8 @@ export type StateDossier = {
   diplomacy: {
     rows: StateDiplomacyRow[];
     counts: Map<string, number>;
+    snapshot: StateDiplomacySnapshot;
+    log: DiplomacyLogEntry[];
   };
   military: {
     totalTroops: number;
@@ -342,6 +353,8 @@ const searchQueries: Record<string, string> = {};
 const tableSort: Record<string, { col: number; dir: 1 | -1; type: "text" | "num" }> = {};
 let lastDossier: StateDossier | null = null;
 let politicsDraft: { constitution: Constitution; privileges: PrivilegeId[] } | null = null;
+let diplomacyDraftTargetId = 0;
+let diplomacyDraftTreaty: TreatyKind = "non_aggression";
 
 function readDockedPref(): boolean {
   try {
@@ -417,6 +430,7 @@ function open(stateId: number, initialTab?: StateOverviewTab): void {
   if (stateChanged) {
     activeRelationFilter = "all";
     politicsDraft = null;
+    diplomacyDraftTargetId = 0;
     for (const key of Object.keys(searchQueries)) delete searchQueries[key];
   }
   activeStateId = stateId;
@@ -605,6 +619,16 @@ function onChange(event: Event): void {
     Politics.setCulturalPolicy(lastDossier.stateId, policy);
     refreshEditors();
     tip(t("Updated cultural integration policy"), false, "success");
+    return;
+  }
+  if (target.hasAttribute("data-diplomacy-target")) {
+    diplomacyDraftTargetId = Number((target as HTMLSelectElement).value) || 0;
+    refresh();
+    return;
+  }
+  if (target.hasAttribute("data-diplomacy-treaty")) {
+    diplomacyDraftTreaty = ((target as HTMLSelectElement).value as TreatyKind) || "non_aggression";
+    refresh();
   }
 }
 
@@ -687,6 +711,42 @@ function onClick(event: MouseEvent): void {
     return void Controllers.ProvincesEditor.open();
   }
   if (action === "openDiplomacyEditor") return void Controllers.DiplomacyEditor.open(stateId);
+  if (action === "setDiplomacyEditMode") {
+    const mode = (actionEl.dataset.mode as DiplomacyEditMode) || "simulation";
+    Diplomacy.setEditMode(mode);
+    refresh();
+    return;
+  }
+  if (action === "signDiplomaticTreaty") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const treatyKind = (actionEl.dataset.treatyKind as TreatyKind) || diplomacyDraftTreaty;
+    const res = Diplomacy.signTreaty(stateId, targetId, treatyKind);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      const targetName = pack.states?.[targetId]?.name ?? t("Partner");
+      tip(
+        t("Signed {{treaty}} with {{partner}}", {
+          treaty: TREATY_CATALOG[treatyKind].label,
+          partner: targetName
+        }),
+        false,
+        "success"
+      );
+    } else {
+      tip(res.reason || t("Treaty proposal declined"), false, "warn");
+    }
+    return;
+  }
+  if (action === "breakDiplomaticTreaty") {
+    const treatyId = actionEl.dataset.treatyId || "";
+    if (treatyId && Diplomacy.breakTreaty(treatyId, stateId)) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      tip(t("Treaty abrogated (+10 Infamy)"), false, "warn");
+    }
+    return;
+  }
   if (action === "openTradeDiplomacy")
     return void Controllers.TradeDiplomacyOverview.open(
       stateId,
@@ -712,6 +772,70 @@ function onClick(event: MouseEvent): void {
     PoliticalLenses.redraw();
     refreshEditors();
     tip(t("Concessions ended the active crisis"), false, "success");
+    return;
+  }
+  if (action === "prospectProvince" && id) {
+    const prov = pack.provinces?.[id];
+    if (!prov || prov.removed || prov.state !== stateId) return;
+    const state = lastDossier.state;
+    const cycle = EconomySimulation.getClock().cycle;
+    const cost = 50;
+    let charged = false;
+    if (cycle > 0) {
+      if ((state.economy.treasuryReserve ?? 0) < cost) {
+        tip(t("Insufficient treasury reserve ({{cost}} required)", { cost }), false, "warn");
+        return;
+      }
+      state.economy.treasuryReserve = rn((state.economy.treasuryReserve ?? 0) - cost, 1);
+      charged = true;
+    }
+    const res = Goods.prospectProvince(id);
+    if (res.ok && res.good) {
+      try {
+        if (pack.markets?.length) Production.regenerate();
+        if (Layers.isOn("goods")) Layers.draw("goods");
+      } catch {
+        // headless guard
+      }
+      refreshEditors();
+      tip(
+        t("Discovered {{good}} deposit in {{province}}", { good: res.good.name, province: prov.name }),
+        false,
+        "success"
+      );
+    } else {
+      if (charged) state.economy.treasuryReserve = rn((state.economy.treasuryReserve ?? 0) + cost, 1);
+      tip(res.reason || t("No suitable uncharted deposit found in this province"), false, "warn");
+    }
+    return;
+  }
+  if (action === "expandProvinceIndustry" && id) {
+    const prov = pack.provinces?.[id];
+    if (!prov || prov.removed || prov.state !== stateId) return;
+    const tier = Math.min(3, Math.max(0, prov.industrialTier || 0));
+    if (tier >= 3) return;
+    const state = lastDossier.state;
+    const cost = 80 * (tier + 1);
+    if (EconomySimulation.getClock().cycle > 0) {
+      if ((state.economy.treasuryReserve ?? 0) < cost) {
+        tip(t("Insufficient treasury reserve ({{cost}} required)", { cost }), false, "warn");
+        return;
+      }
+      state.economy.treasuryReserve = rn((state.economy.treasuryReserve ?? 0) - cost, 1);
+    }
+    prov.industrialTier = tier + 1;
+    Pack.markChanged();
+    try {
+      if (pack.markets?.length) Production.regenerate();
+    } catch {
+      // headless guard
+    }
+    refreshEditors();
+    tip(
+      t("Expanded industry in {{province}} to Level {{level}}", { province: prov.name, level: prov.industrialTier }),
+      false,
+      "success"
+    );
     return;
   }
   if (action === "switchPoliticsTab") {
@@ -1325,6 +1449,13 @@ function collectStateDossier(stateId: number): StateDossier | null {
             : pact
               ? TRADE_PACT_LABELS[pact]()
               : "";
+    const opinionBreakdown = Diplomacy.getBilateralOpinion(stateId, other.i);
+    const pairTreaties = Diplomacy.getTreatiesBetween(stateId, other.i).map(
+      tr => TREATY_CATALOG[tr.kind]?.shortLabel || tr.kind
+    );
+    const opinionDrivers = opinionBreakdown.drivers
+      .map(dr => `${dr.label}: ${dr.value > 0 ? `+${dr.value}` : dr.value}`)
+      .join(" · ");
     diplomacyRows.push({
       stateId: other.i,
       name: other.name,
@@ -1333,6 +1464,10 @@ function collectStateDossier(stateId: number): StateDossier | null {
       color: other.color || "#ccc",
       relation: rel,
       relationColor: RELATIONS[rel]?.color || "#d0d0d0",
+      opinion: opinionBreakdown.total,
+      opinionDrivers,
+      trust: opinionBreakdown.trust,
+      treaties: pairTreaties,
       kinship: Cultures.getKinship(state.culture, other.culture),
       tradeStatus,
       population: otherPop,
@@ -1340,6 +1475,10 @@ function collectStateDossier(stateId: number): StateDossier | null {
       troops: otherTroops
     });
   }
+  const dipSnapshot = Diplomacy.analyzeState(stateId);
+  const dipLog = Diplomacy.ensureRoot()
+    .log.filter(e => e.actorId === stateId || e.targetId === stateId)
+    .slice(0, 8);
   diplomacyRows.sort(
     (a, b) =>
       (RELATION_PRIORITY[a.relation] ?? 99) - (RELATION_PRIORITY[b.relation] ?? 99) || b.population - a.population
@@ -1445,7 +1584,9 @@ function collectStateDossier(stateId: number): StateDossier | null {
     },
     diplomacy: {
       rows: diplomacyRows,
-      counts: relationCounts
+      counts: relationCounts,
+      snapshot: dipSnapshot,
+      log: dipLog
     },
     military: {
       totalTroops,
@@ -2661,6 +2802,8 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
             .map(i => `${i.name} (${i.depositCells})`)
             .join(", ") || "—";
         const allNames = summary.items.map(i => i.name).join(" ");
+        const tier = Math.min(3, Math.max(0, p.industrialTier || 0));
+        const expandCost = 80 * (tier + 1);
         return `<tr ${rowFilterAttrs("regions", `${p.name} ${allNames}`)}>
           <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
           <td class="right" data-sort-val="${burgsCount}">${burgsCount}</td>
@@ -2670,6 +2813,11 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
           <td data-sort-val="${escapeHtml(ruralItems.map(i => i.name).join(", "))}">${ruralHtml}</td>
           <td data-sort-val="${escapeHtml(craftItems.map(i => i.name).join(", "))}">${craftHtml}</td>
           <td data-sort-val="${escapeHtml(depositsText === "—" ? "" : depositsText)}">${escapeHtml(depositsText)}</td>
+          <td class="right" data-sort-val="${tier}">
+            ${tier > 0 ? `<span class="so-badge accent">Lv.${tier}</span> ` : ""}
+            <button type="button" class="so-mini-btn" data-action="prospectProvince" data-id="${p.i}" data-tip="${t("Prospect an empty province cell for a new resource deposit (50 treasury during simulation)")}">${t("Prospect")}</button>
+            <button type="button" class="so-mini-btn" data-action="expandProvinceIndustry" data-id="${p.i}"${tier >= 3 ? " disabled" : ""} data-tip="${tier >= 3 ? t("Maximum provincial industrial tier reached") : t("Expand provincial guilds and extraction by +15% ({{cost}} treasury during simulation)", { cost: expandCost })}">${tier >= 3 ? t("Max") : t("Expand")}</button>
+          </td>
         </tr>`;
       }
 
@@ -2712,7 +2860,7 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
   } else if (mode === "economy") {
     headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Population"), "right")}${renderSortTh(tableId, 2, "num", t("Prosperity"), "right")}${renderSortTh(tableId, 3, "num", t("Corruption"), "right")}${renderSortTh(tableId, 4, "num", t("Stability"), "right")}${renderSortTh(tableId, 5, "num", t("GDP"), "right")}${renderSortTh(tableId, 6, "num", t("Wealth"), "right")}${renderSortTh(tableId, 7, "num", t("Rural"), "right")}${renderSortTh(tableId, 8, "num", t("Craft"), "right")}${renderSortTh(tableId, 9, "num", t("Margin"), "right")}${renderSortTh(tableId, 10, "num", t("Taxes"), "right")}${renderSortTh(tableId, 11, "num", t("Orders"), "right")}`;
   } else if (mode === "goods") {
-    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Burgs"), "right")}${renderSortTh(tableId, 2, "num", t("Goods"), "right")}${renderSortTh(tableId, 3, "num", t("Units"), "right")}${renderSortTh(tableId, 4, "num", t("Output"), "right")}${renderSortTh(tableId, 5, "text", t("Rural Goods"))}${renderSortTh(tableId, 6, "text", t("Crafted Goods"))}${renderSortTh(tableId, 7, "text", t("Deposits"))}`;
+    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Burgs"), "right")}${renderSortTh(tableId, 2, "num", t("Goods"), "right")}${renderSortTh(tableId, 3, "num", t("Units"), "right")}${renderSortTh(tableId, 4, "num", t("Output"), "right")}${renderSortTh(tableId, 5, "text", t("Rural Goods"))}${renderSortTh(tableId, 6, "text", t("Crafted Goods"))}${renderSortTh(tableId, 7, "text", t("Deposits"))}${renderSortTh(tableId, 8, "num", t("Investment"), "right")}`;
   } else {
     headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Exports"), "right")}${renderSortTh(tableId, 2, "num", t("Imports"), "right")}${renderSortTh(tableId, 3, "num", t("Balance"), "right")}${renderSortTh(tableId, 4, "num", t("Margin"), "right")}${renderSortTh(tableId, 5, "text", t("Top Partners"))}${renderSortTh(tableId, 6, "text", t("Traded Goods"))}`;
   }
@@ -2934,65 +3082,19 @@ function renderGeographicalTab(d: StateDossier): string {
 }
 
 function renderDiplomacyTab(d: StateDossier): string {
-  const relOrder = Object.keys(RELATIONS).filter(r => d.diplomacy.counts.has(r));
-  const pillsHtml = [
-    `<button type="button" class="so-rel-pill ${activeRelationFilter === "all" ? "active" : ""}" data-rel-filter="all">${t("All")} (${d.diplomacy.rows.length})</button>`,
-    ...relOrder.map(rel => {
-      const count = d.diplomacy.counts.get(rel) || 0;
-      const badge = RELATION_BADGE_STYLES[rel];
-      const color = badge?.bg || RELATIONS[rel]?.color || "#e0e0e0";
-      return `<button type="button" class="so-rel-pill ${activeRelationFilter === rel ? "active" : ""}" data-rel-filter="${escapeHtml(rel)}" style="border-left: 4px solid ${escapeHtml(color)}">${escapeHtml(RELATIONS[rel]?.label || rel)} (${count})</button>`;
-    })
-  ].join("");
-
-  const rowsHtml = d.diplomacy.rows
-    .map(row => {
-      const kinText = kinshipLabel(row.kinship);
-      const relPriority = RELATION_PRIORITY[row.relation] ?? 99;
-      const badge = RELATION_BADGE_STYLES[row.relation];
-      const badgeStyle = badge
-        ? `background: ${badge.bg}; color: ${badge.color}; border-color: ${badge.border}`
-        : `background: ${escapeHtml(row.relationColor)}`;
-      return `<tr ${rowFilterAttrs("diplomacy", `${row.fullName} ${row.form} ${row.relation} ${kinText} ${row.tradeStatus}`, row.relation)}>
-        <td data-sort-val="${escapeHtml(row.fullName)}"><span class="so-swatch" style="background: ${escapeHtml(row.color)}"></span><button type="button" class="so-link-btn" data-action="inspectState" data-id="${row.stateId}">${escapeHtml(row.fullName)}</button></td>
-        <td data-sort-val="${relPriority}"><span class="so-rel-badge" style="${badgeStyle}">${escapeHtml(RELATIONS[row.relation]?.label || row.relation)}</span></td>
-        <td data-sort-val="${escapeHtml(row.tradeStatus)}">${row.tradeStatus ? `<span class="so-badge ${row.tradeStatus === "Sanctions" || row.tradeStatus === "War Embargo" ? "" : "accent"}">${escapeHtml(row.tradeStatus)}</span>` : `<span class="so-muted">—</span>`}</td>
-        <td data-sort-val="${row.kinship}"><span class="so-badge ${row.kinship >= 0 ? "accent" : ""}">${escapeHtml(kinText)}</span></td>
-        <td class="right" data-sort-val="${row.population}">${si(row.population)}</td>
-        <td class="right" data-sort-val="${row.gdp ?? -1}">${row.gdp !== null ? formatPrice(row.gdp) : "—"}</td>
-        <td class="right" data-sort-val="${row.troops}">${si(row.troops)}</td>
-      </tr>`;
-    })
-    .join("");
-
-  const visibleInitial = d.diplomacy.rows.filter(
-    r => activeRelationFilter === "all" || r.relation === activeRelationFilter
-  ).length;
-
-  return /* html */ `
-    <div class="so-rel-bar">${pillsHtml}</div>
-    ${renderSearchToolbar("diplomacy", t("Filter states, relations, or trade pacts..."), `<div class="so-export-group"><button type="button" data-action="openTradeDiplomacy" data-tab="pacts">${t("Trade Diplomacy")}</button><button type="button" data-action="openDiplomacyEditor">${t("Diplomacy Editor")}</button></div>${renderExportButtons()}`)}
-    <div class="so-section" data-filter-group="diplomacy" data-filter-id="diplomacy-list">
-      <div class="so-section-head">
-        <h4>${t("Diplomatic Relations")}</h4>
-        <span class="so-count" data-filter-count="diplomacy-list">${visibleInitial} / ${d.diplomacy.rows.length}</span>
-      </div>
-      <div class="so-table-wrap">
-        <table class="so-table" data-sort-table="diplomacy-list">
-          <thead><tr>
-            ${renderSortTh("diplomacy-list", 0, "text", t("State"))}
-            ${renderSortTh("diplomacy-list", 1, "num", t("Relation"))}
-            ${renderSortTh("diplomacy-list", 2, "text", t("Trade"))}
-            ${renderSortTh("diplomacy-list", 3, "num", t("Cultural Kinship"))}
-            ${renderSortTh("diplomacy-list", 4, "num", t("Population"), "right")}
-            ${renderSortTh("diplomacy-list", 5, "num", t("GDP"), "right")}
-            ${renderSortTh("diplomacy-list", 6, "num", t("Troops"), "right")}
-          </tr></thead>
-          <tbody>${rowsHtml || `<tr><td colspan="7" class="so-muted">${t("No other states on the map")}</td></tr>`}</tbody>
-        </table>
-      </div>
-      <div class="so-empty-filter" hidden>${t("No diplomatic relations match the filter")}</div>
-    </div>`;
+  return renderDiplomacyTabContent(d, {
+    activeRelationFilter,
+    draftTargetId: diplomacyDraftTargetId,
+    draftTreatyKind: diplomacyDraftTreaty,
+    relationPriority: RELATION_PRIORITY,
+    relationBadgeStyles: RELATION_BADGE_STYLES,
+    kinshipLabel,
+    formatPrice,
+    renderSearchToolbar,
+    renderExportButtons,
+    renderSortTh,
+    rowFilterAttrs
+  });
 }
 
 function renderMilitaryTab(d: StateDossier): string {
@@ -3230,6 +3332,9 @@ function renderStyle(): string {
     #${dialogId} .so-pol-alert.warn { background: #fdf3d7; color: #7a5200; border: 1px solid #e0be6b; }
     #${dialogId} .so-pol-alert.crisis { background: #f8d7da; color: #842029; border: 1px solid #d99aa1; }
     #${dialogId} .so-pol-cabinet-select { height: auto; min-height: 1.9em; padding: 0.18em 1.6em 0.18em 0.4em; font-size: 0.9em; }
+    #${dialogId} .so-dip-desk { display: flex; flex-direction: column; gap: 0.45em; }
+    #${dialogId} .so-dip-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(12em, 1fr)); gap: 0.5em 0.7em; align-items: end; }
+    #${dialogId} .so-dip-submit { display: flex; align-items: center; justify-content: flex-end; gap: 0.45em; flex-wrap: wrap; }
   </style>`;
 }
 

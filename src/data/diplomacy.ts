@@ -1,4 +1,5 @@
 // Diplomatic relations, keyed by the value a state stores in `diplomacy` for another state
+import type { SubjectTier, TreatyKind } from "@/types/diplomacy";
 import { t } from "@/utils/i18n";
 
 interface Relation {
@@ -85,3 +86,118 @@ export const getInverseRelation = (relation: string): string =>
   relation === "Vassal" ? "Suzerain" : relation === "Suzerain" ? "Vassal" : relation;
 
 export const NO_RELATION_COLOR = "#4682b4";
+
+export type TreatyDefinition = {
+  kind: TreatyKind;
+  label: string;
+  shortLabel: string;
+  badgeColor: string;
+  durationMonths: number;
+  slotCost: number;
+  mutual: boolean;
+  minOpinion: number;
+  relationSync?: string;
+  description: string;
+};
+
+export const TREATY_KINDS: TreatyKind[] = [
+  "defensive_pact",
+  "offensive_alliance",
+  "non_aggression",
+  "military_access",
+  "guarantee",
+  "reparations",
+  "truce"
+];
+
+export const TREATY_CATALOG: Record<TreatyKind, TreatyDefinition> = {
+  defensive_pact: {
+    kind: "defensive_pact",
+    label: t("Defensive Pact"),
+    shortLabel: t("Def. Pact"),
+    badgeColor: "#2e6fb8",
+    durationMonths: 120,
+    slotCost: 1,
+    mutual: true,
+    minOpinion: 10,
+    description: t("Pledge mutual defense if either signatory is attacked.")
+  },
+  offensive_alliance: {
+    kind: "offensive_alliance",
+    label: t("Offensive Alliance"),
+    shortLabel: t("Alliance"),
+    badgeColor: "#1d4ed8",
+    durationMonths: 120,
+    slotCost: 1,
+    mutual: true,
+    minOpinion: 25,
+    relationSync: "Ally",
+    description: t("Bind both realms in full defensive and offensive military partnership.")
+  },
+  non_aggression: {
+    kind: "non_aggression",
+    label: t("Non-Aggression Pact"),
+    shortLabel: t("NAP"),
+    badgeColor: "#2a7b4f",
+    durationMonths: 60,
+    slotCost: 0.5,
+    mutual: true,
+    minOpinion: -15,
+    description: t("Formal renunciation of armed hostilities between both states.")
+  },
+  military_access: {
+    kind: "military_access",
+    label: t("Military Access"),
+    shortLabel: t("Access"),
+    badgeColor: "#6b5b95",
+    durationMonths: 60,
+    slotCost: 0,
+    mutual: false,
+    minOpinion: 0,
+    description: t("Grant army passage across the signatory's territory.")
+  },
+  guarantee: {
+    kind: "guarantee",
+    label: t("Guarantee Independence"),
+    shortLabel: t("Guarantee"),
+    badgeColor: "#0e7490",
+    durationMonths: 120,
+    slotCost: 1,
+    mutual: false,
+    minOpinion: 5,
+    description: t("Pledge to defend the target realm's sovereignty against aggression.")
+  },
+  reparations: {
+    kind: "reparations",
+    label: t("War Reparations"),
+    shortLabel: t("Reparations"),
+    badgeColor: "#b45309",
+    durationMonths: 60,
+    slotCost: 0,
+    mutual: false,
+    minOpinion: -100,
+    description: t("Annual financial tribute remitted from the debtor treasury.")
+  },
+  truce: {
+    kind: "truce",
+    label: t("Formal Truce"),
+    shortLabel: t("Truce"),
+    badgeColor: "#64748b",
+    durationMonths: 36,
+    slotCost: 0,
+    mutual: true,
+    minOpinion: -100,
+    description: t("Enforced armistice halting active hostilities for a fixed term.")
+  }
+};
+
+export const SUBJECT_TIERS: Record<
+  SubjectTier,
+  { label: string; tributeShare: number; autoJoinWar: boolean; autonomyDefault: number }
+> = {
+  tributary: { label: t("Tributary"), tributeShare: 0.08, autoJoinWar: false, autonomyDefault: 80 },
+  autonomous_vassal: { label: t("Autonomous Vassal"), tributeShare: 0.12, autoJoinWar: true, autonomyDefault: 55 },
+  crown_vassal: { label: t("Crown Vassal"), tributeShare: 0.18, autoJoinWar: true, autonomyDefault: 30 },
+  march: { label: t("March"), tributeShare: 0.04, autoJoinWar: true, autonomyDefault: 40 },
+  personal_union: { label: t("Personal Union"), tributeShare: 0.05, autoJoinWar: true, autonomyDefault: 65 }
+};

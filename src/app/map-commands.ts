@@ -886,6 +886,8 @@ export function openEconomyRegeneration(preset: EconomyPart[]): void {
   };
 
   const box = (part: EconomyPart) => ensureEl<HTMLInputElement>(`regeneratePart-${part}`);
+  const initialMarketScale = options?.generation?.markets?.scale ?? 1;
+  const initialAbundance = options?.generation?.goods?.abundance ?? 1;
 
   Dialog.confirm({
     title: t("Economy Regeneration"),
@@ -895,11 +897,38 @@ export function openEconomyRegeneration(preset: EconomyPart[]): void {
       <input id="regeneratePart-${part}" class="checkbox" type="checkbox" ${preset.includes(part) ? "checked" : ""} />
       <label for="regeneratePart-${part}" class="checkbox-label">${labels[part]}</label>
     </div>`
-      ).join("")}</div>`
+      ).join("")}
+      <div style="display: flex; gap: 1em; flex-wrap: wrap; margin-top: 0.4em; padding-top: 0.4em; border-top: 1px solid rgba(128,128,128,0.25);">
+        <label style="display: flex; align-items: center; gap: 0.35em;">${t("Market scale")}: <input id="regenerateMarketScale" type="number" min="0.5" max="2.5" step="0.1" value="${initialMarketScale}" style="width: 4.2em;" /></label>
+        <label style="display: flex; align-items: center; gap: 0.35em;">${t("Resource abundance")}: <input id="regenerateResourceAbundance" type="number" min="0.5" max="3" step="0.1" value="${initialAbundance}" style="width: 4.2em;" /></label>
+      </div></div>`
     ),
     confirm: t("Proceed"),
-    onConfirm: () =>
-      applyRegeneration(() => regenerateEconomy(new Set(ECONOMY_PARTS.filter(part => box(part).checked))))
+    onConfirm: () => {
+      const scaleVal = Number(findEl<HTMLInputElement>("regenerateMarketScale")?.value);
+      const abundanceVal = Number(findEl<HTMLInputElement>("regenerateResourceAbundance")?.value);
+      let optsChanged = false;
+      if (
+        options?.generation?.markets &&
+        Number.isFinite(scaleVal) &&
+        scaleVal > 0 &&
+        scaleVal !== options.generation.markets.scale
+      ) {
+        options.generation.markets.scale = Math.min(2.5, Math.max(0.5, scaleVal));
+        optsChanged = true;
+      }
+      if (
+        options?.generation?.goods &&
+        Number.isFinite(abundanceVal) &&
+        abundanceVal > 0 &&
+        abundanceVal !== options.generation.goods.abundance
+      ) {
+        options.generation.goods.abundance = Math.min(3, Math.max(0.5, abundanceVal));
+        optsChanged = true;
+      }
+      if (optsChanged) Options.save();
+      applyRegeneration(() => regenerateEconomy(new Set(ECONOMY_PARTS.filter(part => box(part).checked))));
+    }
   });
 
   // a part that rebuilds another includes it, so that box is ticked and locked while it is

@@ -1,5 +1,5 @@
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
-import { RELATIONS } from "@/data/diplomacy";
+import { RELATIONS, TREATY_CATALOG } from "@/data/diplomacy";
 import {
   ECONOMIC_DOCTRINES,
   formatDoctrineEffects,
@@ -1699,6 +1699,8 @@ function exportDiplomacyCsv(d: StateDossier): void {
     "State",
     "Form",
     "Relation",
+    "Opinion",
+    "Active Treaties",
     "Trade Status",
     "Cultural Kinship",
     "Population",
@@ -1710,6 +1712,8 @@ function exportDiplomacyCsv(d: StateDossier): void {
     r.fullName,
     r.form,
     RELATIONS[r.relation]?.label || r.relation,
+    r.opinion,
+    r.treaties.join("; "),
     r.tradeStatus,
     kinshipLabel(r.kinship),
     r.population,
@@ -1793,6 +1797,7 @@ function exportDiplomacyPdf(d: StateDossier): void {
         { label: t("State"), weight: 1.8 },
         { label: t("Form"), weight: 1.2 },
         { label: t("Relation"), weight: 1.0 },
+        { label: t("Opinion"), weight: 0.7, align: "right" },
         { label: t("Trade"), weight: 1.2 },
         { label: t("Kinship"), weight: 1.1 },
         { label: t("Population"), weight: 1.0, align: "right" },
@@ -1803,6 +1808,7 @@ function exportDiplomacyPdf(d: StateDossier): void {
         r.fullName,
         r.form || "-",
         RELATIONS[r.relation]?.label || r.relation,
+        r.opinion > 0 ? `+${r.opinion}` : String(r.opinion),
         r.tradeStatus || "-",
         kinshipLabel(r.kinship),
         si(r.population),
@@ -1811,6 +1817,33 @@ function exportDiplomacyPdf(d: StateDossier): void {
       ])
     }
   ];
+
+  if (d.diplomacy.snapshot.activeTreaties.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("Active Treaties"),
+        subtitle: `${d.diplomacy.snapshot.activeTreaties.length} ${t("treaties")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Treaty"), weight: 1.5 },
+          { label: t("Partner"), weight: 1.8 },
+          { label: t("Remaining"), weight: 0.9, align: "right" }
+        ],
+        rows: d.diplomacy.snapshot.activeTreaties.map(tr => {
+          const partnerId = tr.fromStateId === d.stateId ? tr.toStateId : tr.fromStateId;
+          const partner = pack.states?.[partnerId]?.fullName || pack.states?.[partnerId]?.name || String(partnerId);
+          return [
+            TREATY_CATALOG[tr.kind]?.label || tr.kind,
+            partner,
+            tr.remainingMonths !== null ? `${Math.round(tr.remainingMonths)}m` : t("Indefinite")
+          ];
+        })
+      }
+    );
+  }
 
   downloadReportPdf(
     `State - ${d.state.name} - Diplomacy`,

@@ -16,16 +16,53 @@ const RURAL_OUTPUT_FACTOR = 0.9;
 export const EMPTY_RURAL_OUTPUT = Object.freeze({}) as Record<number, number>;
 export const DEPOSIT_RICHNESS = 2.2; // units a day per population point of its cell, on a map of DEPOSIT_MAP_CELLS
 const DEPOSIT_MAP_CELLS = 5000; // deposit counts are per map, so their yield grows with the map's cells
-const DEPOSIT_MAX_POPULATION = 10; // a deposit's yield stops growing past this population
+const DEPOSIT_MAX_POPULATION = 20; // a deposit's yield stops growing past this population
 const PRODUCTIVITY_START = 30; // development past this makes more of every good
 
 /** What the land yields at the map's people and good rules: rural output, deposits and their multipliers */
 class OutputModule {
   private zoneCellSets: Map<number, Set<number>> | null = null; // lazy zoneId -> cells lookup, built only when a good uses zone multipliers
   private zoneCellSetsSource: Zone[] | null = null;
+  private ambientCache: { goodsRef: unknown; fish?: Good; stone?: Good } | null = null;
 
   forgetZones(): void {
     this.zoneCellSets = null;
+  }
+
+  private getAmbientGoods(): { fish?: Good; stone?: Good } {
+    const goods = options.map?.goods;
+    if (!this.ambientCache || this.ambientCache.goodsRef !== goods) {
+      this.ambientCache = {
+        goodsRef: goods,
+        fish: goods?.find(g => g.name === "Fish"),
+        stone: goods?.find(g => g.name === "Stone")
+      };
+    }
+    return this.ambientCache;
+  }
+
+  getProvinceIndustryMultiplier(cellId: number): number {
+    const working = this.getWorkingCell(cellId);
+    const provId = pack.cells?.province?.[working];
+    const tier = Math.min(3, Math.max(0, (provId ? pack.provinces?.[provId]?.industrialTier : 0) || 0));
+    return 1 + tier * 0.15;
+  }
+
+  /** Effective development for mining/quarrying deposits, borrowing 85% of market center / 75% of capital tech */
+  getDepositDevelopment(cellId: number): number {
+    const working = this.getWorkingCell(cellId);
+    let dev = Development.ofCell(working);
+    const market = Markets.get(pack.cells?.market?.[working]);
+    const centerBurg = market ? pack.burgs?.[market.centerBurgId] : undefined;
+    if (centerBurg && !centerBurg.removed) {
+      dev = Math.max(dev, Development.ofCell(centerBurg.cell) * 0.85);
+    }
+    const state = pack.states?.[pack.cells?.state?.[working]];
+    const capBurg = state?.capital ? pack.burgs?.[state.capital] : undefined;
+    if (capBurg && !capBurg.removed) {
+      dev = Math.max(dev, Development.ofCell(capBurg.cell) * 0.75);
+    }
+    return dev;
   }
 
   /** Each cell's rural output a day, units by good id */
@@ -81,6 +118,30 @@ class OutputModule {
       }
     }
 
+    if ((pack.cells.h?.[cellId] ?? 20) >= 20) {
+      const { fish, stone } = this.getAmbientGoods();
+      if (fish && deposit?.i !== fish.i) {
+        const fishMod = modifier(fish);
+        if (fishMod > 0) {
+          const isCoast = pack.cells.t?.[cellId] === 1;
+          const isRiver = (pack.cells.r?.[cellId] ?? 0) > 0;
+          const fishRate = isCoast ? 0.035 : isRiver ? 0.02 : 0;
+          if (fishRate > 0) {
+            const foodShock = EconomicShocks.getFoodOutputMultiplier(cellId);
+            add(fish.i, pop * fishRate * fishMod * ruralMult * foodShock);
+          }
+        }
+      }
+      if (stone && deposit?.i !== stone.i) {
+        const h = pack.cells.h?.[cellId] ?? 20;
+        const stoneRate = h >= 60 ? 0.055 : h >= 45 ? 0.03 : 0;
+        if (stoneRate > 0) {
+          const stoneMod = modifier(stone);
+          if (stoneMod > 0) add(stone.i, pop * stoneRate * stoneMod * ruralMult);
+        }
+      }
+    }
+
     return hasOutput ? produced : EMPTY_RURAL_OUTPUT;
   }
 
@@ -91,6 +152,7 @@ class OutputModule {
       getDoctrineModifiers(state).ruralOutputMult *
       getSubsidyBoost(state, "rural") *
       Infrastructure.getRuralMultiplier(working) *
+      this.getProvinceIndustryMultiplier(working) *
       getPoliticalCrisisOutputMultiplier(state)
     );
   }
@@ -98,19 +160,21 @@ class OutputModule {
   /** True when a deposit's extraction is still gated behind its development discoveryThreshold */
   isDepositDormant(good: Good | undefined, cellId: number): boolean {
     if (!good?.discoveryThreshold) return false;
-    return Development.ofCell(this.getWorkingCell(cellId)) < good.discoveryThreshold;
+    return this.getDepositDevelopment(cellId) < good.discoveryThreshold;
   }
 
-  /** Units a day, capped by people; more on bigger maps, as their deposits are as few */
+  /** Units a day, capped by people; sqrt-scaled above DEPOSIT_MAP_CELLS as deposits scale up too */
   getDeposit(good: Good, cellId: number): number {
     if (this.isDepositDormant(good, cellId)) return 0;
     const pop = Math.min(this.getCellPopulation(cellId), DEPOSIT_MAX_POPULATION);
-    const mapScale = pack.cells.i.length / DEPOSIT_MAP_CELLS;
+    const cellCount = pack.cells.i.length;
+    const mapScale =
+      cellCount <= DEPOSIT_MAP_CELLS ? cellCount / DEPOSIT_MAP_CELLS : Math.sqrt(cellCount / DEPOSIT_MAP_CELLS);
     return (
       pop *
       DEPOSIT_RICHNESS *
       mapScale *
-      this.getModifiers(good, cellId) *
+      this.getModifiers(good, cellId, this.getDepositDevelopment(cellId)) *
       this.getRuralPolicyMultiplier(cellId) *
       EconomicShocks.getDepositMultiplier(good.i, cellId)
     );
@@ -159,8 +223,8 @@ class OutputModule {
   }
 
   /** Multipliers and development on the good at the cell; 0 beyond its technology */
-  getModifiers(good: Good, cellId: number): number {
-    const development = Development.ofCell(cellId);
+  getModifiers(good: Good, cellId: number, devOverride?: number): number {
+    const development = devOverride ?? Development.ofCell(cellId);
     if (good.development && development < good.development) return 0; // beyond the cell's technology
     const productivity = Math.max(1, development / PRODUCTIVITY_START);
     const mult = good.multipliers;

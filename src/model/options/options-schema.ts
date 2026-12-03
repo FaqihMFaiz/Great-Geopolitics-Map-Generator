@@ -248,7 +248,9 @@ export const optionsSchema = z.strictObject({
     states: z.strictObject({ limit: count, sizeVariety: nonNegative, growthRate: nonNegative }),
     provinces: z.strictObject({ ratio: percent }),
     religions: z.strictObject({ limit: count }),
-    burgs: z.strictObject({ limit: count }) // AUTO_BURG_LIMIT means "as many as the land supports"
+    burgs: z.strictObject({ limit: count }), // AUTO_BURG_LIMIT means "as many as the land supports"
+    markets: z.strictObject({ scale: positive.default(1) }).default({ scale: 1 }),
+    goods: z.strictObject({ abundance: positive.default(1) }).default({ abundance: 1 })
   }),
 
   /** how the app itself behaves: applied at once, generating nothing, describing no map */
@@ -339,6 +341,8 @@ export const pinSchemas: Record<string, z.ZodType> = {
   statesNumber: generation.states.shape.limit,
   provincesRatio: generation.provinces.shape.ratio,
   manors: generation.burgs.shape.limit,
+  marketScale: generation.markets.unwrap().shape.scale,
+  resourceAbundance: generation.goods.unwrap().shape.abundance,
   religionsNumber: generation.religions.shape.limit,
   cultures: generation.cultures.shape.limit,
   subcultures: generation.cultures.shape.subcultures,

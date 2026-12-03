@@ -4,6 +4,19 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.4] — 2026-12-03 (Diplomacy & International Relations + Market Scaling & Goods Production Overhaul)
+
+![State Information Diplomacy Tab — Great Power Rank & Diplomatic Action Desk](docs/images/v0.4-diplomacy-and-action-desk.png)
+
+### Added
+- **Core Diplomacy & International Relations Engine (`Diplomacy`):** Added deterministic **Great Power Rankings** (`0–100` composite power score across GDP, army, population, stability/legitimacy proxy, and diplomatic projection), itemized **Bilateral Opinion & Trust** breakdowns (`-100..+100` incorporating diplomatic stance, treaties, customs unions/trade pacts, shared dynasties, cultural kinship, dominant faith, regime affinity, border friction, infamy, and common rivals), and 7 structured treaties (`Defensive Pact`, `Offensive Alliance`, `Non-Aggression Pact`, `Military Access`, `Guarantee Independence`, `War Reparations`, and `Formal Truce`) with **Simulation Mode** acceptance scoring, **Instant Sandbox** decrees, simulation-cycle infamy/war exhaustion decay & reparations transfers, and non-destructive `.map` backfill.
+- **Upgraded `StateOverview` Diplomacy Tab & Reports:** Rebuilt **State Information → Diplomacy** ([state-diplomacy-tab.ts](src/controllers/political/state-diplomacy-tab.ts)) with KPI cards (**Great Power Rank**, **Diplomatic Slots**, **Infamy & Aggression**, **War Exhaustion**), an interactive **Diplomatic Action Desk**, **Active Treaties** management (`Break` actions), `Opinion` & `Treaties` columns, a **Recent Diplomatic Chronicle**, and expanded **CSV** / **PDF** reports.
+- **Regional Market Scale & Resource Abundance Generation Controls:** Added **Market scale** (`0.5–2.5`) and **Resource abundance** (`0.5–3`) sliders in `Options` and inline numeric controls in **Economy Regeneration**, plus `Prospect` and `Expand` (`industrialTier` Lv.1–3, `+15%` extraction & manufacturing per tier) actions under **State Information → Regions → Goods**.
+
+### Improved
+- **Large-Map Market Scaling & International Spheres:** Prevented 1,000+ burg maps from collapsing into single-province markets via logarithmic high-burg dampening and a regional spacing floor (`getSpacing()`), replaced per-cell foreign state/island penalties with one-time border & maritime landing costs honoring customs unions and trade pacts, and added hub gravity plus road, river, and sea-route corridor discounts in [markets-generator.ts](src/model/economy/markets-generator.ts).
+- **Goods Abundance, Geographic Spread & Industrial Capacity:** Scaled deposit counts with map size and capped consecutive vein clustering in [goods-generator.ts](src/model/economy/goods-generator.ts), added regional market center/capital development inheritance for mountain mines, introduced ambient coastal/river `Fish` and highland/mountain `Stone` output alongside higher `DEPOSIT_MAX_POPULATION` (`20`), `MAX_WORKERS` (`600`), and `MAX_DEPOSIT_VALUE` (`350`), and documented the architecture in [Diplomacy Blueprint](docs/domain/diplomacy.md).
+
 ## [v0.3.3] — 2026-12-03 (Political Map Lenses, Global Political Ledger & World Political Trends)
 
 ![Global Political Ledger — Regimes, Legitimacy, Dynasties & Crises](docs/images/v0.3.3-global-political-ledger.jpg)

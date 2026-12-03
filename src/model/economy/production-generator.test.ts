@@ -15,6 +15,7 @@ import {
   DEPOSIT_OUTPUT,
   MARKET_SPECIALIZATION,
   MAX_DEPOSIT_VALUE,
+  MAX_WORKERS,
   ProductionModule,
   WORKFORCE_SHARE
 } from "./production-generator";
@@ -385,7 +386,7 @@ describe("inputs missing in the burg's market", () => {
 });
 
 describe("deposits", () => {
-  it("yield their cell's population, up to 10, scaled to the map's cells", () => {
+  it("yield their cell's population, up to 20, sqrt-scaled past 5000 cells", () => {
     const cells = (count: number) => {
       globalThis.pack.cells = {
         i: Array.from({ length: count }, (_, i) => i),
@@ -396,9 +397,9 @@ describe("deposits", () => {
     };
     cells(5000);
     expect(Output.getDeposit(catalogue[0], 0)).toBeCloseTo(4 * DEPOSIT_RICHNESS);
-    expect(Output.getDeposit(catalogue[0], 1)).toBeCloseTo(10 * DEPOSIT_RICHNESS);
+    expect(Output.getDeposit(catalogue[0], 1)).toBeCloseTo(20 * DEPOSIT_RICHNESS);
     cells(10000);
-    expect(Output.getDeposit(catalogue[0], 0)).toBeCloseTo(8 * DEPOSIT_RICHNESS);
+    expect(Output.getDeposit(catalogue[0], 0)).toBeCloseTo(4 * DEPOSIT_RICHNESS * Math.SQRT2);
   });
 
   it("are worked by a burg on them as a trade with no inputs, worth what its market pays", () => {
@@ -506,7 +507,7 @@ describe("workforce", () => {
   it("is the share of townspeople working in trades, capped", () => {
     vi.restoreAllMocks();
     expect(production.getWorkers({ population: 10 } as Burg)).toBe(rn(10 * WORKFORCE_SHARE, 2));
-    expect(production.getWorkers({ population: 5000 } as Burg)).toBe(300);
+    expect(production.getWorkers({ population: 5000 } as Burg)).toBe(MAX_WORKERS);
   });
 });
 
@@ -842,5 +843,57 @@ describe("technology tiers", () => {
     expect(modifiers(30)).toBe(1);
     expect(modifiers(60)).toBe(2);
     expect(modifiers(90)).toBe(3);
+  });
+});
+
+describe("overhaul yields and provincial industry", () => {
+  it("inherits market center development for mountain deposits so mines stay active", () => {
+    catalogue[0].development = 18;
+    globalThis.pack.cells = {
+      i: Array.from({ length: 5000 }, (_, i) => i),
+      h: [65, 25],
+      pop: [5, 10],
+      development: [5, 24],
+      market: [1, 1],
+      state: [1, 1],
+      good: [1, 0],
+      biome: [0, 0]
+    } as never;
+    globalThis.pack.burgs = [{ i: 0 }, { i: 1, cell: 1, state: 1 }] as never;
+    globalThis.pack.markets = [{ i: 1, centerBurgId: 1, color: "#fff", goods: {} }] as never;
+    Markets.sync();
+    // 24 * 0.85 = 20.4 >= 18 threshold
+    expect(Output.getDepositDevelopment(0)).toBeCloseTo(20.4);
+    expect(Output.getDeposit(catalogue[0], 0)).toBeGreaterThan(0);
+  });
+
+  it("produces ambient Fish on coastal/river cells, Stone on highlands, and boosts output with province industrialTier", () => {
+    const fish = good(10, "Fish", 1.5);
+    const stone = good(11, "Stone", 1.5);
+    options.map.goods = [...catalogue, fish, stone];
+    Goods.sync();
+    globalThis.pack.cells = {
+      i: [0, 1],
+      h: [65, 25],
+      t: [1, 0],
+      r: [0, 2],
+      pop: [10, 10],
+      good: [0, 0],
+      biome: [0, 0],
+      development: [20, 20],
+      province: [1, 1],
+      market: [1, 1],
+      state: [0, 0]
+    } as never;
+    globalThis.pack.provinces = [{ i: 0 }, { i: 1, state: 1, industrialTier: 0 }] as never;
+    const baseOut = Output.ofCell(0);
+    expect(baseOut[10]).toBeGreaterThan(0);
+    expect(baseOut[11]).toBeGreaterThan(0);
+    expect(Output.ofCell(1)[10]).toBeGreaterThan(0);
+
+    pack.provinces[1].industrialTier = 2; // +30%
+    const boostedOut = Output.ofCell(0);
+    expect(boostedOut[10]).toBeCloseTo(baseOut[10] * 1.3, 1);
+    expect(boostedOut[11]).toBeCloseTo(baseOut[11] * 1.3, 1);
   });
 });

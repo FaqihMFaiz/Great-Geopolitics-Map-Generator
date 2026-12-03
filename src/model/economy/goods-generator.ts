@@ -8,6 +8,7 @@ import { Options } from "@/model/options/options-model";
 import { Tags } from "@/model/tags";
 import type { Good, ProductionMethod } from "@/types/economy";
 import { requireColor } from "@/utils/color-utils";
+import { t } from "@/utils/i18n";
 import { rn } from "@/utils/number-utils";
 import { requireName } from "@/utils/validation-utils";
 import { DEMAND_PRIORITY } from "./demand";
@@ -24,6 +25,8 @@ type ProductionRules = Partial<{
 
 export const DEFAULT_CARRIAGE = 0.5; // carriage price of a new good
 const DEPOSIT_CLUSTERING = 0.5; // chance a deposit lands beside the previous one of its good
+const MAX_CLUSTER_SIZE = 2; // prevent veins from clumping all deposits into a single mountain range
+const PROSPECT_STRATEGIC_TAGS = new Set(["ore", "metal", "mineral", "fuel", "construction", "luxury"]);
 
 export class GoodsModule {
   readonly iconSet = GOODS_ICON_SET;
@@ -59,7 +62,13 @@ export class GoodsModule {
 
   private getDepositCount(good: Good): number {
     if (!good.distribution || !good.deposits) return 0;
-    const [min, max] = good.deposits.map(Math.ceil);
+    if (good.deposits[0] <= 0 && good.deposits[1] <= 0) return 0;
+    const cellCount = pack.cells?.i?.length ?? 5000;
+    const sizeScale = Math.max(1, Math.sqrt(cellCount / 5000));
+    const abundance = Math.max(0.25, options?.generation?.goods?.abundance ?? 1);
+    const mult = sizeScale * abundance;
+    const min = mult === 1 ? Math.ceil(good.deposits[0]) : Math.max(1, Math.ceil(good.deposits[0] * mult));
+    const max = Math.max(min, mult === 1 ? Math.ceil(good.deposits[1]) : Math.ceil(good.deposits[1] * mult));
     return min + Math.floor(Math.random() * (max - min + 1));
   }
 
@@ -93,19 +102,65 @@ export class GoodsModule {
 
     let placed = 0;
     let previous = -1;
+    let clusterStreak = 0;
     while (placed < count) {
       let cellId = -1;
-      if (previous >= 0 && Math.random() < DEPOSIT_CLUSTERING) {
+      if (previous >= 0 && clusterStreak < MAX_CLUSTER_SIZE && Math.random() < DEPOSIT_CLUSTERING) {
         const near = cells.c[previous].filter(fits);
-        if (near.length) cellId = near[Math.floor(Math.random() * near.length)];
+        if (near.length) {
+          cellId = near[Math.floor(Math.random() * near.length)];
+          clusterStreak++;
+        }
       }
-      if (cellId < 0) cellId = pickAnywhere();
+      if (cellId < 0) {
+        cellId = pickAnywhere();
+        clusterStreak = 1;
+      }
       if (cellId < 0) break;
 
       cells.good[cellId] = good.i;
       placed++;
       previous = cellId;
     }
+  }
+
+  /** Survey an empty province cell for an uncharted resource deposit */
+  prospectProvince(provinceId: number): { ok: boolean; good?: Good; cellId?: number; reason?: string } {
+    const { cells } = pack;
+    if (!provinceId || !cells?.province || !cells?.good) {
+      return { ok: false, reason: t("No province grid available for prospecting") };
+    }
+    const candidates = Array.from(cells.i).filter(
+      cellId =>
+        cells.province[cellId] === provinceId &&
+        !cells.good[cellId] &&
+        !(cells.biome?.[cellId] === 11 && pack.biomes?.[11]?.habitability === 0)
+    );
+    if (!candidates.length) {
+      return { ok: false, reason: t("All surveyable cells in this province already hold deposits") };
+    }
+
+    const depositGoods = (options.map?.goods ?? []).filter(g => Boolean(g.distribution));
+    const isStrategic = (g: Good) => (g.tags ?? []).some(tag => PROSPECT_STRATEGIC_TAGS.has(tag));
+    const orderedGoods = [
+      ...shuffler(() => Math.random())(depositGoods.filter(isStrategic)),
+      ...shuffler(() => Math.random())(depositGoods.filter(g => !isStrategic(g)))
+    ];
+    const shuffledCells = shuffler(() => Math.random())(candidates);
+    const methods = `{${Object.keys(this.getMethods()).join(", ")}}`;
+
+    for (const good of orderedGoods) {
+      const spread = new Function(methods, `return ${good.distribution}`);
+      for (const cellId of shuffledCells) {
+        if (!spread(this.getMethods(cellId))) continue;
+        cells.good[cellId] = good.i;
+        this.sync();
+        Pack.markChanged();
+        return { ok: true, good, cellId };
+      }
+    }
+
+    return { ok: false, reason: t("No suitable uncharted deposit found in this province") };
   }
 
   getDefaultDeposits(name: string): [number, number] | undefined {

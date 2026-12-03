@@ -32,9 +32,9 @@ import { StateOrders } from "./state-orders";
 import { Taxes } from "./taxes";
 import { MIN_LOCAL_STOCK, type Outlet, type SourceOption, type SourceQuote, Trade, type TradeTerms } from "./trade";
 
-export const MAX_DEPOSIT_VALUE = 200; // most base value a burg's deposit yields a day, so a large burg cannot grind a gemstone mine
+export const MAX_DEPOSIT_VALUE = 350; // most base value a burg's deposit yields a day, so a large burg cannot grind a gemstone mine
 export const DEPOSIT_OUTPUT = 2; // units a worker gets a day from the burg's own deposit, before multipliers
-const MAX_WORKERS = 300;
+export const MAX_WORKERS = 600;
 export const WORKFORCE_SHARE = 0.32; // townspeople working in trades; the rest serve, build, farm or are too young or old
 const WORKERS_PER_TURN = 5;
 const MAX_CLEARING_PASSES = 3; // outlets a burg tries for its leftovers on its last turn
@@ -890,6 +890,7 @@ export class ProductionModule {
         getDoctrineModifiers(state).craftOutputMult *
         getSubsidyBoost(state, "craft") *
         Infrastructure.getCraftMultiplier(day.burg) *
+        Output.getProvinceIndustryMultiplier(day.burg.cell) *
         getPoliticalCrisisOutputMultiplier(state);
       day.modifiers[good.i] = Output.getModifiers(good, day.burg.cell) * craftMult;
     }

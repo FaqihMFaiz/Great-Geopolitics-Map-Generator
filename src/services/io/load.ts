@@ -11,6 +11,7 @@ import { Options } from "@/model/options/options-model";
 import { Coastline } from "@/model/physical/coastline-generator";
 import { Features } from "@/model/physical/features-generator";
 import { HeightmapGenerator } from "@/model/physical/heightmap-generator";
+import { Diplomacy } from "@/model/political/diplomacy";
 import { Politics } from "@/model/political/politics";
 import { Provinces } from "@/model/political/provinces-generator";
 import { States } from "@/model/political/states-generator";
@@ -431,6 +432,7 @@ async function parseLoadedData(data: string[], mapVersion: string | null): Promi
     States.collectStatistics();
     Provinces.collectStatistics();
     Politics.backfillDefaults();
+    Diplomacy.backfillDefaults();
     Cultures.collectStatistics();
     Religions.collectStatistics();
 

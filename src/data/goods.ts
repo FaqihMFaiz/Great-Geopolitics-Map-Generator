@@ -40,7 +40,7 @@ export const GOODS_DATA: GoodData[] = [
     unit: "pile",
     demandCoverage: { utilities: 0.4, construction: 0.8 },
     multipliers: { cultureType: { Hunting: 2 } },
-    biomeOutput: { 5: 0.05, 6: 0.03, 7: 0.08, 8: 0.08, 9: 0.1 }
+    biomeOutput: { 5: 0.07, 6: 0.04, 7: 0.1, 8: 0.1, 9: 0.12 }
   },
   {
     name: "Stone",
@@ -148,7 +148,7 @@ export const GOODS_DATA: GoodData[] = [
     unit: "wain",
     demandCoverage: { food: 0.4 },
     multipliers: { cultureType: { River: 2, Lake: 1.5, Nomadic: 0.5 } },
-    biomeOutput: { 4: 0.06, 6: 0.06 }
+    biomeOutput: { 4: 0.08, 6: 0.08 }
   },
   {
     name: "Cattle",

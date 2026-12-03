@@ -17,7 +17,7 @@ const MARKET_FEE_DETERRENCE = 35; // market fee a day that halves a burg's chanc
 export const MARKET_MARGIN = 0.035; // a market's margin before its license fee raises it
 const MAX_MARKET_MARGIN = 0.5; // however dear the license: past 1 a market would sell for less than nothing
 const CROSSROADS_BONUS = 0.25; // score a burg gains for each route beyond a road through it, up to 4 more
-const SPACING_RANGE = [0.5, 2.5]; // the spacing a burg needs, as a share of the base, from the busiest land to the emptiest
+const SPACING_RANGE = [0.6, 2.5]; // the spacing a burg needs, as a share of the base, from the busiest land to the emptiest
 const DENSITY_PULL = 0.6; // how far markets follow burgs: 1 gives every market about as many burgs, 0 spaces them evenly
 
 type ScoredBurg = { burg: Burg; score: number };
@@ -66,7 +66,7 @@ export class MarketsModule {
         const roads = Object.keys(pack.cells.routes?.[burg.cell!] ?? {}).length;
         score *= 1 + CROSSROADS_BONUS * minmax(roads - 2, 0, 4);
         score /= this.feeFactor(burg);
-        score *= Math.random() * 2 + 0.5; // add some noise
+        score *= Math.random() * 0.8 + 0.7; // preserve hub hierarchy while varying regional rivals
         return { burg, score };
       })
       .sort((a, b) => b.score - a.score);
@@ -143,7 +143,12 @@ export class MarketsModule {
 
   /** How far a burg must be from other market centers to become one */
   private getSpacing(burgs: Burg[], feeFactor: (burg: Burg) => number): Map<number, number> {
-    const base = ((options.map.graph.width + options.map.graph.height) * 2.5) / pack.burgs.length ** 0.6;
+    const rawBurgs = Math.max(1, pack.burgs.length);
+    const effectiveBurgs = rawBurgs <= 250 ? rawBurgs : 250 + Math.log1p(rawBurgs - 250) * 18;
+    const marketScale = Math.max(0.4, options?.generation?.markets?.scale ?? 1);
+    const minBase = (options.map.graph.width + options.map.graph.height) * 0.065;
+    const computedBase = ((options.map.graph.width + options.map.graph.height) * 2.5) / effectiveBurgs ** 0.6;
+    const base = Math.max(minBase, computedBase) * marketScale;
     const tree = quadtree<Burg>(
       burgs,
       burg => burg.x,
@@ -199,6 +204,18 @@ export class MarketsModule {
     for (const market of pack.markets) if (market) this.marketById[market.i] = market;
   }
 
+  private borderStepCost(hubState: number, neighborState: number, crossedBorder: boolean): number {
+    if (TradeDiplomacy.isBlocked(hubState, neighborState)) return crossedBorder ? 1000 : 120;
+    if (TradeDiplomacy.sameCustomsUnion(hubState, neighborState)) return 0;
+    const pact = TradeDiplomacy.getTradePact(hubState, neighborState);
+    if (!crossedBorder) return pact === "freeTrade" ? 0 : 2;
+    const rel = pack.states?.[hubState]?.diplomacy?.[neighborState];
+    if (pact === "freeTrade" || rel === "Ally" || rel === "Suzerain" || rel === "Vassal") return 20;
+    if (pact === "preferential" || rel === "Friendly") return 38;
+    if (rel === "Suspicion" || rel === "Rival") return 120;
+    return 65;
+  }
+
   private expandMarkets(markets: Market[]): Uint16Array {
     const cells = pack.cells;
     const cellMarket = new Uint16Array(cells.i.length);
@@ -207,17 +224,23 @@ export class MarketsModule {
 
     const MIN_COST = 1;
     const BASE_COST = 10;
-    const DIFFERENT_STATE_COST = 200;
-    const ENEMY_STATE_COST = 1000; // once, at the enemy border
-    const WATER_COST = 50;
+    const WATER_COST = 22;
+    const SEA_ROUTE_COST = 14;
     const WATER_COST_FOR_NON_PORTS = 50;
-    const ISLAND_CHANGE_COST = 100;
+    const ISLAND_CHANGE_COST = 55; // charged once on landing from water onto another landmass
 
     const nativeOwner = new Uint8Array(cells.i.length); // cell is owned by a market of its own state
+    const hubGravity = new Map<number, number>();
 
     for (const market of markets) {
       const centerBurg = pack.burgs[market.centerBurgId];
       if (!centerBurg) continue;
+
+      const strength =
+        Math.log1p(Math.max(0, centerBurg.population || 0)) +
+        (centerBurg.capital ? 1.5 : 0) +
+        (centerBurg.port ? 0.75 : 0);
+      hubGravity.set(market.i, minmax(1.04 - strength * 0.04, 0.8, 1.02));
 
       const startCell = centerBurg.cell;
       cellMarket[startCell] = market.i;
@@ -228,22 +251,27 @@ export class MarketsModule {
 
     while (queue.length) {
       const { cellId, marketId, burg, priority } = queue.pop();
+      const gravity = hubGravity.get(marketId) ?? 1;
 
       for (const neighborId of cells.c[cellId]) {
         const isWater = cells.h[neighborId] < 20;
-        const isNative = Boolean(cells.state[neighborId]) && burg.state === cells.state[neighborId];
-        let cost = BASE_COST;
+        const hubState = burg.state || 0;
+        const neighborState = cells.state?.[neighborId] || 0;
+        const isNative = Boolean(neighborState) && hubState === neighborState;
+        const onRoute = Boolean(cells.routes?.[cellId]?.[neighborId]);
+
+        let cost = Math.max(1, Math.round(BASE_COST * gravity));
         if (isWater) {
-          cost += WATER_COST;
+          cost += onRoute ? SEA_ROUTE_COST : WATER_COST;
           if (burg.port !== cells.f[neighborId]) cost += WATER_COST_FOR_NON_PORTS;
         } else {
-          if (cells.f[burg.cell] !== cells.f[neighborId]) cost += ISLAND_CHANGE_COST;
-          const neighborState = cells.state[neighborId];
+          if (cells.h[cellId] < 20 && cells.f[burg.cell] !== cells.f[neighborId]) cost += ISLAND_CHANGE_COST;
+          if (onRoute) cost = Math.max(1, Math.round(cost * 0.6));
+          else if ((cells.r?.[cellId] ?? 0) > 0 && cells.r?.[cellId] === cells.r?.[neighborId]) {
+            cost = Math.max(1, Math.round(cost * 0.75));
+          }
           if (neighborState && !isNative) {
-            const sameUnion = TradeDiplomacy.sameCustomsUnion(burg.state || 0, neighborState);
-            cost += sameUnion ? DIFFERENT_STATE_COST * 0.25 : DIFFERENT_STATE_COST;
-            if (TradeDiplomacy.isBlocked(burg.state || 0, neighborState) && cells.state[cellId] !== neighborState)
-              cost += ENEMY_STATE_COST;
+            cost += this.borderStepCost(hubState, neighborState, cells.state?.[cellId] !== neighborState);
           }
         }
 

@@ -9,6 +9,7 @@ import { Production } from "@/model/economy/production-generator";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
+import { Diplomacy } from "@/model/political/diplomacy";
 import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
@@ -357,6 +358,7 @@ class EconomySimulationModule {
       const polRes = Politics.advanceCycle(monthsPerStep, nextCycle, rng);
       for (const c of polRes.crises) crisisSet.add(c);
       secessions.push(...polRes.secessions);
+      Diplomacy.advanceCycle(monthsPerStep, nextCycle, rng);
       Pack.markChanged();
     }
 
@@ -386,6 +388,11 @@ class EconomySimulationModule {
       delete polRoot.politicalLog;
       delete polRoot.worldHistory;
     }
+    const dipRoot = pack.states?.[0]?.worldDiplomacy;
+    if (dipRoot) {
+      dipRoot.log = [];
+      dipRoot.cycle = 0;
+    }
     for (const state of pack.states ?? []) {
       if (!state?.i || state.removed) continue;
       if (state.politics) {
@@ -393,6 +400,10 @@ class EconomySimulationModule {
         state.politics.activeCrisis = null;
         state.politics.provinceSeparatism = {};
         state.politics.reformPenalty = 0;
+      }
+      if (state.diplomacyMeta) {
+        state.diplomacyMeta.infamy = 0;
+        state.diplomacyMeta.warExhaustion = 0;
       }
       delete state.economy.treasuryReserve;
       delete state.economy.debt;

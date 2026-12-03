@@ -33,6 +33,7 @@ export interface Province {
   rural?: number;
   urban?: number;
   burgs?: number[];
+  industrialTier?: number;
   note?: string;
   tags?: string[];
 }
