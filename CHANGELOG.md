@@ -4,6 +4,18 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.3.2] — 2026-12-03 (Provincial Unrest, Cultural Policy, Political Crises, Opt-In Secessions & Economy–Politics Integration)
+
+![Cultural Integration Policy & Provincial Unrest](docs/images/v0.3.2-cultural-policy-and-provincial-unrest.jpg)
+
+### Added
+- **Cultural Integration Policy & Provincial Unrest / Separatism:** Added 3 state-level policies (`Pluralist Tolerance`, `Kin-Preference` powered by `Cultures.getKinship` clades, and `Cultural Assimilation` with multi-year border cell conversion) plus a sortable per-province `0–100` Unrest & Separatism table inside `StateOverview` (`Politics` tab) with map zoom links, `Core` vs. `Autonomous` province charter toggles, and treasury-funded `Suppress` actions.
+- **Multi-Cycle Political Crises & Opt-In Breakaway Secessions:** Added 4 multi-cycle crises (`Bread Riots & Jacquerie`, `Burgher & Guild Uprising`, `Military Coup`, and `Constitutional Revolution`) with `Concede & Stabilize` resolution, plus an opt-in `Allow Secessions` toggle (in Global Economic Ledger & Simulation Overview, default ON) that founds real breakaway states via `States.found()` and redraws active map layers when non-capital separatism hits `100%`.
+- **Deep Economy–Politics–States Integration:** Extracted pure [political-modifiers.ts](src/model/political/political-modifiers.ts) to wire political `taxEfficiency` directly into `Taxes.collect()`, `courtCostMultiplier` into `StateOrders.getProvision()`, and `activeCrisis.outputPenalty` into rural & urban production (`Output` / `Production`); seeded breakaway states with majority-culture initial regimes, fiscal policies, and starting treasury reserves; synced manual `States.setForm()` edits to `state.politics`; added political borrowing-rate premiums and `"Political Crisis"` status in the Economic Ledger; added Estate Approval deltas and crisis-risk warnings to `StateBudgetEditor` What-If Policy Preview (with CSV/PDF exports); and applied `25%` shared-dynasty / `10%` same-regime tariff & export-duty discounts plus automatic dynastic preferential trade pacts.
+
+### Improved
+- **Upgraded Political Reports & Test Coverage:** Extended `Politics` **CSV** and Portrait **PDF** exports with Cultural Policy, Active Crisis, and the Provincial Unrest table, and added unit & cross-system test suites (`unrest.test.ts` and `integration.test.ts`).
+
 ## [v0.3.1] — 2026-12-03 (Rulers, Shared Dynasties, Cabinet Ministers & Succession)
 
 ![Head of State, Shared Dynasties, Succession & 4-Slot Cabinet Ministers](docs/images/v0.3.1-rulers-dynasties-and-cabinet.jpg)

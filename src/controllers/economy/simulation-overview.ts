@@ -3,6 +3,7 @@ import { Accounts } from "@/model/economy/accounts";
 import { ECONOMIC_SHOCK_TYPES, EconomicShocks, SHOCK_CATALOG } from "@/model/economy/economic-shocks";
 import { Markets } from "@/model/economy/markets-generator";
 import { EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
+import { Politics } from "@/model/political/politics";
 import type { State } from "@/model/political/states-generator";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
@@ -100,6 +101,18 @@ function redrawEconomyLayers(): void {
 
 function afterStep(res: SimulationStepResult): void {
   redrawEconomyLayers();
+  if (res.secessions?.length) {
+    const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(id =>
+      Layers.isOn(id)
+    );
+    if (polLayers.length) {
+      try {
+        Layers.draw(...polLayers);
+      } catch {
+        // headless guard
+      }
+    }
+  }
   refreshEditors();
   const msg = t("Simulated {{cycles}} cycles ({{months}} mo)", {
     cycles: res.cyclesRun,
@@ -110,7 +123,9 @@ function afterStep(res: SimulationStepResult): void {
     res.defaults.length ? t("{{n}} default(s)", { n: res.defaults.length }) : "",
     res.restructurings?.length ? t("{{n}} restructured", { n: res.restructurings.length }) : "",
     res.repudiations?.length ? t("{{n}} debt repudiated", { n: res.repudiations.length }) : "",
-    res.unlockedDeposits ? t("{{n}} deposit(s) unlocked", { n: res.unlockedDeposits }) : ""
+    res.unlockedDeposits ? t("{{n}} deposit(s) unlocked", { n: res.unlockedDeposits }) : "",
+    res.politicalCrises?.length ? t("{{n}} political crisis", { n: res.politicalCrises.length }) : "",
+    res.secessions?.length ? t("{{n}} breakaway secession", { n: res.secessions.length }) : ""
   ]
     .filter(Boolean)
     .join(" · ");
@@ -289,6 +304,10 @@ function bindEvents(): void {
       EconomySimulation.setAutoShocks((target as HTMLInputElement).checked);
       return;
     }
+    if (target.id === "esAllowSecessions") {
+      Politics.setAllowSecessions((target as HTMLInputElement).checked);
+      return;
+    }
     if (target.id === "esShockType") {
       populateTargetOptions();
     }
@@ -313,6 +332,10 @@ function render(): void {
       <span class="es-toggle">
         <input id="esAutoShocks" type="checkbox" class="checkbox" ${autoChecked}/>
         <label for="esAutoShocks" class="checkbox-label">${t("Auto-roll Shocks")}</label>
+      </span>
+      <span class="es-toggle" data-tip="${t("Allow provincial separatism at 100% to spawn independent breakaway states")}">
+        <input id="esAllowSecessions" type="checkbox" class="checkbox" ${Politics.isAllowSecessions() ? "checked" : ""}/>
+        <label for="esAllowSecessions" class="checkbox-label">${t("Allow Secessions")}</label>
       </span>
     </div>
     <div class="es-group">

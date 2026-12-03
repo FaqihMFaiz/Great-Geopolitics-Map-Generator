@@ -13,6 +13,7 @@ import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
 import type { BankingHubRank, EconomicShock, MarketCarryOver, StateEconomySnapshot } from "@/types/economy";
+import type { SecessionRecord } from "@/types/politics";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
 
@@ -29,6 +30,8 @@ export type SimulationStepResult = {
   restructurings: number[];
   repudiations: number[];
   unlockedDeposits: number;
+  politicalCrises: number[];
+  secessions: SecessionRecord[];
 };
 
 class EconomySimulationModule {
@@ -101,8 +104,9 @@ class EconomySimulationModule {
     const stab = Stability.get(stateId)?.stability ?? 0.5;
     const corr = Corruption.ofState(state, state.economy.collected || 0);
     const penalty = state.economy.creditPenalty || 0;
+    const polPrem = Politics.getPoliticalBorrowingPremium(state);
     return minmax(
-      0.04 + (1 - stab) * 0.08 + (corr / 100) * 0.08 + Math.min(0.15, debtToGdp * 0.04) + penalty,
+      0.04 + (1 - stab) * 0.08 + (corr / 100) * 0.08 + Math.min(0.15, debtToGdp * 0.04) + penalty + polPrem,
       0.03,
       0.42
     );
@@ -132,6 +136,8 @@ class EconomySimulationModule {
     const defaultSet = new Set<number>();
     const restructureSet = new Set<number>();
     const repudiationSet = new Set<number>();
+    const crisisSet = new Set<number>();
+    const secessions: SecessionRecord[] = [];
     let unlockedDeposits = 0;
 
     const root = pack.states?.[0]?.economy;
@@ -348,7 +354,9 @@ class EconomySimulationModule {
         const spawned = EconomicShocks.rollRandom(nextCycle, rng);
         if (spawned) spawnedShocks.push(spawned);
       }
-      Politics.advanceCycle(monthsPerStep, nextCycle, rng);
+      const polRes = Politics.advanceCycle(monthsPerStep, nextCycle, rng);
+      for (const c of polRes.crises) crisisSet.add(c);
+      secessions.push(...polRes.secessions);
       Pack.markChanged();
     }
 
@@ -359,7 +367,9 @@ class EconomySimulationModule {
       defaults: Array.from(defaultSet),
       restructurings: Array.from(restructureSet),
       repudiations: Array.from(repudiationSet),
-      unlockedDeposits
+      unlockedDeposits,
+      politicalCrises: Array.from(crisisSet),
+      secessions
     };
   }
 
@@ -377,6 +387,8 @@ class EconomySimulationModule {
       if (!state?.i || state.removed) continue;
       if (state.politics) {
         state.politics.successionCrisis = null;
+        state.politics.activeCrisis = null;
+        state.politics.provinceSeparatism = {};
         state.politics.reformPenalty = 0;
       }
       delete state.economy.treasuryReserve;

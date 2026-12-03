@@ -100,7 +100,56 @@ export type SuccessionCrisisState = {
   legitimacyDrag: number;
 };
 
-export type PoliticalEventKind = "election" | "succession" | "regency" | "succession_crisis" | "crisis_resolved";
+export type CulturalPolicyId = "pluralist" | "kin_preference" | "assimilationist";
+
+export type PoliticalCrisisType = "bread_riots" | "guild_uprising" | "military_coup" | "constitutional_revolution";
+
+export type ActivePoliticalCrisis = {
+  type: PoliticalCrisisType;
+  label: string;
+  monthsRemaining: number;
+  severity: number;
+  legitimacyDrag: number;
+  outputPenalty: number;
+  estate: EstateId;
+};
+
+export type ProvinceUnrestMetrics = {
+  provinceId: number;
+  name: string;
+  color: string;
+  x?: number;
+  y?: number;
+  isCapitalProvince: boolean;
+  autonomous: boolean;
+  unrest: number; // 0..100
+  separatism: number; // 0..100
+  stabilityPct: number; // 0..100
+  majorityCultureId: number;
+  majorityCultureName: string;
+  kinshipTier: -1 | 0 | 1 | 2;
+  remotenessPct: number;
+  drivers: string[];
+};
+
+export type SecessionRecord = {
+  stateId: number;
+  name: string;
+  fromStateId: number;
+  fromStateName: string;
+};
+
+export type PoliticalEventKind =
+  | "election"
+  | "succession"
+  | "regency"
+  | "succession_crisis"
+  | "crisis_resolved"
+  | "crisis"
+  | "coup"
+  | "revolution"
+  | "secession"
+  | "assimilation";
 
 export type PoliticalEventEntry = {
   cycle: number;
@@ -115,6 +164,7 @@ export type StatePolitics = {
   privileges: PrivilegeId[];
   reformPenalty?: number;
   defaultEditMode?: PoliticalEditMode; // stored on state 0 as world edit-mode preference
+  allowSecessions?: boolean; // stored on state 0 root; defaults to true
   ruler?: Ruler;
   heir?: Heir | null;
   successionLaw?: SuccessionLawId;
@@ -122,6 +172,10 @@ export type StatePolitics = {
   nextElectionMonths?: number;
   successionCrisis?: SuccessionCrisisState | null;
   cabinet?: CabinetMinister[];
+  culturalPolicy?: CulturalPolicyId;
+  autonomousProvinces?: number[];
+  provinceSeparatism?: Record<number, number>;
+  activeCrisis?: ActivePoliticalCrisis | null;
   politicalLog?: PoliticalEventEntry[]; // stored on state 0 root
 };
 
@@ -208,6 +262,23 @@ export type PoliticsSnapshot = {
   cabinet: CabinetMinister[];
   sharedDynastyStates: SharedDynastyLink[];
   recentEvents: PoliticalEventEntry[];
+  culturalPolicy: CulturalPolicyId;
+  culturalPolicyLabel: string;
+  diversityUnrestMult: number;
+  activeCrisis: ActivePoliticalCrisis | null;
+  provinceUnrest: ProvinceUnrestMetrics[];
+  avgUnrest: number;
+  maxSeparatism: number;
+  allowSecessions: boolean;
+};
+
+export type FiscalPoliticsPreview = {
+  baselineLegitimacy: number;
+  projectedLegitimacy: number;
+  legitimacyDelta: number;
+  avgApprovalDelta: number;
+  estateDeltas: { id: EstateId; shortLabel: string; baseline: number; projected: number; delta: number }[];
+  crisisWarning: string | null;
 };
 
 export type ReformPreview = {

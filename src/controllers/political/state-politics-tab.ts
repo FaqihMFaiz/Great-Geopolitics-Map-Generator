@@ -1,6 +1,8 @@
 import {
   CABINET_ROLE_CATALOG,
   CONSTITUTION_PILLARS,
+  CULTURAL_POLICY_CATALOG,
+  CULTURAL_POLICY_IDS,
   ESTATE_CATALOG,
   ESTATE_IDS,
   PRIVILEGE_CATALOG,
@@ -248,6 +250,100 @@ function renderParliamentHemicycle(snapshot: PoliticsSnapshot): string {
     </div>`;
 }
 
+function renderUnrestSection(snap: PoliticsSnapshot, filterQuery: string): string {
+  const policyOptions = CULTURAL_POLICY_IDS.map(id => {
+    const def = CULTURAL_POLICY_CATALOG[id];
+    return `<option value="${id}"${id === snap.culturalPolicy ? " selected" : ""}>${escapeHtml(def.label())}</option>`;
+  }).join("");
+  const policyDef = CULTURAL_POLICY_CATALOG[snap.culturalPolicy];
+
+  const crisisBanner = snap.activeCrisis
+    ? `<div class="so-pol-alert crisis" style="display:flex;justify-content:space-between;align-items:center;gap:0.5em;flex-wrap:wrap">
+        <span>${t("Active Crisis: {{label}} — {{rem}} remaining (-{{drag}} Legitimacy)", {
+          label: snap.activeCrisis.label,
+          rem: formatDurationMonths(snap.activeCrisis.monthsRemaining),
+          drag: snap.activeCrisis.legitimacyDrag
+        })}</span>
+        <button type="button" data-action="resolvePoliticalCrisis">${t("Concede & Stabilize")}</button>
+      </div>`
+    : "";
+
+  const q = filterQuery.trim().toLowerCase();
+  const rows = snap.provinceUnrest
+    .map(p => {
+      const kinText =
+        p.kinshipTier === 0
+          ? t("Same culture")
+          : p.kinshipTier === 1
+            ? t("Close kin")
+            : p.kinshipTier === 2
+              ? t("Same clade")
+              : t("Foreign");
+      const kinCls = p.kinshipTier === -1 ? "warn" : p.kinshipTier === 0 ? "accent" : "";
+      const unrestCls = p.unrest >= 60 ? "warn" : p.unrest < 30 ? "accent" : "";
+      const sepColor = p.separatism >= 70 ? "#c9332b" : p.separatism >= 35 ? "#c97b36" : "#4a7ac0";
+      const hay = `${p.name} ${p.majorityCultureName} ${kinText} ${p.drivers.join(" ")}`.toLowerCase();
+      const hidden = q && !hay.includes(q) ? " hidden" : "";
+      const nameHtml =
+        p.x !== undefined && p.y !== undefined
+          ? `<button type="button" class="so-link-btn" data-action="zoomPoint" data-x="${p.x}" data-y="${p.y}" data-scale="5"><span class="so-swatch" style="background:${escapeHtml(p.color)}"></span><b>${escapeHtml(p.name)}</b></button>`
+          : `<span class="so-swatch" style="background:${escapeHtml(p.color)}"></span><b>${escapeHtml(p.name)}</b>`;
+
+      const statusBtn = p.isCapitalProvince
+        ? `<span class="so-badge accent">${t("Capital Core")}</span>`
+        : `<button type="button" class="so-mini-btn" data-action="toggleProvinceAutonomy" data-id="${p.provinceId}" data-tip="${t("Toggle Core vs Autonomous provincial charter")}">${p.autonomous ? t("Autonomous") : t("Core")}</button>`;
+      const actionBtn =
+        !p.isCapitalProvince && p.separatism > 0
+          ? `<button type="button" class="so-mini-btn" data-action="suppressUnrest" data-id="${p.provinceId}" data-tip="${t("Dispatch garrison to cut separatism by 25%")}">${t("Suppress")}</button>`
+          : "";
+
+      return `<tr data-search="${escapeHtml(hay)}"${hidden}>
+        <td data-sort-val="${escapeHtml(p.name)}">${nameHtml}</td>
+        <td data-sort-val="${escapeHtml(p.majorityCultureName)}">${escapeHtml(p.majorityCultureName)} <span class="so-badge ${kinCls}">${kinText}</span></td>
+        <td data-sort-val="${p.autonomous ? 1 : 0}">${statusBtn}</td>
+        <td class="right" data-sort-val="${p.unrest}"><span class="so-badge ${unrestCls}">${p.unrest}/100</span></td>
+        <td data-sort-val="${p.separatism}">
+          <div class="so-bar-cell">
+            <div class="so-bar"><div class="so-bar-fill" style="width:${p.separatism}%; background:${sepColor}"></div></div>
+            <span>${p.separatism}%</span>
+          </div>
+        </td>
+        <td data-sort-val="${escapeHtml(p.drivers.join(" "))}">${p.drivers.length ? escapeHtml(p.drivers.join(" · ")) : `<span class="so-muted">${t("Calm")}</span>`}</td>
+        <td class="right">${actionBtn}</td>
+      </tr>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-section" data-filter-group="politics" data-filter-id="politics-unrest">
+      <div class="so-section-head">
+        <h4>${t("Cultural Integration Policy & Provincial Unrest")}</h4>
+        <div class="so-subtabs" style="align-items:center">
+          <label class="so-pol-pillar" style="flex-direction:row;align-items:center;gap:0.4em" data-tip="${escapeHtml(policyDef.description())}">
+            <span>${t("Cultural Policy")}:</span>
+            <select data-politics-cultural-policy style="width:auto">${policyOptions}</select>
+          </label>
+          <span class="so-badge">${t("Avg Unrest")}: ${snap.avgUnrest} · ${t("Max Separatism")}: ${snap.maxSeparatism}%</span>
+        </div>
+      </div>
+      ${crisisBanner}
+      <div class="so-table-wrap">
+        <table class="so-table" data-sort-table="politics-unrest">
+          <thead><tr>
+            <th>${t("Province")}</th>
+            <th>${t("Majority Culture")}</th>
+            <th>${t("Status")}</th>
+            <th class="right">${t("Unrest")}</th>
+            <th>${t("Separatism")}</th>
+            <th>${t("Key Drivers")}</th>
+            <th class="right"></th>
+          </tr></thead>
+          <tbody>${rows || `<tr><td colspan="7" class="so-muted">${t("No provinces registered")}</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
 export function renderPoliticsTab(
   d: StateDossier,
   draft: { constitution: Constitution; privileges: PrivilegeId[] } | null,
@@ -430,6 +526,8 @@ export function renderPoliticsTab(
     ${renderParliamentHemicycle(viewSnap)}
 
     ${renderCabinetSection(viewSnap)}
+
+    ${renderUnrestSection(viewSnap, filterQuery)}
 
     <div class="so-section" data-filter-group="politics" data-filter-id="politics-estates">
       <div class="so-section-head">

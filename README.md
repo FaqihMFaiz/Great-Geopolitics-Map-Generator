@@ -2,11 +2,11 @@
   <img src="public/images/icons/icon_x512.png" alt="Great Geopolitics Map Generator" width="180" />
 </p>
 
-# Great Geopolitics Map Generator (`v0.3.1`)
+# Great Geopolitics Map Generator (`v0.3.2`)
 
 **Great Geopolitics Map Generator** is a geopolitical worldbuilding fork of [Baazgar's Fantasy Map Generator](https://github.com/barrulus/Fantasy-Map-Generator), which itself is a fork of [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator).
 
-While keeping `.map` save/load compatibility with upstream `v1.157.0` and inheriting Baazgar's large-scale simulation architecture, the **v0.3 States, Politics & Government Update (`v0.3` – `v0.3.1`)** builds atop our Imperial Parchment geopolitical foundation and **v0.2** Economy Update with a **5-Pillar Modular Constitution Builder**, **Heads of State, Shared Cross-State Dynasties, 4-Slot Cabinet Ministers & Succession Cycles**, **Two-Layer Internal Politics (6 Economic Estates & Ideological Parties with 100-Seat SVG Parliament)**, **Regime-Specific Legitimacy & Administrative Capacity / Overextension**, **What-If Reform Previews (`Reform Mode` vs. `Instant Edit`)**, **Economic Map Lenses**, **Global Economic Ledger & Simulation**, **Multi-Cycle Sovereign Debt & Shocks**, **Custom Doctrines & Unions**, and **Structured State Report PDFs**.
+While keeping `.map` save/load compatibility with upstream `v1.157.0` and Baazgar's fork's large-scale simulation architecture, the **v0.3 States, Politics & Government Update (`v0.3` – `v0.3.2`)** builds atop our Imperial Parchment geopolitical foundation and **v0.2** Economy Update with **Provincial Unrest, Separatism, Cultural Integration Policies, Multi-Cycle Political Crises & Opt-In Secessions**, **Deep Economy–Politics Integration** (`Taxes`, `StateOrders`, `Output`, Sovereign Risk & Dynastic Tariffs), a **5-Pillar Modular Constitution Builder**, **Heads of State, Shared Cross-State Dynasties, 4-Slot Cabinet Ministers & Succession Cycles**, **Two-Layer Internal Politics (6 Economic Estates & Ideological Parties with 100-Seat SVG Parliament)**, **What-If Reform & Policy Previews**, **Economic Map Lenses**, **Global Economic Ledger & Simulation**, and **Structured State Report PDFs**.
 
 ## Roadmap
 
@@ -16,13 +16,21 @@ Great Geopolitics Map Generator follows a phased geopolitical simulation roadmap
 | --- | --- | --- |
 | **v0.1** | **Foundational Update** | UI overhaul (Imperial Parchment default, Light & Dark themes, HUD, State Overview), performance optimizations, Cultures & Subcultures (clades, presets, hybrids, kinship), New Logo & Imperial Parchment loading splash, and fork identity |
 | **v0.2 – v0.2.3** | **Economy & Industrialization Update** | Economic Map Lenses, Global Economic Ledger & What-If Policy Preview; Multi-Cycle Simulation, Treasury Reserves, Sovereign Debt, Banking Hubs, Minting/Inflation & World Shocks; Structured State Report PDFs & `Continents & Arcs` culture rules; Economic Doctrines, Customs Unions & Chokepoints; Development-Tiered Production Methods & 4-Class Social Strata |
-| **v0.3 – v0.3.1** *(Current)* | **States and Politics Update** | 5-pillar Modular Constitution & Emergent Regimes; Heads of State, Shared Dynasties, 4-Slot Cabinet Ministers, Elections, Regencies & Succession Crises; 6 Strata-Linked Estates & Parliamentary Parties (100-seat SVG Hemicycle); Legitimacy, Admin Capacity & Political CSV/PDF Reports |
+| **v0.3 – v0.3.2** *(Current)* | **States and Politics Update** | 5-pillar Modular Constitution & Emergent Regimes; Heads of State, Shared Dynasties, 4-Slot Cabinet Ministers, Elections, Regencies & Succession Crises; 6 Strata-Linked Estates & Parliamentary Parties (100-seat SVG Hemicycle); Cultural Integration Policies, Provincial Unrest/Separatism, Political Crises, Opt-In Secessions & Deep Economy–Politics Integration; CSV/PDF Reports |
 | **v0.4** | **Religions Update** | Expanded religious hierarchies, schisms, doctrines, syncretism, and confessional geopolitics |
 | **v0.5** | **Geography Update** | Terrain generation refinements, climate/biome depth, strategic chokepoints, and worldbuilding tools |
 | **v0.6** | **Banner and Flag Update** | Enhanced heraldry, national banners, state flags, and historical vexillology |
 | **v0.7** | **Diplomacy and International Relations** | Treaties, alliances, spheres of influence, vassalage tiers, wars, and congresses |
 | **v0.8** | **Laws, Regions and Autonomy Update** | Constitutional laws, regional governance, decentralized autonomy, and administrative charters |
 | **v0.9** | **Modern Era Update** | Industrialization, modern borders, ideologies, demographic shifts, and contemporary geopolitics |
+
+## What's New in v0.3.2 — Provincial Unrest, Cultural Policy, Crises & Economy Integration
+
+![Cultural Integration Policy & Provincial Unrest](docs/images/v0.3.2-cultural-policy-and-provincial-unrest.jpg)
+
+- **Cultural Integration Policy & Provincial Unrest:** Choose `Pluralist Tolerance`, `Kin-Preference` (powered by `Cultures.getKinship` clades), or `Cultural Assimilation` (gradual cell conversion), inspect per-province `0–100` Unrest & Separatism in **State Information** (`Politics` tab), toggle `Core` vs. `Autonomous` province charters, or fund `Suppress` pacification.
+- **Political Crises & Opt-In Secessions:** Simulates `Bread Riots & Jacquerie`, `Burgher & Guild Uprising`, `Military Coup`, and `Constitutional Revolution` with `Concede & Stabilize`, plus an opt-in `Allow Secessions` toggle (in Global Economic Ledger & Simulation Overview) spawning breakaway states on the map at `100%` separatism.
+- **Deep Economy–Politics–States Feedback Loops:** Applies political tax efficiency to `Taxes.collect()`, court multipliers to `StateOrders`, and crisis penalties to `Output` & `Production`; initializes breakaway state finances & reserves; syncs `States.setForm()` edits to constitutions; prices political risk into borrowing rates & Economic Ledger status; previews Estate & crisis reactions in `StateBudgetEditor`; and grants `25%` dynastic / `10%` regime-family tariff & export-duty discounts.
 
 ## What's New in v0.3.1 — Rulers, Shared Dynasties, Cabinet & Succession
 

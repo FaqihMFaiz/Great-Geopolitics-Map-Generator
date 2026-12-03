@@ -2,6 +2,7 @@ import { sum } from "d3";
 import { DEFAULT_CULTURE_TYPE } from "@/data/culture-types";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
+import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
 import type { Zone } from "@/model/political/zones-generator";
 import { Development } from "@/model/society/development-generator";
 import type { Good } from "@/types/economy";
@@ -89,7 +90,8 @@ class OutputModule {
     return (
       getDoctrineModifiers(state).ruralOutputMult *
       getSubsidyBoost(state, "rural") *
-      Infrastructure.getRuralMultiplier(working)
+      Infrastructure.getRuralMultiplier(working) *
+      getPoliticalCrisisOutputMultiplier(state)
     );
   }
 

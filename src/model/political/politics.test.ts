@@ -354,7 +354,7 @@ describe("PoliticsModule generation, estates, parliament, admin & reforms", () =
     Politics.setSuccessionLaw(1, "term_election");
     pack.states[1].politics!.nextElectionMonths = 6;
     const elecEvents = Politics.advanceCycle(12, 2, () => 0.9);
-    expect(elecEvents.some(e => e.kind === "election")).toBe(true);
+    expect(elecEvents.events.some(e => e.kind === "election")).toBe(true);
     expect(Politics.analyze(1)!.recentEvents.length).toBeGreaterThan(0);
 
     // Regency graduation at age 16 + mortality/succession crisis under low legitimacy
@@ -377,7 +377,7 @@ describe("PoliticsModule generation, estates, parliament, admin & reforms", () =
     pack.states[1].politics!.ruler!.age = 82;
     pack.states[1].politics!.heir = { name: "Weak Heir", dynasty: "Alderid", age: 19, traits: [], claimStrength: 30 };
     const deathEvents = Politics.advanceCycle(12, 4, () => 0.0);
-    expect(deathEvents.some(e => e.kind === "succession_crisis" || e.kind === "succession")).toBe(true);
+    expect(deathEvents.events.some(e => e.kind === "succession_crisis" || e.kind === "succession")).toBe(true);
     expect(Politics.analyze(1)!.ruler.name).toBe("Weak Heir");
     expect(Politics.analyze(1)!.successionCrisis?.active).toBe(true);
   });

@@ -1089,11 +1089,25 @@ describe("StateOverview", () => {
     lawSel.dispatchEvent(new Event("change", { bubbles: true }));
     expect(pack.states[1].politics?.successionLaw).toBe("primogeniture");
 
+    const culPolicySel = document.querySelector<HTMLSelectElement>("select[data-politics-cultural-policy]")!;
+    culPolicySel.value = "assimilationist";
+    culPolicySel.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[1].politics?.culturalPolicy).toBe("assimilationist");
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("Cultural Integration Policy");
+
+    const autoBtn = document.querySelector<HTMLElement>('[data-action="toggleProvinceAutonomy"]');
+    if (autoBtn) {
+      autoBtn.click();
+      expect((pack.states[1].politics?.autonomousProvinces ?? []).length).toBeGreaterThan(0);
+    }
+
     csvDownloadMock.mockClear();
     pdfDownloadMock.mockClear();
     document.querySelector<HTMLElement>('[data-action="exportTabCsv"]')!.click();
     expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[2])).toContain("Head of State");
+    expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[2])).toContain("Cultural Policy");
     document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
     expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Head of State, Dynasty & Cabinet");
+    expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Cultural Policy & Provincial Unrest");
   });
 });

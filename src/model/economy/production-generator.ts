@@ -3,6 +3,7 @@ import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines
 import { noExpenses } from "@/data/expenses";
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
 import { Development } from "@/model/society/development-generator";
 import type { DealKind, Good, Market, MarketCarryOver, Transaction } from "@/types/economy";
 import { log } from "@/utils/logger";
@@ -888,7 +889,8 @@ export class ProductionModule {
       const craftMult =
         getDoctrineModifiers(state).craftOutputMult *
         getSubsidyBoost(state, "craft") *
-        Infrastructure.getCraftMultiplier(day.burg);
+        Infrastructure.getCraftMultiplier(day.burg) *
+        getPoliticalCrisisOutputMultiplier(state);
       day.modifiers[good.i] = Output.getModifiers(good, day.burg.cell) * craftMult;
     }
     return day.modifiers[good.i] * (this.isWorkingDeposit(day, good) ? DEPOSIT_OUTPUT : 1);

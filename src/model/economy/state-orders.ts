@@ -1,6 +1,7 @@
 import { sum } from "d3";
 import { EXPENSES, type Expense, noExpenses } from "@/data/expenses";
 import type { Burg } from "@/model/political/burgs-generator";
+import { getPoliticalCourtCostMultiplier } from "@/model/political/political-modifiers";
 import type { State } from "@/model/political/states-generator";
 import type { DemandCategory, Good, Market } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
@@ -136,7 +137,8 @@ class StateOrdersModule {
   /** How fully last run's infrastructure or court spending served the state's people, 0 to 1 */
   getProvision(state: State | undefined, expense: keyof typeof PROVISION_NEED): number {
     if (!state?.i || state.removed) return 0;
-    const need = PROVISION_NEED[expense] * ((state.urban || 0) + (state.rural || 0));
+    const mult = expense === "court" ? getPoliticalCourtCostMultiplier(state) : 1;
+    const need = PROVISION_NEED[expense] * mult * ((state.urban || 0) + (state.rural || 0));
     return need ? Math.min(1, (state.economy.spent[expense] || 0) / need) : 0;
   }
 

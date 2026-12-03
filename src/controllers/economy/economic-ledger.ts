@@ -12,6 +12,7 @@ import { Markets } from "@/model/economy/markets-generator";
 import { Prosperity } from "@/model/economy/prosperity";
 import { EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
 import { TradeDependency } from "@/model/economy/trade-dependency";
+import { Politics } from "@/model/political/politics";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
@@ -109,6 +110,7 @@ export type EconomicLedgerData = {
   cycle: number;
   months: number;
   autoShocks: boolean;
+  allowSecessions: boolean;
   worldGdp: number;
   avgGdpPerCapita: number;
   worldIndustrialSharePct: number;
@@ -230,7 +232,14 @@ export function buildEconomicLedgerData(): EconomicLedgerData {
           : t("Domestic Guilds")
         : "—";
     const fiscalCrisis = Boolean(state.economy?.fiscalCrisis);
-    const status = fiscalCrisis ? t("Crisis") : debt > 0 ? t("Indebted") : t("Solvent");
+    const polCrisis = state.politics?.activeCrisis;
+    const status = fiscalCrisis
+      ? t("Crisis")
+      : polCrisis
+        ? t("Political Crisis")
+        : debt > 0
+          ? t("Indebted")
+          : t("Solvent");
 
     statesList.push({
       stateId: state.i,
@@ -418,6 +427,7 @@ export function buildEconomicLedgerData(): EconomicLedgerData {
     cycle,
     months,
     autoShocks,
+    allowSecessions: Politics.isAllowSecessions?.() ?? true,
     worldGdp,
     avgGdpPerCapita: worldPop > 0 ? rn(worldGdp / worldPop, 3) : 0,
     worldIndustrialSharePct: worldGdp > 0 ? rn((worldMfg / worldGdp) * 100, 1) : 0,
@@ -790,8 +800,18 @@ const sortState: Record<"states" | "burgs" | "markets" | "spheres", { key: strin
 };
 
 function afterSimStep(res: SimulationStepResult): void {
-  const active = (["goods", "trade", "routes", "markets"] as const).filter(id => Layers.isOn(id));
-  if (active.length) Layers.draw(...active);
+  const econLayers = (["goods", "trade", "routes", "markets"] as const).filter(id => Layers.isOn(id));
+  const polLayers = res.secessions?.length
+    ? (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(id => Layers.isOn(id))
+    : [];
+  const toRedraw = [...econLayers, ...polLayers];
+  if (toRedraw.length) {
+    try {
+      Layers.draw(...toRedraw);
+    } catch {
+      // headless DOM tests omit full SVG canvas
+    }
+  }
   EconomicLenses.redraw();
   refreshEditors();
 
@@ -804,7 +824,9 @@ function afterSimStep(res: SimulationStepResult): void {
     res.defaults.length ? t("{{n}} default(s)", { n: res.defaults.length }) : "",
     res.restructurings?.length ? t("{{n}} restructured", { n: res.restructurings.length }) : "",
     res.repudiations?.length ? t("{{n}} debt repudiated", { n: res.repudiations.length }) : "",
-    res.unlockedDeposits ? t("{{n}} deposit(s) unlocked", { n: res.unlockedDeposits }) : ""
+    res.unlockedDeposits ? t("{{n}} deposit(s) unlocked", { n: res.unlockedDeposits }) : "",
+    res.politicalCrises?.length ? t("{{n}} political crisis", { n: res.politicalCrises.length }) : "",
+    res.secessions?.length ? t("{{n}} breakaway secession", { n: res.secessions.length }) : ""
   ]
     .filter(Boolean)
     .join(" · ");
@@ -983,6 +1005,10 @@ function bindEvents(): void {
       EconomySimulation.setAutoShocks((target as HTMLInputElement).checked);
       return;
     }
+    if (target.id === "elAllowSecessions") {
+      Politics.setAllowSecessions((target as HTMLInputElement).checked);
+      return;
+    }
     if (target.id === "elShockType") {
       populateShockTargets();
     }
@@ -1102,6 +1128,7 @@ function render(): void {
       <b>${t("Cycle")} #${data.cycle}</b>
       <span class="el-badge accent">${t("{{y}}y {{m}}m", { y: years, m: remMonths })}</span>
       <label class="el-toggle"><input id="elAutoShocks" type="checkbox" class="native" ${data.autoShocks ? "checked" : ""}/><span>${t("Auto-roll Shocks")}</span></label>
+      <label class="el-toggle" data-tip="${t("Allow provincial separatism at 100% to spawn independent breakaway states")}"><input id="elAllowSecessions" type="checkbox" class="native" ${data.allowSecessions ? "checked" : ""}/><span>${t("Allow Secessions")}</span></label>
       <input id="elSearchInput" class="el-search" type="search" value="${escapeHtml(searchTerm)}" placeholder="${t("Filter states, burgs, powers...")}"/>
     </div>
     <div class="el-group">

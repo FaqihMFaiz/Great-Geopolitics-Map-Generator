@@ -1,6 +1,7 @@
 import { sum } from "d3";
 import { getTotalSubsidyShare } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
+import { getDiplomaticTradeDiscount, getPoliticalTaxEfficiency } from "@/model/political/political-modifiers";
 import type { Deal } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
 import { Corruption } from "./corruption";
@@ -26,17 +27,15 @@ class TaxesModule {
     for (const state of states) {
       if (!state.i || state.removed) continue;
       const { budget, adjustments, subsidies } = state.economy;
-      const collected = rn(
+      const rawTaxes =
         (salesTax[state.i] || 0) +
-          (exportDuties?.[state.i] || 0) +
-          (tariffs[state.i] || 0) +
-          (landTax[state.i] || 0) +
-          (transitTolls[state.i] || 0) +
-          (pollTax[state.i] || 0) +
-          (marketFees[state.i] || 0) +
-          sum(adjustments, line => line.value),
-        2
-      );
+        (exportDuties?.[state.i] || 0) +
+        (tariffs[state.i] || 0) +
+        (landTax[state.i] || 0) +
+        (transitTolls[state.i] || 0) +
+        (pollTax[state.i] || 0) +
+        (marketFees[state.i] || 0);
+      const collected = rn(rawTaxes * getPoliticalTaxEfficiency(state) + sum(adjustments, line => line.value), 2);
       const expenses = sum(EXPENSES.map(expense => budget[expense]));
       const corruption = Corruption.ofState(state, collected);
       const pocketed = rn((Math.max(0, collected) * expenses * corruption) / 10000, 2); // officials' cut of each expense
@@ -203,6 +202,10 @@ class TaxesModule {
       if (union) rate = Math.max(rate, union.externalTariff);
     }
     if (pact === "preferential") rate = rn(rate * 0.5, 4);
+    if (rate > 0) {
+      const polDiscount = getDiplomaticTradeDiscount(importerStateId, exporterStateId);
+      if (polDiscount > 0) rate = rn(rate * (1 - polDiscount), 4);
+    }
     return rate;
   }
 

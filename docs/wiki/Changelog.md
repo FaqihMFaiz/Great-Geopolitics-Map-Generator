@@ -1,3 +1,12 @@
+**[0.3.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.3.2) - 2026-12-03**:
+
+![Cultural Integration Policy & Provincial Unrest](../images/v0.3.2-cultural-policy-and-provincial-unrest.jpg)
+
+- Cultural Integration Policy & Provincial Unrest / Separatism: added `Pluralist Tolerance`, `Kin-Preference` (`Cultures.getKinship` clades), and `Cultural Assimilation` (with slow cell culture conversion), plus a sortable per-province `0–100` Unrest & Separatism table in **State Information** (`Politics` tab) featuring map zoom links, `Core` / `Autonomous` charter toggles, and `Suppress` actions
+- Multi-Cycle Political Crises & Opt-In Breakaway Secessions: added `Bread Riots & Jacquerie`, `Burgher & Guild Uprising`, `Military Coup`, and `Constitutional Revolution` with `Concede & Stabilize`, alongside an opt-in `Allow Secessions` toggle (in Global Economic Ledger & Simulation Overview) founding breakaway states via `States.found()` with live map redraws at `100%` separatism
+- Economy–Politics–States Integration: wired `taxEfficiency` into `Taxes.collect()`, `courtCostMultiplier` into `StateOrders.getProvision()`, `activeCrisis.outputPenalty` into rural/urban `Output` & `Production`, breakaway fiscal/reserve initialization, `States.setForm()` → constitution sync, political borrowing-rate spreads & Economic Ledger `"Political Crisis"` status, Estate & crisis warnings in `StateBudgetEditor` Policy Preview, and `25%` shared-dynasty / `10%` same-regime tariff & export-duty discounts
+- Reports & Verification: extended `Politics` **CSV** and Portrait **PDF** exports with Cultural Policy, Active Crisis, and Provincial Unrest tables, backed by `unrest.test.ts` and `integration.test.ts`
+
 **[0.3.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.3.1) - 2026-12-03**:
 
 ![Head of State, Shared Dynasties, Succession & 4-Slot Cabinet Ministers](../images/v0.3.1-rulers-dynasties-and-cabinet.jpg)

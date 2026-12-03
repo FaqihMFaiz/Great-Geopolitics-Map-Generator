@@ -15,8 +15,10 @@ import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Military } from "@/model/political/military-generator";
+import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
 import type { StateBudget, TariffRule } from "@/model/political/states-generator";
+import type { FiscalPoliticsPreview } from "@/types/politics";
 import { minmax, rn } from "@/utils/number-utils";
 
 export type PolicyDraft = {
@@ -57,6 +59,7 @@ export type PolicyProjection = {
     inflationPct: number;
     stabilityPct: number;
   };
+  politics?: FiscalPoliticsPreview;
 };
 
 function resolvePartnerTariffFactor(
@@ -218,11 +221,13 @@ export function projectStatePolicy(stateId: number, draft: PolicyDraft): PolicyP
   };
 
   if (sameDraft(state, draft)) {
+    const politics = Politics.previewFiscalImpact(stateId, draft) ?? undefined;
     return {
       hasChanges: false,
       baseline,
       projected: { ...baseline },
-      deltas: { treasury: 0, prosperityPct: 0, tradeBalance: 0, inflationPct: 0, stabilityPct: 0 }
+      deltas: { treasury: 0, prosperityPct: 0, tradeBalance: 0, inflationPct: 0, stabilityPct: 0 },
+      politics
     };
   }
 
@@ -456,6 +461,8 @@ export function projectStatePolicy(stateId: number, draft: PolicyDraft): PolicyP
     seigniorage: rn(projSeigniorage, 2)
   };
 
+  const politics = Politics.previewFiscalImpact(stateId, draft) ?? undefined;
+
   return {
     hasChanges: true,
     baseline,
@@ -466,6 +473,7 @@ export function projectStatePolicy(stateId: number, draft: PolicyDraft): PolicyP
       tradeBalance: rn(projected.tradeBalance - baseline.tradeBalance, 1),
       inflationPct: rn(deltaInflationPct, 1),
       stabilityPct: rn(projected.stabilityPct - baseline.stabilityPct, 1)
-    }
+    },
+    politics
   };
 }

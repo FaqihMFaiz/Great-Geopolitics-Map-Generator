@@ -629,6 +629,29 @@ function drawPolicyPreview(): void {
   const proj: PolicyProjection = projectStatePolicy(stateId, draft);
   const { baseline, projected, deltas } = proj;
 
+  const pol = proj.politics;
+  const polBadge = pol
+    ? formatDeltaBadge(
+        t("Legitimacy"),
+        pol.legitimacyDelta,
+        "",
+        t("Legitimacy: {{from}} → {{to}}", { from: pol.baselineLegitimacy, to: pol.projectedLegitimacy })
+      )
+    : "";
+  const movedEstates = (pol?.estateDeltas ?? []).filter(e => Math.abs(e.delta) >= 2);
+  const estateRow =
+    movedEstates.length || pol?.crisisWarning
+      ? `<div class="sbp-badges" style="margin-top:4px;font-size:11px;gap:6px">
+          ${movedEstates
+            .map(
+              e =>
+                `<span class="sbp-badge ${e.delta > 0 ? "pos" : "neg"}">${e.shortLabel} ${e.delta > 0 ? "+" : ""}${e.delta}</span>`
+            )
+            .join("")}
+          ${pol?.crisisWarning ? `<span class="sbp-badge neg">⚠ ${pol.crisisWarning}</span>` : ""}
+        </div>`
+      : "";
+
   host.innerHTML = /* html */ `
     <div class="sbp-head">
       <span data-tip="${t("Estimated immediate & next-cycle effects of unapplied budget, tax, tariff, or doctrine changes")}">${t("What-If Policy Preview")}${proj.hasChanges ? "" : ` <span class="muted">(${t("No changes")})</span>`}</span>
@@ -643,7 +666,9 @@ function drawPolicyPreview(): void {
       ${formatDeltaBadge(t("Trade Balance"), deltas.tradeBalance, "", t("Trade Balance: {{from}} → {{to}}", { from: formatPrice(baseline.tradeBalance), to: formatPrice(projected.tradeBalance) }))}
       ${formatDeltaBadge(t("Inflation"), deltas.inflationPct, "%", t("Projected Inflation: {{from}}% → {{to}}%", { from: rn(baseline.inflationPct, 1), to: rn(projected.inflationPct, 1) }), true)}
       ${formatDeltaBadge(t("Stability"), deltas.stabilityPct, "%", t("Projected Stability: {{from}}% → {{to}}%", { from: rn(baseline.stabilityPct, 1), to: rn(projected.stabilityPct, 1) }))}
+      ${polBadge}
     </div>
+    ${estateRow}
   `;
 }
 
@@ -667,6 +692,17 @@ function exportPolicyCsv(): void {
     ["Preview", "Trade Balance", proj.baseline.tradeBalance, proj.projected.tradeBalance, proj.deltas.tradeBalance],
     ["Preview", "Inflation %", proj.baseline.inflationPct, proj.projected.inflationPct, proj.deltas.inflationPct],
     ["Preview", "Stability %", proj.baseline.stabilityPct, proj.projected.stabilityPct, proj.deltas.stabilityPct],
+    ...(proj.politics
+      ? [
+          [
+            "Preview",
+            "Legitimacy",
+            proj.politics.baselineLegitimacy,
+            proj.politics.projectedLegitimacy,
+            proj.politics.legitimacyDelta
+          ]
+        ]
+      : []),
     [
       "Preview",
       "Tax Revenue Collected",
@@ -797,7 +833,17 @@ function exportPolicyPdf(): void {
             value: `${rn(proj.projected.stabilityPct, 1)}%`,
             note: `${t("Delta")}: ${fmtDelta(proj.deltas.stabilityPct, "%")}`,
             tone: proj.deltas.stabilityPct >= 0 ? "positive" : "negative"
-          }
+          },
+          ...(proj.politics
+            ? [
+                {
+                  label: t("Projected Legitimacy"),
+                  value: `${proj.politics.projectedLegitimacy}/100`,
+                  note: `${t("Delta")}: ${fmtDelta(proj.politics.legitimacyDelta)}`,
+                  tone: (proj.politics.legitimacyDelta >= 0 ? "positive" : "negative") as "positive" | "negative"
+                }
+              ]
+            : [])
         ]
       },
       {

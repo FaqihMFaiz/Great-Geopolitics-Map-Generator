@@ -3,12 +3,14 @@ import type {
   CabinetRoleId,
   Constitution,
   ConstitutionPillar,
+  CulturalPolicyId,
   EstateId,
   ExecutiveType,
   FranchiseType,
   JudiciaryType,
   LegislatureType,
   PartyId,
+  PoliticalCrisisType,
   PrivilegeId,
   RegimeFamily,
   RulerTraitId,
@@ -924,3 +926,98 @@ export function pickRulerTitle(constitution: Constitution, formName?: string): s
       return t("High Chieftain");
   }
 }
+
+export const CULTURAL_POLICY_IDS: readonly CulturalPolicyId[] = ["pluralist", "kin_preference", "assimilationist"];
+
+export const CULTURAL_POLICY_CATALOG: Record<
+  CulturalPolicyId,
+  {
+    id: CulturalPolicyId;
+    label: () => string;
+    description: () => string;
+    diversityPenaltyMult: number;
+    separatismGrowthMult: number;
+    clergyApprovalMod: number;
+    nobilityApprovalMod: number;
+    assimilates: boolean;
+  }
+> = {
+  pluralist: {
+    id: "pluralist",
+    label: () => t("Pluralist Tolerance"),
+    description: () => t("Protects local customs and minority faiths (-40% diversity unrest; dislikes zealous clergy)"),
+    diversityPenaltyMult: 0.6,
+    separatismGrowthMult: 0.75,
+    clergyApprovalMod: -6,
+    nobilityApprovalMod: -2,
+    assimilates: false
+  },
+  kin_preference: {
+    id: "kin_preference",
+    label: () => t("Kin-Preference"),
+    description: () => t("Favors sister subcultures from the same v0.1 clade while taxing non-kin outsiders"),
+    diversityPenaltyMult: 0.85,
+    separatismGrowthMult: 1,
+    clergyApprovalMod: 3,
+    nobilityApprovalMod: 3,
+    assimilates: false
+  },
+  assimilationist: {
+    id: "assimilationist",
+    label: () => t("Cultural Assimilation"),
+    description: () => t("Gradually converts minority cells toward state culture (+35% short-term separatism growth)"),
+    diversityPenaltyMult: 1.15,
+    separatismGrowthMult: 1.35,
+    clergyApprovalMod: 4,
+    nobilityApprovalMod: 2,
+    assimilates: true
+  }
+};
+
+export function pickDefaultCulturalPolicy(constitution: Constitution): CulturalPolicyId {
+  if (
+    constitution.executive === "elected_president" ||
+    constitution.executive === "collective_council" ||
+    constitution.structure === "federal" ||
+    constitution.structure === "confederation"
+  ) {
+    return "pluralist";
+  }
+  if (
+    constitution.executive === "supreme_cleric" ||
+    (constitution.structure === "unitary" && constitution.legislature === "none")
+  ) {
+    return "assimilationist";
+  }
+  return "kin_preference";
+}
+
+export const POLITICAL_CRISIS_CATALOG: Record<
+  PoliticalCrisisType,
+  {
+    type: PoliticalCrisisType;
+    label: () => string;
+    description: () => string;
+  }
+> = {
+  bread_riots: {
+    type: "bread_riots",
+    label: () => t("Bread Riots / Jacquerie"),
+    description: () => t("Food scarcity and heavy peasant taxes spark rural and urban unrest")
+  },
+  guild_uprising: {
+    type: "guild_uprising",
+    label: () => t("Burgher & Guild Uprising"),
+    description: () => t("Disaffected townsfolk demand parliamentary checks against autocratic taxation")
+  },
+  military_coup: {
+    type: "military_coup",
+    label: () => t("Military Coup"),
+    description: () => t("Disloyal officers seize executive power amid low legitimacy or default")
+  },
+  constitutional_revolution: {
+    type: "constitutional_revolution",
+    label: () => t("Constitutional Revolution"),
+    description: () => t("Broad civic uprising forces an elected Parliament and property franchise")
+  }
+};

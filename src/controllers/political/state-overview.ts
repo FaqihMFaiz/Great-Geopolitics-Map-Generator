@@ -44,11 +44,13 @@ import {
 } from "@/model/units";
 import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
+import { Layers } from "@/renderers/layers";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
 import type {
   CabinetRoleId,
   Constitution,
   ConstitutionPillar,
+  CulturalPolicyId,
   EstateId,
   PoliticalEditMode,
   PrivilegeId,
@@ -595,6 +597,13 @@ function onChange(event: Event): void {
     Politics.setSuccessionLaw(lastDossier.stateId, law);
     refreshEditors();
     tip(t("Updated succession law"), false, "success");
+    return;
+  }
+  if (target.hasAttribute("data-politics-cultural-policy")) {
+    const policy = (target as HTMLSelectElement).value as CulturalPolicyId;
+    Politics.setCulturalPolicy(lastDossier.stateId, policy);
+    refreshEditors();
+    tip(t("Updated cultural integration policy"), false, "success");
   }
 }
 
@@ -684,6 +693,23 @@ function onClick(event: MouseEvent): void {
     );
   if (action === "openMilitaryOverview") return void Controllers.MilitaryOverview.open();
   if (action === "openStabilityOverview") return void Controllers.StabilityOverview.open(stateId);
+  if (action === "toggleProvinceAutonomy" && id) {
+    Politics.toggleProvinceAutonomy(stateId, id);
+    refreshEditors();
+    return;
+  }
+  if (action === "suppressUnrest" && id) {
+    Politics.suppressUnrest(stateId, id);
+    refreshEditors();
+    tip(t("Suppressed provincial unrest (-25% separatism)"), false, "success");
+    return;
+  }
+  if (action === "resolvePoliticalCrisis") {
+    Politics.resolveCrisis(stateId);
+    refreshEditors();
+    tip(t("Concessions ended the active crisis"), false, "success");
+    return;
+  }
   if (action === "switchPoliticsTab") {
     activeTab = "politics";
     refresh();
@@ -725,9 +751,23 @@ function onClick(event: MouseEvent): void {
   if (action === "openEconomySimulation") return void Controllers.EconomySimulation.open(stateId);
   if (action === "simulateMonth") {
     const res = EconomySimulation.simulateMonth();
+    if (res.secessions?.length) {
+      const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(l =>
+        Layers.isOn(l)
+      );
+      if (polLayers.length) {
+        try {
+          Layers.draw(...polLayers);
+        } catch {
+          // headless guard
+        }
+      }
+    }
     refreshEditors();
     tip(
-      t("Simulated 1 month") + (res.spawnedShocks.length ? ` · ${res.spawnedShocks[0].label}` : ""),
+      t("Simulated 1 month") +
+        (res.spawnedShocks.length ? ` · ${res.spawnedShocks[0].label}` : "") +
+        (res.secessions?.length ? ` · ${res.secessions.length} ${t("secession")}` : ""),
       false,
       "success",
       2500
@@ -736,9 +776,23 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "simulateYear") {
     const res = EconomySimulation.simulateYear();
+    if (res.secessions?.length) {
+      const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(l =>
+        Layers.isOn(l)
+      );
+      if (polLayers.length) {
+        try {
+          Layers.draw(...polLayers);
+        } catch {
+          // headless guard
+        }
+      }
+    }
     refreshEditors();
     tip(
-      t("Simulated 1 year") + (res.spawnedShocks.length ? ` · ${res.spawnedShocks.length} ${t("shock(s)")}` : ""),
+      t("Simulated 1 year") +
+        (res.spawnedShocks.length ? ` · ${res.spawnedShocks.length} ${t("shock(s)")}` : "") +
+        (res.secessions?.length ? ` · ${res.secessions.length} ${t("secession(s)")}` : ""),
       false,
       "success",
       2500

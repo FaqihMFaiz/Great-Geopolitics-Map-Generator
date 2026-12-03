@@ -1478,12 +1478,17 @@ class StatesModule {
   setForm(stateId: number, formName: string, form?: string): void {
     const state = this.living(stateId);
     if (typeof formName !== "string") throw new Error("The form name must be text");
+    const prevForm = state.form;
+    const prevFormName = state.formName;
     const name = formName.trim();
     const government = form === undefined ? getStateForm(name) : requireOneOf(form, FORMS, "The form");
     if (name) state.formName = name;
     else delete state.formName;
     if (government) state.form = government;
     state.fullName = this.getFullName(state);
+    if (state.form !== prevForm || state.formName !== prevFormName) {
+      Politics.syncFromStateForm(state);
+    }
   }
 
   /** Set a state's dominant culture */
@@ -1567,7 +1572,7 @@ class StatesModule {
   }
 
   /** A new state around a capital burg, taking the given cells from their state and provinces. Returns its id */
-  found(name: string, capitalId: number, coa: Emblem, stateCells: number[]): number {
+  found(name: string, capitalId: number, coa: Emblem, stateCells: number[], cultureId?: number): number {
     const { cells, states, burgs } = pack;
     const i = states.length;
     const capital = burgs[capitalId];
@@ -1617,7 +1622,7 @@ class StatesModule {
       capital: capitalId,
       type: "Generic",
       center: capital.cell,
-      culture: capital.culture ?? cells.culture[capital.cell],
+      culture: cultureId ?? capital.culture ?? cells.culture[capital.cell],
       military: [],
       alert: 1,
       coa,

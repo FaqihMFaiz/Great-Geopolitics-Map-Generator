@@ -1,3 +1,4 @@
+import { getDiplomaticTradeDiscount } from "@/model/political/political-modifiers";
 import type { State } from "@/model/political/states-generator";
 import { getRandomColor } from "@/utils/color-utils";
 import { t } from "@/utils/i18n";
@@ -233,8 +234,12 @@ class TradeDiplomacyModule {
     if (this.sameCustomsUnion(exporterStateId, importerStateId)) return 0;
     const pact = this.getTradePact(exporterStateId, importerStateId);
     if (pact === "freeTrade") return 0;
-    if (pact === "preferential") return rn(baseRate * 0.5, 4);
-    return baseRate;
+    let rate = pact === "preferential" ? rn(baseRate * 0.5, 4) : baseRate;
+    if (rate > 0) {
+      const polDiscount = getDiplomaticTradeDiscount(exporterStateId, importerStateId);
+      if (polDiscount > 0) rate = rn(rate * (1 - polDiscount), 4);
+    }
+    return rate;
   }
 
   prune(removedStates: Iterable<number>): void {
@@ -335,6 +340,13 @@ class TradeDiplomacyModule {
         const rel = a.diplomacy?.[b.i];
         if (rel === "Ally" && (a.i + b.i) % 2 === 0) {
           this.setTradePact(a.i, b.i, "freeTrade");
+        } else if (
+          rel !== "Enemy" &&
+          rel !== "Rival" &&
+          a.politics?.ruler?.dynasty &&
+          a.politics.ruler.dynasty === b.politics?.ruler?.dynasty
+        ) {
+          this.setTradePact(a.i, b.i, "preferential");
         } else if (rel === "Friendly" && a.neighbors?.includes(b.i) && (a.i + b.i) % 3 === 0) {
           this.setTradePact(a.i, b.i, "preferential");
         } else if (rel === "Rival" && (a.i + b.i) % 2 === 0) {

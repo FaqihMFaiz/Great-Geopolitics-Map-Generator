@@ -2561,6 +2561,22 @@ function exportPoliticsCsv(d: StateDossier): void {
     ],
     ["Leadership", "Ruler Traits", traitsText, snap.ruler.inRegency ? "Regency Council Active" : "Direct Rule"],
     ["Leadership", "Succession Law", snap.successionLabel, heirOrElection],
+    [
+      "Governance",
+      "Cultural Policy",
+      snap.culturalPolicyLabel,
+      `${snap.provinceUnrest.length} provinces · Avg Unrest ${snap.avgUnrest}`
+    ],
+    ...(snap.activeCrisis
+      ? [
+          [
+            "Crisis",
+            snap.activeCrisis.label,
+            `${snap.activeCrisis.monthsRemaining}m`,
+            `-${snap.activeCrisis.legitimacyDrag} Legitimacy`
+          ]
+        ]
+      : []),
     ...snap.cabinet.map(m => [
       "Cabinet",
       CABINET_ROLE_CATALOG[m.role]?.label() || m.role,
@@ -2594,6 +2610,12 @@ function exportPoliticsCsv(d: StateDossier): void {
       p.label,
       `${p.seats} / 100`,
       p.inCoalition ? "Coalition" : "Opposition"
+    ]),
+    ...snap.provinceUnrest.map(p => [
+      "Province Unrest",
+      p.name,
+      `${p.unrest}/100 (${p.separatism}% sep)`,
+      `${p.autonomous ? "Autonomous" : "Core"} | ${p.majorityCultureName} | ${p.drivers.join("; ") || "Calm"}`
     ])
   ];
   Csv.download(`State ${d.state.name} Politics`, ["Section", "Item", "Value", "Notes"], rows);
@@ -2768,6 +2790,33 @@ function exportPoliticsPdf(d: StateDossier): void {
         p.label,
         `${p.seats} / 100`,
         p.inCoalition ? t("Ruling Coalition") : t("Opposition")
+      ])
+    });
+  }
+
+  if (snap.provinceUnrest.length) {
+    blocks.push({
+      type: "section",
+      title: t("Cultural Policy & Provincial Unrest"),
+      subtitle: `${snap.culturalPolicyLabel} · ${t("Avg Unrest")} ${snap.avgUnrest}/100`
+    });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Province"), weight: 1.7 },
+        { label: t("Culture"), weight: 1.4 },
+        { label: t("Status"), weight: 1 },
+        { label: t("Unrest"), weight: 0.9, align: "right" },
+        { label: t("Separatism"), weight: 1, align: "right" },
+        { label: t("Drivers"), weight: 2.2 }
+      ],
+      rows: snap.provinceUnrest.map(p => [
+        p.name,
+        p.majorityCultureName,
+        p.isCapitalProvince ? t("Capital Core") : p.autonomous ? t("Autonomous") : t("Core"),
+        `${p.unrest}/100`,
+        `${p.separatism}%`,
+        p.drivers.join("; ") || t("Calm")
       ])
     });
   }

@@ -83,6 +83,7 @@ class StabilityModule {
     const strata = accounts.strata;
     const politics = state.politics ? Politics.analyze(stateId) : null;
     const remotenessMultiplier = politics?.admin.remotenessMultiplier ?? 1;
+    const diversityMult = politics?.diversityUnrestMult ?? 1;
     const shared = {
       base: BASE,
       court: COURT * StateOrders.getProvision(state, "court"),
@@ -107,7 +108,7 @@ class StabilityModule {
         ...shared,
         prosperity: PROSPERITY * Math.min(1, prosperity / PROSPERITY_TOP),
         remoteness: -REMOTENESS * province.remoteness * remotenessMultiplier,
-        diversity: -DIVERSITY * province.diversity,
+        diversity: -DIVERSITY * province.diversity * diversityMult,
         corruption: -CORRUPTION * Math.min(1, corruption / CORRUPTION_TOP)
       };
       const stability = minmax(
