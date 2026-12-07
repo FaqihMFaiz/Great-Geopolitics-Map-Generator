@@ -31,6 +31,7 @@ import { Religions } from "@/model/society/religions-generator";
 import { Journeys } from "@/model/story/journeys/journeys-generator";
 import { Markers } from "@/model/story/markers-generator";
 import type { GridGraph } from "@/types/grid-graph";
+import { t } from "@/utils/i18n";
 
 // Canonical generation sequence, as a declared pipeline instead of a hand-written call list. See docs/architecture/generation-pipeline.md.
 
@@ -81,7 +82,75 @@ const generationPipelineSteps = [
   { id: "legends", run: () => Legends.initiate() }
 ] as const satisfies PipelineStep<string, GenerationContext>[];
 
-type GenerationPipelineStepId = (typeof generationPipelineSteps)[number]["id"];
+export type GenerationPipelineStepId = (typeof generationPipelineSteps)[number]["id"];
+
+export function getGenerationStepLabel(id: GenerationPipelineStepId): string {
+  switch (id) {
+    case "grid":
+      return t("Generating Voronoi grid");
+    case "heightmap":
+      return t("Generating heightmap");
+    case "markupGrid":
+    case "depressionLakes":
+    case "nearSeaLakes":
+    case "mapSize":
+      return t("Shaping coastlines & basins");
+    case "temperatures":
+    case "precipitation":
+      return t("Simulating climate & winds");
+    case "clearPack":
+    case "clearGraphOverride":
+    case "regraph":
+    case "markupPack":
+    case "defaultRuler":
+      return t("Refining packed map graph");
+    case "rivers":
+    case "riversSpecify":
+      return t("Carving rivers & watersheds");
+    case "biomes":
+    case "featureGroups":
+    case "ice":
+    case "featureNames":
+      return t("Generating biomes & features");
+    case "goods":
+      return t("Placing natural resources & goods");
+    case "rankCells":
+      return t("Calculating terrain habitability");
+    case "cultures":
+    case "culturesExpand":
+    case "subcultures":
+    case "hybridCultures":
+      return t("Generating cultures");
+    case "burgs":
+    case "burgsSpecify":
+      return t("Founding burgs & settlements");
+    case "states":
+    case "stateStatistics":
+    case "stateForms":
+      return t("Generating states & politics");
+    case "routes":
+      return t("Charting roads & sea routes");
+    case "development":
+      return t("Calculating population & development");
+    case "religions":
+      return t("Generating religions");
+    case "provinces":
+    case "provincePoles":
+      return t("Dividing realms into provinces");
+    case "markets":
+    case "production":
+    case "taxes":
+      return t("Simulating markets, production & taxes");
+    case "military":
+      return t("Raising military regiments");
+    case "markers":
+    case "zones":
+    case "addedLabels":
+    case "journeys":
+    case "legends":
+      return t("Adding landmarks, zones & legends");
+  }
+}
 
 type GenerationContext = {
   graph?: GridGraph; // pre-created grid to use instead of generating one

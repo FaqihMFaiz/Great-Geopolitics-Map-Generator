@@ -59,36 +59,43 @@ vi.mock("@/model/economy/markets-generator", () => ({
     getState: () => 1
   }
 }));
-vi.mock("@/model/economy/simulation", () => ({
-  EconomySimulation: {
-    getClock: () => ({ cycle: simState.cycle, months: simState.months }),
-    isAutoShocks: () => simState.autoShocks,
-    setAutoShocks: (on: boolean) => simState.setAutoShocks(on),
-    simulateMonth: () => simState.simulateMonth(),
-    simulateYear: () => ({ cyclesRun: 4, monthsAdvanced: 12, spawnedShocks: [], defaults: [] }),
-    simulateFiveYears: () => ({ cyclesRun: 10, monthsAdvanced: 60, spawnedShocks: [], defaults: [] }),
-    resetHistory: vi.fn(),
-    computeBorrowingRate: () => 0.1,
-    getBankingHubs: () => [
-      {
-        stateId: 1,
-        stateName: "Shanyang Empire",
-        color: "#6a7bd8",
-        score: 76.3,
-        bankingLiquidity: 3442.73,
-        interestEarned: 12.4
-      },
-      {
-        stateId: 2,
-        stateName: "Emirate of Alhasam",
-        color: "#52a2cf",
-        score: 70.2,
-        bankingLiquidity: 1516.88,
-        interestEarned: 0
-      }
-    ]
-  }
-}));
+vi.mock("@/model/economy/simulation", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/model/economy/simulation")>();
+  return {
+    ...actual,
+    EconomySimulation: {
+      getClock: () => ({ cycle: simState.cycle, months: simState.months }),
+      isAutoShocks: () => simState.autoShocks,
+      setAutoShocks: (on: boolean) => simState.setAutoShocks(on),
+      simulateMonth: () => simState.simulateMonth(),
+      simulateMonthAsync: async () => simState.simulateMonth(),
+      simulateYear: () => ({ cyclesRun: 4, monthsAdvanced: 12, spawnedShocks: [], defaults: [] }),
+      simulateYearAsync: async () => ({ cyclesRun: 4, monthsAdvanced: 12, spawnedShocks: [], defaults: [] }),
+      simulateFiveYears: () => ({ cyclesRun: 10, monthsAdvanced: 60, spawnedShocks: [], defaults: [] }),
+      simulateFiveYearsAsync: async () => ({ cyclesRun: 10, monthsAdvanced: 60, spawnedShocks: [], defaults: [] }),
+      resetHistory: vi.fn(),
+      computeBorrowingRate: () => 0.1,
+      getBankingHubs: () => [
+        {
+          stateId: 1,
+          stateName: "Shanyang Empire",
+          color: "#6a7bd8",
+          score: 76.3,
+          bankingLiquidity: 3442.73,
+          interestEarned: 12.4
+        },
+        {
+          stateId: 2,
+          stateName: "Emirate of Alhasam",
+          color: "#52a2cf",
+          score: 70.2,
+          bankingLiquidity: 1516.88,
+          interestEarned: 0
+        }
+      ]
+    }
+  };
+});
 vi.mock("@/model/economy/economic-shocks", () => ({
   ECONOMIC_SHOCK_TYPES: [
     "harvestBlight",
@@ -240,7 +247,7 @@ describe("EconomySimulationOverview", () => {
     expect(tableWrap?.querySelectorAll("tbody tr").length).toBe(2);
   });
 
-  it("keeps bar/tabs fixed while switching tabs and running monthly simulation", () => {
+  it("keeps bar/tabs fixed while switching tabs and running monthly simulation", async () => {
     vi.spyOn(Dialog, "open").mockImplementation(() => {});
     EconomySimulationOverview.open();
 
@@ -259,7 +266,9 @@ describe("EconomySimulationOverview", () => {
     expect(body.querySelectorAll("svg.es-spark").length).toBe(4);
 
     bar.querySelector<HTMLElement>('[data-es-action="simMonth"]')!.click();
-    expect(simState.simulateMonth).toHaveBeenCalledTimes(1);
-    expect(bar.textContent).toContain("#1");
+    await vi.waitFor(() => {
+      expect(simState.simulateMonth).toHaveBeenCalledTimes(1);
+      expect(bar.textContent).toContain("#1");
+    });
   });
 });

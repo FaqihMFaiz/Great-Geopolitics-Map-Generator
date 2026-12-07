@@ -7,6 +7,7 @@ import { Options } from "@/model/options/options-model";
 import type { FactionLensMode, LegitimacyGranularity } from "@/model/political/political-lenses-data";
 import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
+import { DiplomaticLenses, type DiplomaticLensId } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses, type EconomicLensId } from "@/renderers/overlays/economic-lenses";
 import { PoliticalLenses, type PoliticalLensId } from "@/renderers/overlays/political-lenses";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
@@ -74,6 +75,11 @@ const TEMPLATE = /* html */ `
     <div style="font-size: 0.92em; font-weight: 600; opacity: 0.85;">${t("Political Lenses")}</div>
     <div id="politicalLensesGrid" class="layers-econ-lenses"></div>
     <div id="politicalLensesSub" class="layers-econ-sub" style="display: none;"></div>
+  </div>
+  <div id="diplomaticLensesSection" style="margin: 0.35em 0 0.4em;">
+    <div style="font-size: 0.92em; font-weight: 600; opacity: 0.85;">${t("Diplomatic Lenses")}</div>
+    <div id="diplomaticLensesGrid" class="layers-econ-lenses"></div>
+    <div id="diplomaticLensesSub" class="layers-econ-sub" style="display: none;"></div>
   </div>
   <div class="tip">${t("Click to toggle the layer")}. ${t("Ctrl + click to edit layer style")}</div>
   <div id="viewMode" data-tip="${t("Set view mode")}">
@@ -201,6 +207,32 @@ function render(): void {
     polSubRow.style.display = "none";
     polSubRow.innerHTML = "";
   }
+
+  const dipLenses: { id: DiplomaticLensId; label: string; tip: string }[] = [
+    { id: "blocs", label: t("Power Blocs"), tip: t("Multilateral coalitions and Power Bloc spheres") },
+    { id: "infamy", label: t("GP & Infamy"), tip: t("Great Power rankings and aggressive expansion threat") },
+    { id: "wars", label: t("Active Wars"), tip: t("Belligerents, occupied provinces, war fronts, and crises") },
+    { id: "opinion", label: t("Opinion"), tip: t("Bilateral opinion (-100 to +100) toward a selected focus realm") }
+  ];
+  ensureEl("diplomaticLensesGrid").innerHTML = dipLenses
+    .map(
+      ({ id, label, tip }) =>
+        `<button type="button" data-dip-lens="${id}" data-tip="${tip}" class="${DiplomaticLenses.isOn(id) ? "" : "buttonoff"}">${label}</button>`
+    )
+    .join("");
+
+  const dipSubRow = ensureEl("diplomaticLensesSub");
+  if (DiplomaticLenses.isOn("opinion")) {
+    const focusId = DiplomaticLenses.getFocusStateId();
+    const states = (pack?.states ?? []).filter(s => s?.i && !s.removed && s.form !== "Anarchy");
+    dipSubRow.style.display = "flex";
+    dipSubRow.innerHTML = `<select data-dip-focus style="width:100%">${states
+      .map(s => `<option value="${s.i}"${s.i === focusId ? " selected" : ""}>${s.fullName || s.name}</option>`)
+      .join("")}</select>`;
+  } else {
+    dipSubRow.style.display = "none";
+    dipSubRow.innerHTML = "";
+  }
 }
 
 ensureEl("economicLensesSection").addEventListener("click", event => {
@@ -217,6 +249,16 @@ ensureEl("politicalLensesSection").addEventListener("click", event => {
   if (btn.dataset.polLens) PoliticalLenses.toggle(btn.dataset.polLens as PoliticalLensId);
   else if (btn.dataset.polGran) PoliticalLenses.setLegitimacyGranularity(btn.dataset.polGran as LegitimacyGranularity);
   else if (btn.dataset.polFaction) PoliticalLenses.setFactionMode(btn.dataset.polFaction as FactionLensMode);
+});
+
+ensureEl("diplomaticLensesSection").addEventListener("click", event => {
+  const btn = (event.target as HTMLElement | null)?.closest<HTMLElement>("button");
+  if (btn?.dataset.dipLens) DiplomaticLenses.toggle(btn.dataset.dipLens as DiplomaticLensId);
+});
+
+ensureEl("diplomaticLensesSection").addEventListener("change", event => {
+  const sel = event.target as HTMLSelectElement | null;
+  if (sel?.hasAttribute("data-dip-focus")) DiplomaticLenses.setFocusStateId(Number(sel.value) || 0);
 });
 
 ensureEl("culturesCladeMode").addEventListener("click", () => {
@@ -240,6 +282,7 @@ ensureEl("layersOrderButton").addEventListener("click", () => void Controllers.L
 Layers.subscribe(render);
 EconomicLenses.subscribe(render);
 PoliticalLenses.subscribe(render);
+DiplomaticLenses.subscribe(render);
 Layers.subscribe(() => ViewportLayers.renderNow());
 
 // the 3d view renders the map as a texture: refresh it on any layer change, once the batch has settled

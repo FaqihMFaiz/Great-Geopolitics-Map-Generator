@@ -432,6 +432,10 @@ describe("StateOverview", () => {
 
     const dialog = document.getElementById("stateOverview");
     expect(dialog).not.toBeNull();
+    const styleText = document.getElementById("stateOverviewStyle")?.textContent || "";
+    expect(styleText).toContain("#stateOverview > div { width: 100%; max-width: 100%; min-width: 0; }");
+    expect(styleText).toContain("#stateOverview .so-body { flex: 1 1 auto; min-height: 0; max-height: none;");
+    expect(styleText).toContain("#stateOverview .so-body > * { flex-shrink: 0; }");
     expect(document.getElementById("stateOverviewBody")).not.toBeNull();
     expect(document.getElementById("stateOverviewCoa")).not.toBeNull();
 
@@ -1204,18 +1208,46 @@ describe("StateOverview", () => {
 
     body.querySelector<HTMLElement>('[data-action="declareWar"]')!.click();
     expect(body.textContent).toContain("Active Wars & Peace Negotiation");
+    expect(body.textContent).toContain("units");
+    expect(body.textContent).toContain("personnel");
     expect(pack.states[0].worldDiplomacy?.wars).toHaveLength(1);
+    const activeWar = pack.states[0].worldDiplomacy!.wars[0];
+    activeWar.attackerCasualties = 1200;
+    activeWar.attackerPersonnelCasualties = 2600;
+    activeWar.attackerUnitCasualties = { Infantry: 1000, Artillery: 200 };
 
     pdfDownloadMock.mockClear();
     document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
     expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Active Wars");
+    expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("personnel");
 
     body.querySelector<HTMLElement>('[data-action="signPeace"]')!.click();
     expect(pack.states[0].worldDiplomacy?.wars).toHaveLength(0);
+    expect(body.textContent).toContain("War & Conquest History");
+    expect(body.textContent).toContain("1.2K units / 2.6K personnel");
+    expect(body.querySelectorAll(".so-dip-scroll-list").length).toBeGreaterThanOrEqual(2);
 
     body.querySelector<HTMLElement>('[data-action="sparkCrisis"]')!.click();
     expect(body.textContent).toContain("Great Power Crises & Congresses");
     body.querySelector<HTMLElement>('[data-action="resolveCrisis"][data-outcome="yield_demand"]')!.click();
     expect(pack.states[0].worldDiplomacy?.crises).toHaveLength(0);
+    expect(body.textContent).toContain("Great Power Congress & Crisis History");
+
+    csvDownloadMock.mockClear();
+    pdfDownloadMock.mockClear();
+    document.querySelector<HTMLElement>('[data-action="exportTabCsv"]')!.click();
+    const csvRowsJson = JSON.stringify(csvDownloadMock.mock.calls[0]?.[2]);
+    expect(csvRowsJson).toContain("War & Conquest History");
+    expect(csvRowsJson).toContain("Casualties (Units)");
+    expect(csvRowsJson).toContain("Casualties (Personnel)");
+    expect(csvRowsJson).toContain("2600");
+    expect(csvRowsJson).toContain("Great Power Congress & Crisis History");
+
+    document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
+    const pdfDocJson = JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1]);
+    expect(pdfDocJson).toContain("War & Conquest History");
+    expect(pdfDocJson).toContain("1.2K units / 2.6K personnel");
+    expect(pdfDocJson).toContain("Great Power Congress & Crisis History");
+    expect(pdfDocJson).toContain("Diplomatic Chronicle");
   });
 });

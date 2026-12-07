@@ -4,6 +4,22 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.4.3] — 2026-12-07 (Diplomatic Map Lenses, Global Diplomacy Ledger, Unified Relations, Progress UI & Simulation Optimization)
+
+![Diplomatic Map Lens — Active Wars, Occupied Provinces & Front Arcs](docs/images/v0.4.3-diplomatic-wars-lens.jpg)
+
+### Added
+- **4 Toggleable Diplomatic Map Lenses (`DiplomaticLenses`):** Added **Power Blocs & Spheres** (bloc membership choropleth, overlord/subject status, cohesion), **Great Powers, Infamy & Coalitions** (`0–100` infamy/coalition heatmap), **Active Wars & Fronts** (attacker/defender/occupied province fills + curved war-front arcs), and **Bilateral Opinion** (interactive focus-state selector) across the Floating Map HUD, `Layers` tab, interactive legend, hover tooltips, mutual choropleth exclusion, and `#diplomaticLensFill`/`#diplomaticLensFlows` stripping on `.map` saves.
+- **Global Diplomacy Ledger & Recorded Conflict History (`DiplomacyLedger`, `Diplomacy`):** Added a 6-tab world diplomacy command center (**Great Powers**, **Power Blocs & Treaties**, **Subjects & Liberty**, **Wars & Conquests**, **Crises & Congresses**, **Chronicle & Trends**) with full **CSV** & Landscape **PDF Report** exports across all tabs/ledgers, persistent `warHistory` and `crisisHistory` records in both Global Diplomacy Ledger and State Overview, and **units + crewed personnel** war casualties (including naval clashes and per-unit casualty breakdowns in tooltips and exports).
+- **Stage-by-Stage Map Generation & Simulation Progress UIs:** Replaced the static spinner on `#loading` with a live stage label, progress bar, and step checklist across all map sizes (`updateLoadingProgress()`, `Pipeline.run(..., onStep)`), and added `#simProgressOverlay` (`runSimulationWithProgress()`) streaming live simulation cycles and phases (`EconomySimulation.stepAsync()`) across Global Economic Ledger, Simulation Overview, Global Political Ledger, and Global Diplomacy Ledger.
+
+### Improved
+- **Unified Diplomacy Relations (`Diplomacy`, `DiplomacyEditor`, `StateOverview`):** Fixed `"Suzerain"` / `"Vassal"` matrix directionality for multi-subject overlordship, added smart generated-form/dynasty `SubjectTier` & `"Ally"` → alliance treaty backfilling inside slot caps, auto-joined loyal subjects to overlord `Hegemonic Sphere` blocs with rebellious-subject cohesion drag, enforced relation-tier & subject gating across treaties/blocs/wars (`Unknown`, `Rival`, `Suspicion`, `Friendly`, `Ally`), and added **Establish Contact**, automatic neighbor/trade contact discovery, opinion-driven stance drift (`advanceCycle()`), and `DiplomacyEditor` → `worldDiplomacy` sync.
+- **Military, Warfare & Diplomacy Simulation Performance:** Added `WarTickContext` state/capital/province memoization in `warfare.ts`, precomputed unit filter sets, `orderIndex`, and `hasEnemy` feature-bucketed front deployment in `military-generator.ts`, and `Diplomacy.withBatchCache()` memoization across `advanceCycle()`, `evaluateCoalitions()`, `buildDiplomacyLedgerData()`, and `computeOpinionLens()`.
+
+### Fixed
+- **State Overview Diplomacy Scrolling & Ledger Rendering:** Fixed the Diplomacy tab bottom-section scroll viewport clipping inside `StateOverview` and fixed Global Diplomacy Ledger layout/container rendering.
+
 ## [v0.4.2] — 2026-12-03 (Hybrid Warfare, Peace Treaties, Great Power Crises & Simulation Performance Overhaul)
 
 ![State Information Diplomacy Tab — Active Wars & Peace Negotiation](docs/images/v0.4.2-active-wars-and-peace-negotiation.jpg)

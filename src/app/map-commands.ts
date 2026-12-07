@@ -33,6 +33,7 @@ import { Population } from "@/model/society/population-generator";
 import { Religions } from "@/model/society/religions-generator";
 import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
+import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { unfog } from "@/renderers/overlays/fogging";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
@@ -355,6 +356,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     link: true,
     aliases: "regimes legitimacy unrest dynasties crises cabinet elections secession csv pdf",
     run: () => Controllers.PoliticalLedger.open()
+  },
+  {
+    id: "openDiplomacyLedger",
+    name: t("Global Diplomacy Ledger"),
+    link: true,
+    aliases: "diplomacy wars peace treaties blocs subjects infamy crises congresses csv pdf",
+    run: () => Controllers.DiplomacyLedger.open()
   },
   {
     id: "editTradeAnimationButton",
@@ -1011,6 +1019,7 @@ function regenerateStates(): void {
   );
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
+  DiplomaticLenses.redraw();
 }
 
 function regenerateBurgs(): void {
@@ -1021,6 +1030,7 @@ function regenerateBurgs(): void {
   Layers.draw("burgIcons", "labels", "routes", "population", "markets", "goods", "trade", "emblems");
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
+  DiplomaticLenses.redraw();
 }
 
 function regenerateEconomy(parts: Set<EconomyPart>): void {
@@ -1047,6 +1057,7 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
     Layers.draw("markets", "goods", "trade", ...plazaLayers);
     EconomicLenses.redraw();
     PoliticalLenses.redraw();
+    DiplomaticLenses.redraw();
     return;
   }
   const primary: LayerId[] = [];
@@ -1056,6 +1067,7 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
   drawRegenerated(primary, secondary);
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
+  DiplomaticLenses.redraw();
 }
 
 function regenerateEmblems(): void {

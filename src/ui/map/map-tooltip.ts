@@ -14,6 +14,7 @@ import { convertTemperature, getCellPopulation, getFriendlyHeight, getFriendlyPr
 import { goodBadge } from "@/renderers/draw-goods";
 import { Layers } from "@/renderers/layers";
 import { isDevelopmentOverlayShown } from "@/renderers/overlays/development-overlay";
+import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { Good } from "@/types/economy";
@@ -389,6 +390,10 @@ function showLayerTip(point: Point, cellId: number, gridCellId: number, isLand: 
   if (PoliticalLenses.isAnyActive() && isLand) {
     const polLensTip = PoliticalLenses.getCellTip(cellId);
     if (polLensTip) return void tip(polLensTip);
+  }
+  if (DiplomaticLenses.isAnyActive() && isLand) {
+    const dipLensTip = DiplomaticLenses.getCellTip(cellId);
+    if (dipLensTip) return void tip(dipLensTip);
   }
   if (Layers.isOn("biomes") && cells.biome[cellId]) {
     const biomeId = cells.biome[cellId];

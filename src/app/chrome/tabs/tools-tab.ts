@@ -99,6 +99,9 @@ const TEMPLATE = /* html */ `
     <button id="openPoliticalLedger" data-tip="${t("Global Political Ledger")}">
       ${t("Politics Ledger")}
     </button>
+    <button id="openDiplomacyLedger" data-tip="${t("Global Diplomacy Ledger")}">
+      ${t("Diplomacy Ledger")}
+    </button>
     <button id="editUnitsButton" data-tip="${t("Units Editor")}" data-shortcut="Shift + Q">${t("Units")}</button>
     <button id="editZonesButton" data-tip="${t("Zones Editor")}" data-shortcut="Shift + Z">${t("Zones")}</button>
   </div>

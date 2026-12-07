@@ -1,3 +1,12 @@
+**[0.4.3](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.4.3) - 2026-12-07**:
+
+![Diplomatic Map Lens — Active Wars, Occupied Provinces & Front Arcs](../images/v0.4.3-diplomatic-wars-lens.jpg)
+
+- Diplomatic Map Lenses: added 4 toggleable lenses (**Power Blocs & Spheres**, **Great Powers, Infamy & Coalitions**, **Active Wars & Fronts** with war-front arcs & occupation fills, and **Bilateral Opinion** with focus-realm selector) integrated into the Floating Map HUD, `Layers` panel, legend, tooltips, and `.map` save cleanup
+- Global Diplomacy Ledger, History & Unit/Personnel Casualties: added the 6-tab **Global Diplomacy Ledger** with full **CSV** & Landscape **PDF Report** exports across ledgers, persistent **War & Conquest History** and **Great Power Congress & Crisis History** records, **units + crewed personnel** casualty tracking (with naval clashes & per-unit breakdowns), and fixed **State Overview → Diplomacy** bottom scroll clipping
+- Unified Diplomacy Relations & Editor Sync: fixed `"Suzerain"` / `"Vassal"` directionality for multi-subject overlordship, added smart `SubjectTier` & formal `"Ally"` treaty backfilling, synced non-tributary subjects into overlord `Hegemonic Sphere` blocs with liberty-desire cohesion drag, enforced relation-tier gating (`Unknown`, `Rival`, `Suspicion`, `Friendly`, `Ally`), and added **Establish Contact**, opinion-driven stance drift, and `DiplomacyEditor` → `worldDiplomacy` sync
+- Stage-by-Stage Loading, Live Simulation Overlay & Performance: added step-by-step map generation progress across all map sizes, live cycle/phase `#simProgressOverlay` progress (`stepAsync()`) across all 4 simulation UIs, `WarTickContext` & feature-bucketed front deployment in `warfare.ts` / `military-generator.ts`, and `Diplomacy.withBatchCache()` memoization
+
 **[0.4.2](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.4.2) - 2026-12-03**:
 
 ![State Information Diplomacy Tab — Active Wars & Peace Negotiation](../images/v0.4.2-active-wars-and-peace-negotiation.jpg)

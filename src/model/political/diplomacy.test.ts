@@ -197,8 +197,8 @@ describe("Diplomacy model (v0.4.0)", () => {
   it("manages 5-tier subjects, protectorate preferential trade, liberty desire, and tributes", () => {
     Diplomacy.setEditMode("sandbox");
     expect(Diplomacy.setSubjectRelation(1, 2, "protectorate").ok).toBe(true);
-    expect(pack.states[1].diplomacy?.[2]).toBe("Vassal");
-    expect(pack.states[2].diplomacy?.[1]).toBe("Suzerain");
+    expect(pack.states[1].diplomacy?.[2]).toBe("Suzerain");
+    expect(pack.states[2].diplomacy?.[1]).toBe("Vassal");
     expect(Diplomacy.getSubjectTier(2)).toBe("protectorate");
     expect(TradeDiplomacy.getTradePact(1, 2)).toBe("freeTrade"); // preserves stronger existing Free Trade
 
@@ -335,6 +335,14 @@ describe("Diplomacy model (v0.4.0)", () => {
     expect(pack.cells.state[3]).toBe(1);
     expect(pack.states[1].military![0].x).toBe(50);
     expect(Diplomacy.hasActiveTreaty(1, 3, "truce")).toBe(true);
+
+    const warHist = Diplomacy.getWarHistory();
+    expect(warHist).toHaveLength(2);
+    expect(warHist[0].conquests).toHaveLength(1);
+    expect(warHist[0].conquests[0]).toMatchObject({ provinceId: 4, fromStateId: 3, toStateId: 1 });
+    expect(warHist[0].termsSummary).toContain("War Reparations");
+    expect(Diplomacy.getWarHistory(1)).toHaveLength(2);
+    expect(Diplomacy.getWarHistory(2)).toHaveLength(0);
   });
 
   it("manages Great Power Crises through siding, Congress compromise, and war escalation", () => {
@@ -362,5 +370,140 @@ describe("Diplomacy model (v0.4.0)", () => {
     expect(esc.ok).toBe(true);
     expect(esc.war).toBeDefined();
     expect(Diplomacy.areAtWar(1, 2)).toBe(true);
+
+    const c3 = Diplomacy.startCrisis(1, 3, "border_flashpoint");
+    expect(c3.ok).toBe(true);
+    pack.states[3].removed = true;
+    Diplomacy.advanceCycle(3, 6, () => 0.5);
+
+    const crisisHist = Diplomacy.getCrisisHistory();
+    expect(crisisHist).toHaveLength(3);
+    expect(crisisHist[0].outcome).toBe("cancelled");
+    expect(crisisHist[1].outcome).toBe("escalate_war");
+    expect(crisisHist[1].resultingWarId).toBe(esc.war!.id);
+    expect(crisisHist[2].outcome).toBe("yield_demand");
+    expect(crisisHist[2].conquest?.provinceId).toBe(3);
+    expect(Diplomacy.getCrisisHistory(2).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("tracks both military units and crewed personnel casualties across clashes and war history", () => {
+    options.map.military.units = [
+      { name: "infantry", power: 1, crew: 1 },
+      { name: "artillery", power: 12, crew: 8 },
+      { name: "fleet", power: 50, crew: 100 }
+    ] as any;
+    pack.provinces = [
+      { i: 0 },
+      { i: 1, state: 1, name: "Valoric Heart", center: 0, neighbors: [3] },
+      { i: 2, state: 2, name: "Oaklands", center: 1, neighbors: [3] },
+      { i: 3, state: 3, name: "Drakemarch", center: 2, neighbors: [1, 2] }
+    ] as any;
+    pack.states[1].military = [
+      { i: 0, a: 12, n: 0, u: { infantry: 10, artillery: 2 }, x: 50, y: 50, bx: 50, by: 50, cell: 0, state: 1 } as any,
+      { i: 1, a: 0.05, n: 1, u: { fleet: 0.05 }, x: 60, y: 60, bx: 60, by: 60, cell: 0, state: 1 } as any
+    ];
+    pack.states[3].military = [
+      { i: 0, a: 6, n: 0, u: { infantry: 5, artillery: 1 }, x: 200, y: 50, bx: 200, by: 50, cell: 2, state: 3 } as any,
+      { i: 1, a: 0.03, n: 1, u: { fleet: 0.03 }, x: 210, y: 60, bx: 210, by: 60, cell: 2, state: 3 } as any
+    ];
+
+    const decl = Diplomacy.declareWar(1, 3, "conquest", { force: true, targetProvinceId: 3 });
+    expect(decl.ok).toBe(true);
+    const war = decl.war!;
+
+    Diplomacy.advanceCycle(3, 1, () => 0.5);
+    Diplomacy.advanceCycle(3, 2, () => 0.5);
+    expect(war.battles).toBe(2);
+    expect(war.attackerCasualties).toBeGreaterThan(100);
+    expect(war.defenderCasualties).toBeGreaterThan(50);
+    expect(war.attackerPersonnelCasualties).toBeGreaterThan(war.attackerCasualties);
+    expect(war.defenderPersonnelCasualties).toBeGreaterThan(war.defenderCasualties);
+    expect(war.attackerUnitCasualties?.infantry ?? 0).toBeGreaterThan(0);
+    expect(war.attackerUnitCasualties?.artillery ?? 0).toBeGreaterThan(0);
+    expect(war.attackerUnitCasualties?.fleet ?? 0).toBeGreaterThan(0);
+
+    const expectedAtkUnits = war.attackerCasualties;
+    const expectedAtkPersonnel = war.attackerPersonnelCasualties;
+    const expectedDefUnits = war.defenderCasualties;
+    const expectedDefPersonnel = war.defenderPersonnelCasualties;
+    const expectedArtillery = war.attackerUnitCasualties?.artillery;
+
+    Diplomacy.signPeaceTreaty(war.id, { whitePeace: true });
+    const entry = Diplomacy.getWarHistory()[0];
+    expect(entry.attackerCasualties).toBe(expectedAtkUnits);
+    expect(entry.attackerPersonnelCasualties).toBe(expectedAtkPersonnel);
+    expect(entry.defenderCasualties).toBe(expectedDefUnits);
+    expect(entry.defenderPersonnelCasualties).toBe(expectedDefPersonnel);
+    expect(entry.attackerUnitCasualties?.artillery).toBe(expectedArtillery);
+  });
+
+  it("supports multi-subject overlordship, smart tier/Ally backfill, and bloc auto-membership", () => {
+    pack.states[0].worldDiplomacy = undefined;
+    pack.states[1].diplomacy = ["", "x", "Suzerain", "Suzerain"];
+    pack.states[1].diplomacyMeta = { trust: {}, infamy: 4, warExhaustion: 0, subjectTier: "vassal" } as any;
+    pack.states[2].diplomacy = ["", "Vassal", "x", "Ally"];
+    pack.states[2].formName = "Marches";
+    pack.states[3].diplomacy = ["", "Vassal", "Ally", "x"];
+    pack.states[3].formName = "Protectorate";
+
+    Diplomacy.backfillDefaults();
+
+    expect(Diplomacy.getOverlordId(1)).toBeNull();
+    expect(pack.states[1].diplomacyMeta?.subjectTier).toBeUndefined();
+    expect(Diplomacy.getSubjectIds(1)).toEqual([2, 3]);
+    expect(Diplomacy.getSubjectTier(2)).toBe("march");
+    expect(Diplomacy.getSubjectTier(3)).toBe("protectorate");
+
+    // Legacy Ally pair backfilled into formal alliance treaty & GP seeded a Hegemonic Sphere with subjects
+    const bloc = Diplomacy.getStateBloc(1);
+    expect(bloc?.kind).toBe("hegemonic_sphere");
+    expect(bloc?.memberIds).toContain(1);
+    expect(bloc?.memberIds).toContain(2);
+    expect(bloc?.memberIds).toContain(3);
+
+    const pairTreaties = Diplomacy.getTreatiesBetween(2, 3);
+    expect(pairTreaties.some(t => t.kind === "defensive_pact" || t.kind === "offensive_alliance")).toBe(true);
+    // Breaking that alliance downgrades Ally -> Suspicion
+    Diplomacy.breakTreaty(pairTreaties[0].id, 2);
+    expect(pack.states[2].diplomacy?.[3]).toBe("Suspicion");
+    expect(pack.states[3].diplomacy?.[2]).toBe("Suspicion");
+  });
+
+  it("enforces Unknown contact, Rival/Suspicion gating, loyal subject limits, and opinion drift", () => {
+    pack.states[1].diplomacy![3] = "Unknown";
+    pack.states[3].diplomacy![1] = "Unknown";
+    pack.states[1].neighbors = [2];
+    pack.states[3].neighbors = [2];
+
+    expect(Diplomacy.evaluateTreatyProposal(1, 3, "non_aggression").blockedReason).toContain("contact");
+    expect(Diplomacy.declareWar(1, 3, "conquest").ok).toBe(false);
+
+    expect(Diplomacy.establishContact(1, 3).ok).toBe(true);
+    expect(pack.states[1].diplomacy![3]).toBe("Neutral");
+    expect(pack.states[3].diplomacy![1]).toBe("Neutral");
+
+    // High opinion pulls Neutral neighbor -> Friendly during advanceCycle
+    pack.states[1].diplomacy![2] = "Neutral";
+    pack.states[2].diplomacy![1] = "Neutral";
+    Diplomacy.advanceCycle(3, 1, () => 0.9);
+    expect(pack.states[1].diplomacy![2]).toBe("Friendly");
+
+    // Hostile decree pulls Neutral -> Suspicion / Rival
+    pack.states[1].diplomacyMeta!.opinionOverrides = { 3: -80 };
+    pack.states[3].diplomacyMeta!.opinionOverrides = { 1: -80 };
+    pack.states[1].neighbors = [2, 3];
+    Diplomacy.advanceCycle(3, 2, () => 0.9);
+    expect(pack.states[1].diplomacy![3]).toBe("Suspicion");
+    Diplomacy.advanceCycle(3, 3, () => 0.9);
+    expect(pack.states[1].diplomacy![3]).toBe("Rival");
+    expect(Diplomacy.evaluateTreatyProposal(1, 3, "defensive_pact").blockedReason).toContain("Rivals");
+
+    // Loyal subject cannot forge independent offensive alliances or join rival foreign bloc
+    Diplomacy.setEditMode("sandbox");
+    Diplomacy.createPowerBloc(3, "Drakemoor League", "defensive_league");
+    Diplomacy.setSubjectRelation(1, 2, "vassal");
+    Diplomacy.setEditMode("simulation");
+    expect(Diplomacy.evaluateTreatyProposal(2, 3, "offensive_alliance").blockedReason).toContain("Loyal subjects");
+    expect(Diplomacy.joinPowerBloc(2, Diplomacy.getStateBloc(3)!.id).ok).toBe(false);
   });
 });

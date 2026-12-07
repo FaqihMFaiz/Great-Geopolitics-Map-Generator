@@ -241,5 +241,13 @@ describe("EconomicLedger", () => {
     expect(pdfText.startsWith("%PDF-1.4")).toBe(true);
     expect(pdfText).toContain("Global Economic Ledger");
     expect(pdfText).toContain("World Multi-Cycle Trends");
+    const pdfJson = JSON.stringify(doc);
+    expect(pdfJson).toContain("State Economic Output & Trade");
+    expect(pdfJson).toContain("State Sovereign Finance & Debt");
+    expect(pdfJson).toContain("All Burgs by Daily GDP");
+    expect(pdfJson).toContain("All Markets by Trade Volume");
+    expect(pdfJson).toContain("World Multi-Cycle Economic History");
+    const allBurgsTable = doc.blocks.find(b => b.type === "table" && b.title === "All Burgs by Daily GDP");
+    expect(allBurgsTable?.type === "table" ? allBurgsTable.rows.length : 0).toBe(data.burgs.length);
   });
 });

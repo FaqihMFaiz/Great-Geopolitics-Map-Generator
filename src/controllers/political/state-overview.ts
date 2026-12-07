@@ -48,6 +48,7 @@ import {
 import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
+import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type {
   CasusBelliKind,
@@ -410,7 +411,8 @@ function openDialogChrome(state: State): void {
   Dialog.open(dialogId, {
     title: t("State Information: {{- state}}", { state: state.fullName || state.name }),
     width: "min(72em, calc(100vw - 24px))",
-    maxHeight: Math.max(420, window.innerHeight - 20),
+    height: Math.min(Math.max(480, Math.round(window.innerHeight * 0.82)), Math.max(420, window.innerHeight - 36)),
+    maxHeight: Math.max(420, window.innerHeight - 24),
     resizable: true,
     rememberPosition: true,
     position: { my: "center", at: "center", of: "svg" },
@@ -668,6 +670,7 @@ function onChange(event: Event): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("Updated subject tier to {{tier}}", { tier: SUBJECT_TIERS[tier].label }), false, "success");
     } else {
       refresh();
@@ -768,6 +771,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       const targetName = pack.states?.[targetId]?.name ?? t("Partner");
       tip(
         t("Signed {{treaty}} with {{partner}}", {
@@ -782,11 +786,25 @@ function onClick(event: MouseEvent): void {
     }
     return;
   }
+  if (action === "establishContact") {
+    const targetId = Number(actionEl.dataset.targetId || diplomacyDraftTargetId || 0);
+    const res = Diplomacy.establishContact(stateId, targetId);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
+      tip(t("Established diplomatic contact"), false, "success");
+    } else {
+      tip(res.reason || t("Unable to establish contact"), false, "warn");
+    }
+    return;
+  }
   if (action === "breakDiplomaticTreaty") {
     const treatyId = actionEl.dataset.treatyId || "";
     if (treatyId && Diplomacy.breakTreaty(treatyId, stateId)) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("Treaty abrogated (+10 Infamy)"), false, "warn");
     }
     return;
@@ -797,6 +815,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("Established Vassal relationship"), false, "success");
     } else {
       tip(res.reason || t("Vassalization declined"), false, "warn");
@@ -831,6 +850,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("Joined Anti-Hegemonic Coalition"), false, "success");
     } else {
       tip(res.reason || t("Cannot form coalition"), false, "warn");
@@ -847,6 +867,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok && res.bloc) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("Founded {{bloc}}", { bloc: res.bloc.name }), false, "success");
     } else {
       tip(res.reason || t("Unable to found Power Bloc"), false, "warn");
@@ -883,6 +904,7 @@ function onClick(event: MouseEvent): void {
     if (Diplomacy.releaseSubject(stateId, id, false)) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("Released subject state"), false, "success");
     }
     return;
@@ -891,6 +913,7 @@ function onClick(event: MouseEvent): void {
     if (Diplomacy.releaseSubject(id, stateId, true)) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("Declared Independence War against overlord"), false, "warn");
     }
     return;
@@ -902,6 +925,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("War declared!"), false, "warn");
     } else {
       tip(res.reason || t("Cannot declare war"), false, "warn");
@@ -914,6 +938,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       tip(t("International crisis sparked"), false, "warn");
     } else {
       tip(res.reason || t("Cannot spark crisis"), false, "warn");
@@ -951,6 +976,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       if (res.cededProvinces > 0) {
         const visLayers = (["states", "borders", "provinces", "labels", "military"] as const).filter(l =>
           Layers.isOn(l)
@@ -991,6 +1017,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       refreshEditors();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       const visLayers = (["states", "borders", "provinces", "labels", "military"] as const).filter(l => Layers.isOn(l));
       if (visLayers.length) {
         try {
@@ -1019,12 +1046,14 @@ function onClick(event: MouseEvent): void {
   if (action === "toggleProvinceAutonomy" && id) {
     Politics.toggleProvinceAutonomy(stateId, id);
     PoliticalLenses.redraw();
+    DiplomaticLenses.redraw();
     refreshEditors();
     return;
   }
   if (action === "suppressUnrest" && id) {
     Politics.suppressUnrest(stateId, id);
     PoliticalLenses.redraw();
+    DiplomaticLenses.redraw();
     refreshEditors();
     tip(t("Suppressed provincial unrest (-25% separatism)"), false, "success");
     return;
@@ -1032,6 +1061,7 @@ function onClick(event: MouseEvent): void {
   if (action === "resolvePoliticalCrisis") {
     Politics.resolveCrisis(stateId);
     PoliticalLenses.redraw();
+    DiplomaticLenses.redraw();
     refreshEditors();
     tip(t("Concessions ended the active crisis"), false, "success");
     return;
@@ -1124,6 +1154,7 @@ function onClick(event: MouseEvent): void {
       const res = Politics.applyReform(stateId, politicsDraft.constitution, politicsDraft.privileges, mode);
       politicsDraft = null;
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       refreshEditors();
       if (res) {
         tip(
@@ -1156,6 +1187,7 @@ function onClick(event: MouseEvent): void {
     }
     refreshEditors();
     PoliticalLenses.redraw();
+    DiplomaticLenses.redraw();
     tip(
       t("Simulated 1 month") +
         (res.spawnedShocks.length ? ` · ${res.spawnedShocks[0].label}` : "") +
@@ -1182,6 +1214,7 @@ function onClick(event: MouseEvent): void {
     }
     refreshEditors();
     PoliticalLenses.redraw();
+    DiplomaticLenses.redraw();
     tip(
       t("Simulated 1 year") +
         (res.spawnedShocks.length ? ` · ${res.spawnedShocks.length} ${t("shock(s)")}` : "") +
@@ -1738,9 +1771,7 @@ function collectStateDossier(stateId: number): StateDossier | null {
     });
   }
   const dipSnapshot = Diplomacy.analyzeState(stateId);
-  const dipLog = Diplomacy.ensureRoot()
-    .log.filter(e => e.actorId === stateId || e.targetId === stateId)
-    .slice(0, 8);
+  const dipLog = Diplomacy.ensureRoot().log.filter(e => e.actorId === stateId || e.targetId === stateId);
   diplomacyRows.sort(
     (a, b) =>
       (RELATION_PRIORITY[a.relation] ?? 99) - (RELATION_PRIORITY[b.relation] ?? 99) || b.population - a.population
@@ -3463,12 +3494,13 @@ function renderMilitaryTab(d: StateDossier): string {
 
 function renderStyle(): string {
   return /* html */ `<style id="stateOverviewStyle">
-    #${dialogId} { display: flex; flex-direction: column; width: auto; min-width: min(56em, calc(100vw - 36px)); box-sizing: border-box; color: var(--ui-text, #222); }
+    #${dialogId} { display: flex; flex-direction: column; width: auto; min-width: min(56em, calc(100vw - 36px)); overflow: hidden !important; box-sizing: border-box; color: var(--ui-text, #222); }
+    #${dialogId} > div { width: 100%; max-width: 100%; min-width: 0; }
     #${dialogId}.so-docked { min-width: min(32em, calc(100vw - 36px)); height: 100%; }
-    #${dialogId}.so-docked .so-body { flex: 1; max-height: none; }
+    #${dialogId}.so-docked .so-body { flex: 1 1 auto; min-height: 0; max-height: none; }
     #${dialogId}.so-docked .so-banner, #${dialogId}.so-docked .so-hero { flex-wrap: wrap; }
     #${dialogId} * { box-sizing: border-box; }
-    #${dialogId} .so-banner { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6em; padding: 0.45em 0.65em; background: var(--ui-surface-subtle, rgba(128, 128, 128, 0.08)); border: 1px solid var(--ui-border, #d8d8d8); border-radius: 6px; margin-bottom: 0.45em; }
+    #${dialogId} .so-banner { flex: 0 0 auto; width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6em; padding: 0.45em 0.65em; background: var(--ui-surface-subtle, rgba(128, 128, 128, 0.08)); border: 1px solid var(--ui-border, #d8d8d8); border-radius: 6px; margin-bottom: 0.45em; }
     #${dialogId} .so-banner-left { display: flex; align-items: center; gap: 0.65em; min-width: 0; }
     #${dialogId} .so-banner-title { font-size: 1.15em; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #${dialogId} .so-banner-sub { font-size: 0.85em; color: var(--ui-text-muted, #555); }
@@ -3477,10 +3509,13 @@ function renderStyle(): string {
     #${dialogId} .so-state-select { max-width: 13em; min-width: 7.5em; height: 1.75em; padding: 0 0.35em; font-size: 0.9em; }
     #${dialogId} .so-swatch-lg { width: 1.4em; height: 1.4em; border-radius: 4px; border: 1px solid rgba(0,0,0,0.3); flex-shrink: 0; }
     #${dialogId} .so-swatch { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 2px; border: 1px solid rgba(0,0,0,0.25); margin-right: 0.35em; vertical-align: middle; }
-    #${dialogId} .so-tabs { width: 100%; display: flex; flex-wrap: wrap; gap: 0.25em; border-bottom: 2px solid var(--header); padding-bottom: 0.3em; margin-bottom: 0.55em; }
+    #${dialogId} .so-tabs { flex: 0 0 auto; width: 100%; display: flex; flex-wrap: wrap; gap: 0.25em; border-bottom: 2px solid var(--header); padding-bottom: 0.3em; margin-bottom: 0.55em; }
     #${dialogId} .so-tab { padding: 0.34em 0.78em; border-radius: 5px 5px 0 0; background-color: var(--ui-btn-bg, #f3f3f3); color: var(--ui-text, inherit); cursor: pointer; font-weight: 600; font-size: 0.92em; }
     #${dialogId} .so-tab.active { background-color: var(--header); color: var(--header-color, #fff); border-color: var(--header); }
-    #${dialogId} .so-body { width: 100%; max-height: min(68vh, calc(100vh - 150px)); overflow-y: auto; overflow-x: hidden; min-width: 0; scrollbar-width: thin; padding-right: 6px; display: flex; flex-direction: column; gap: 0.75em; }
+    #${dialogId} .so-body { flex: 1 1 auto; min-height: 0; max-height: none; width: 100%; overflow-y: auto; overflow-x: hidden; min-width: 0; scrollbar-width: thin; padding: 0 6px 1.25em 0; display: flex; flex-direction: column; gap: 0.75em; }
+    #${dialogId} .so-body > * { flex-shrink: 0; }
+    #${dialogId} .so-body::-webkit-scrollbar, #${dialogId} .so-table-wrap::-webkit-scrollbar, #${dialogId} .so-dip-scroll-list::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+    #${dialogId} .so-body::-webkit-scrollbar-thumb, #${dialogId} .so-table-wrap::-webkit-scrollbar-thumb, #${dialogId} .so-dip-scroll-list::-webkit-scrollbar-thumb { background: #aaa; border-radius: 6px; }
     #${dialogId} .so-hero { display: flex; gap: 1em; align-items: center; padding: 0.65em; border: 1px solid var(--ui-border, #ddd); border-radius: 6px; background: var(--ui-surface-elevated, rgba(255,255,255,0.6)); }
     #${dialogId} .so-coa-box { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 108px; height: 108px; border: 1px solid var(--ui-border, #e0e0e0); border-radius: 6px; background: var(--ui-input-bg, #fafafa); }
     #${dialogId} .so-hero-info { flex: 1; min-width: 0; }
@@ -3605,7 +3640,8 @@ function renderStyle(): string {
     #${dialogId} .so-dip-toggle { display: inline-flex; align-items: center; gap: 0.3em; font-size: 0.85em; cursor: pointer; user-select: none; }
     #${dialogId} .so-dip-toggle input[type="checkbox"] { appearance: auto; -webkit-appearance: checkbox; position: static; opacity: 1; display: inline-block; width: 14px; height: 14px; margin: 0; accent-color: var(--header); cursor: pointer; flex-shrink: 0; }
     #${dialogId} .so-dip-war-bar { display: inline-flex; align-items: center; gap: 0.35em; flex-wrap: wrap; margin-left: auto; }
-    #${dialogId} .so-dip-war-card { display: flex; flex-direction: column; gap: 0.35em; margin-bottom: 0.45em; }
+    #${dialogId} .so-dip-scroll-list { max-height: 22em; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; padding-right: 4px; display: flex; flex-direction: column; gap: 0.45em; }
+    #${dialogId} .so-dip-war-card { display: flex; flex-direction: column; gap: 0.35em; flex-shrink: 0; }
     #${dialogId} .so-dip-scorebar { position: relative; height: 8px; border-radius: 999px; background: var(--ui-notch-light, rgba(0,0,0,0.08)); overflow: hidden; }
     #${dialogId} .so-dip-scorebar-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(0,0,0,0.28); z-index: 1; }
     #${dialogId} .so-dip-scorebar-fill { position: absolute; top: 0; bottom: 0; }

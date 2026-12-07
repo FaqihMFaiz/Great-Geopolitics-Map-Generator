@@ -1,27 +1,32 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { openOmnibar, openStyleEditor, openEconomicLedger, openPoliticalLedger, resetZoomMock } = vi.hoisted(() => ({
-  openOmnibar: vi.fn(),
-  openStyleEditor: vi.fn(),
-  openEconomicLedger: vi.fn(),
-  openPoliticalLedger: vi.fn(),
-  resetZoomMock: vi.fn()
-}));
+const { openOmnibar, openStyleEditor, openEconomicLedger, openPoliticalLedger, openDiplomacyLedger, resetZoomMock } =
+  vi.hoisted(() => ({
+    openOmnibar: vi.fn(),
+    openStyleEditor: vi.fn(),
+    openEconomicLedger: vi.fn(),
+    openPoliticalLedger: vi.fn(),
+    openDiplomacyLedger: vi.fn(),
+    resetZoomMock: vi.fn()
+  }));
 
 const activeLayers = new Set<string>(["states", "borders"]);
 const activeLenses = new Set<string>();
 const activePolLenses = new Set<string>();
+const activeDipLenses = new Set<string>();
 const listeners = new Set<() => void>();
 const lensListeners = new Set<() => void>();
 const polLensListeners = new Set<() => void>();
+const dipLensListeners = new Set<() => void>();
 
 vi.mock("@/controllers", () => ({
   Controllers: {
     Omnibar: { open: openOmnibar },
     StyleEditor: { open: openStyleEditor },
     EconomicLedger: { open: openEconomicLedger },
-    PoliticalLedger: { open: openPoliticalLedger }
+    PoliticalLedger: { open: openPoliticalLedger },
+    DiplomacyLedger: { open: openDiplomacyLedger }
   }
 }));
 vi.mock("@/renderers/layers", () => ({
@@ -76,6 +81,24 @@ vi.mock("@/renderers/overlays/political-lenses", () => ({
     }
   }
 }));
+
+vi.mock("@/renderers/overlays/diplomatic-lenses", () => ({
+  DiplomaticLenses: {
+    isOn: (id: string) => activeDipLenses.has(id),
+    toggle: (id: string) => {
+      if (activeDipLenses.has(id)) activeDipLenses.delete(id);
+      else {
+        activeDipLenses.clear();
+        activeDipLenses.add(id);
+      }
+      for (const listener of dipLensListeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      dipLensListeners.add(listener);
+      return () => dipLensListeners.delete(listener);
+    }
+  }
+}));
 vi.mock("@/ui/map/zoom", () => ({ resetZoom: resetZoomMock }));
 vi.mock("@/model/options/options-model", () => ({
   DEFAULT_THEME_COLOR: "#997787",
@@ -95,14 +118,17 @@ describe("Floating Map HUD", () => {
     openStyleEditor.mockReset();
     openEconomicLedger.mockReset();
     openPoliticalLedger.mockReset();
+    openDiplomacyLedger.mockReset();
     resetZoomMock.mockReset();
     activeLayers.clear();
     activeLayers.add("states");
     activeLenses.clear();
     activePolLenses.clear();
+    activeDipLenses.clear();
     listeners.clear();
     lensListeners.clear();
     polLensListeners.clear();
+    dipLensListeners.clear();
     localStorage.clear();
 
     document.body.innerHTML = `<div id="optionsContainer"></div>`;
@@ -188,5 +214,35 @@ describe("Floating Map HUD", () => {
 
     document.getElementById("mapHudPoliticalLedger")!.click();
     expect(openPoliticalLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches HUD domains (Econ | Pol | Diplo), toggles diplomatic lenses, and opens Diplomacy Ledger", () => {
+    const econBtn = document.querySelector<HTMLElement>('[data-hud-domain="econ"]')!;
+    const diploBtn = document.querySelector<HTMLElement>('[data-hud-domain="diplo"]')!;
+    const econPanel = document.querySelector<HTMLElement>('[data-hud-domain-panel="econ"]')!;
+    const diploPanel = document.querySelector<HTMLElement>('[data-hud-domain-panel="diplo"]')!;
+
+    expect(econBtn.classList.contains("active")).toBe(true);
+    expect(econPanel.hidden).toBe(false);
+    expect(diploPanel.hidden).toBe(true);
+
+    diploBtn.click();
+    expect(diploBtn.classList.contains("active")).toBe(true);
+    expect(econPanel.hidden).toBe(true);
+    expect(diploPanel.hidden).toBe(false);
+    expect(localStorage.getItem("ggmg-hud-domain")).toBe("diplo");
+
+    const blocsBtn = document.querySelector<HTMLElement>('[data-hud-dip-lens="blocs"]')!;
+    const warsBtn = document.querySelector<HTMLElement>('[data-hud-dip-lens="wars"]')!;
+
+    blocsBtn.click();
+    expect(blocsBtn.classList.contains("active")).toBe(true);
+
+    warsBtn.click();
+    expect(warsBtn.classList.contains("active")).toBe(true);
+    expect(blocsBtn.classList.contains("active")).toBe(false);
+
+    document.getElementById("mapHudDiplomacyLedger")!.click();
+    expect(openDiplomacyLedger).toHaveBeenCalledTimes(1);
   });
 });

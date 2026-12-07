@@ -1,5 +1,6 @@
 import { Controllers } from "@/controllers";
 import { type LayerId, Layers } from "@/renderers/layers";
+import { DiplomaticLenses, type DiplomaticLensId } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses, type EconomicLensId } from "@/renderers/overlays/economic-lenses";
 import { PoliticalLenses, type PoliticalLensId } from "@/renderers/overlays/political-lenses";
 import { resetZoom } from "@/ui/map/zoom";
@@ -9,6 +10,9 @@ import { t } from "@/utils/i18n";
 import { findEl } from "@/utils/node-utils";
 
 const COLLAPSED_KEY = "ggmg-hud-collapsed";
+const DOMAIN_KEY = "ggmg-hud-domain";
+
+export type HudDomain = "econ" | "pol" | "diplo";
 
 type QuickLayer = { id: LayerId; label: () => string };
 const QUICK_LAYERS: readonly QuickLayer[] = [
@@ -40,9 +44,19 @@ const QUICK_POL_LENSES: readonly QuickPolLens[] = [
   { id: "faction", label: () => t("Factions"), tip: () => t("Toggle Dominant Faction Lens") }
 ];
 
+type QuickDipLens = { id: DiplomaticLensId; label: () => string; tip: () => string };
+const QUICK_DIP_LENSES: readonly QuickDipLens[] = [
+  { id: "blocs", label: () => t("Blocs"), tip: () => t("Toggle Power Blocs & Spheres Lens") },
+  { id: "infamy", label: () => t("Infamy"), tip: () => t("Toggle Great Powers & Infamy Lens") },
+  { id: "wars", label: () => t("Wars"), tip: () => t("Toggle Active Wars & Fronts Lens") },
+  { id: "opinion", label: () => t("Opinion"), tip: () => t("Toggle Diplomatic Opinion Lens") }
+];
+
+let activeDomain: HudDomain = "econ";
 let unsubscribeLayers: (() => void) | null = null;
 let unsubscribeLenses: (() => void) | null = null;
 let unsubscribePolLenses: (() => void) | null = null;
+let unsubscribeDipLenses: (() => void) | null = null;
 let unsubscribeTheme: (() => void) | null = null;
 
 /** Mount the floating geopolitical quick-navigation HUD into #optionsContainer */
@@ -54,8 +68,10 @@ export function initMapHud(): void {
   unsubscribeLayers?.();
   unsubscribeLenses?.();
   unsubscribePolLenses?.();
+  unsubscribeDipLenses?.();
   unsubscribeTheme?.();
 
+  activeDomain = safeGetDomain();
   const collapsed = safeGetCollapsed();
   const hud = document.createElement("div");
   hud.id = "mapHud";
@@ -78,16 +94,28 @@ export function initMapHud(): void {
       `<button type="button" class="map-hud-btn" data-hud-pol-lens="${id}" data-tip="${tip()}">${label()}</button>`
   ).join("");
 
+  const dipLensButtons = QUICK_DIP_LENSES.map(
+    ({ id, label, tip }) =>
+      `<button type="button" class="map-hud-btn" data-hud-dip-lens="${id}" data-tip="${tip()}">${label()}</button>`
+  ).join("");
+
   hud.innerHTML = /* html */ `
     <button type="button" id="mapHudToggle" class="map-hud-btn map-hud-toggle" aria-expanded="${!collapsed}" data-tip="${collapsed ? t("Expand quick bar") : t("Collapse quick bar")}">${collapsed ? "»" : "«"}</button>
     <div class="map-hud-items">
       ${layerButtons}
       <span class="map-hud-sep" aria-hidden="true"></span>
-      ${lensButtons}
-      <button type="button" id="mapHudLedger" class="map-hud-btn" data-tip="${t("Open Global Economic Ledger")}">${t("Ledger")}</button>
+      <span class="map-hud-domain-group" role="group" aria-label="${t("Lens domain")}">
+        <button type="button" class="map-hud-domain-btn" data-hud-domain="econ" data-tip="${t("Economic Lenses")}">${t("Econ")}</button>
+        <button type="button" class="map-hud-domain-btn" data-hud-domain="pol" data-tip="${t("Political Lenses")}">${t("Pol")}</button>
+        <button type="button" class="map-hud-domain-btn" data-hud-domain="diplo" data-tip="${t("Diplomatic Lenses")}">${t("Diplo")}</button>
+      </span>
+      <span class="map-hud-domain-slot" data-hud-domain-panel="econ">${lensButtons}</span>
+      <span class="map-hud-domain-slot" data-hud-domain-panel="pol" hidden>${polLensButtons}</span>
+      <span class="map-hud-domain-slot" data-hud-domain-panel="diplo" hidden>${dipLensButtons}</span>
       <span class="map-hud-sep" aria-hidden="true"></span>
-      ${polLensButtons}
+      <button type="button" id="mapHudLedger" class="map-hud-btn" data-tip="${t("Open Global Economic Ledger")}">${t("Ledger")}</button>
       <button type="button" id="mapHudPoliticalLedger" class="map-hud-btn" data-tip="${t("Open Global Political Ledger")}">${t("Politics")}</button>
+      <button type="button" id="mapHudDiplomacyLedger" class="map-hud-btn" data-tip="${t("Open Global Diplomacy Ledger")}">${t("Diplomacy")}</button>
       <span class="map-hud-sep" aria-hidden="true"></span>
       <button type="button" id="mapHudSearch" class="map-hud-btn icon-search" data-shortcut="Space" data-tip="${t("Search map and commands")}">${t("Search")}</button>
       <button type="button" id="mapHudZoom" class="map-hud-btn icon-resize-normal" data-shortcut="0" data-tip="${t("Reset map zoom")}">${t("Reset")}</button>
@@ -99,13 +127,23 @@ export function initMapHud(): void {
   hud.addEventListener("click", onHudClick);
 
   unsubscribeLayers = Layers.subscribe(syncMapHud);
-  unsubscribeLenses = EconomicLenses.subscribe(syncMapHud);
-  unsubscribePolLenses = PoliticalLenses.subscribe(syncMapHud);
+  unsubscribeLenses = EconomicLenses.subscribe(() => {
+    if (QUICK_LENSES.some(l => EconomicLenses.isOn(l.id))) activeDomain = "econ";
+    syncMapHud();
+  });
+  unsubscribePolLenses = PoliticalLenses.subscribe(() => {
+    if (QUICK_POL_LENSES.some(l => PoliticalLenses.isOn(l.id))) activeDomain = "pol";
+    syncMapHud();
+  });
+  unsubscribeDipLenses = DiplomaticLenses.subscribe(() => {
+    if (QUICK_DIP_LENSES.some(l => DiplomaticLenses.isOn(l.id))) activeDomain = "diplo";
+    syncMapHud();
+  });
   unsubscribeTheme = onUiThemeChange(() => syncMapHud());
   syncMapHud();
 }
 
-/** Sync active layer buttons and active UI theme indicator on the HUD */
+/** Sync active layer buttons, lens domain panel, and active UI theme indicator on the HUD */
 export function syncMapHud(): void {
   const hud = findEl("mapHud");
   if (!hud) return;
@@ -115,6 +153,18 @@ export function syncMapHud(): void {
     const isOn = Layers.isOn(id);
     button.classList.toggle("active", isOn);
     button.setAttribute("aria-pressed", String(isOn));
+  }
+
+  for (const button of hud.querySelectorAll<HTMLElement>("[data-hud-domain]")) {
+    const dom = button.dataset.hudDomain as HudDomain;
+    const isOn = dom === activeDomain;
+    button.classList.toggle("active", isOn);
+    button.setAttribute("aria-pressed", String(isOn));
+  }
+
+  for (const panel of hud.querySelectorAll<HTMLElement>("[data-hud-domain-panel]")) {
+    const dom = panel.dataset.hudDomainPanel as HudDomain;
+    panel.hidden = dom !== activeDomain;
   }
 
   for (const button of hud.querySelectorAll<HTMLElement>("[data-hud-lens]")) {
@@ -131,6 +181,13 @@ export function syncMapHud(): void {
     button.setAttribute("aria-pressed", String(isOn));
   }
 
+  for (const button of hud.querySelectorAll<HTMLElement>("[data-hud-dip-lens]")) {
+    const id = button.dataset.hudDipLens as DiplomaticLensId;
+    const isOn = DiplomaticLenses.isOn(id);
+    button.classList.toggle("active", isOn);
+    button.setAttribute("aria-pressed", String(isOn));
+  }
+
   const themeBtn = findEl("mapHudTheme");
   if (themeBtn) {
     const mode = options.app?.ui?.themeMode ?? "parchment";
@@ -143,6 +200,14 @@ function onHudClick(event: MouseEvent): void {
   const target = (event.target as HTMLElement | null)?.closest<HTMLElement>("button");
   if (!target) return;
 
+  const domain = target.dataset.hudDomain as HudDomain | undefined;
+  if (domain) {
+    activeDomain = domain;
+    safeSetDomain(domain);
+    syncMapHud();
+    return;
+  }
+
   const layerId = target.dataset.hudLayer as LayerId | undefined;
   if (layerId) {
     if (isCtrlClick(event)) void Controllers.StyleEditor.open(layerId);
@@ -154,6 +219,7 @@ function onHudClick(event: MouseEvent): void {
   const lensId = target.dataset.hudLens as EconomicLensId | undefined;
   if (lensId) {
     EconomicLenses.toggle(lensId);
+    if (EconomicLenses.isOn(lensId)) activeDomain = "econ";
     syncMapHud();
     return;
   }
@@ -166,12 +232,26 @@ function onHudClick(event: MouseEvent): void {
   const polLensId = target.dataset.hudPolLens as PoliticalLensId | undefined;
   if (polLensId) {
     PoliticalLenses.toggle(polLensId);
+    if (PoliticalLenses.isOn(polLensId)) activeDomain = "pol";
+    syncMapHud();
+    return;
+  }
+
+  const dipLensId = target.dataset.hudDipLens as DiplomaticLensId | undefined;
+  if (dipLensId) {
+    DiplomaticLenses.toggle(dipLensId);
+    if (DiplomaticLenses.isOn(dipLensId)) activeDomain = "diplo";
     syncMapHud();
     return;
   }
 
   if (target.id === "mapHudPoliticalLedger") {
     void Controllers.PoliticalLedger.open();
+    return;
+  }
+
+  if (target.id === "mapHudDiplomacyLedger") {
+    void Controllers.DiplomacyLedger.open();
     return;
   }
 
@@ -215,6 +295,23 @@ function safeSetCollapsed(collapsed: boolean): void {
   try {
     if (collapsed) localStorage.setItem(COLLAPSED_KEY, "1");
     else localStorage.removeItem(COLLAPSED_KEY);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function safeGetDomain(): HudDomain {
+  try {
+    const saved = localStorage.getItem(DOMAIN_KEY);
+    return saved === "pol" || saved === "diplo" ? saved : "econ";
+  } catch {
+    return "econ";
+  }
+}
+
+function safeSetDomain(domain: HudDomain): void {
+  try {
+    localStorage.setItem(DOMAIN_KEY, domain);
   } catch {
     // ignore storage failures
   }

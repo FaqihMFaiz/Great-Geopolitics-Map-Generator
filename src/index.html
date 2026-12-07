@@ -72,23 +72,23 @@
       }
       #loading > #loading-typography {
         opacity: 1;
-        top: 79%;
+        top: 76%;
         font-family: Georgia, "Palatino Linotype", "Book Antiqua", serif;
         font-size: 11px;
         color: #2c1b18;
         text-align: center;
         text-shadow: 0 1px 0 rgba(255, 252, 244, 0.85);
         width: 88vw;
-        max-width: 580px;
+        max-width: 620px;
       }
       @media screen and (max-width: 600px) {
         #loading-emblem {
-          top: 37%;
-          width: min(230px, 56vmin);
-          height: min(230px, 56vmin);
+          top: 35%;
+          width: min(220px, 52vmin);
+          height: min(220px, 52vmin);
         }
         #loading > #loading-typography {
-          top: 78%;
+          top: 76%;
           font-size: 8.5px;
         }
       }
@@ -116,8 +116,8 @@
         margin-top: 0.3em;
       }
       #loading-bar {
-        width: min(240px, 56vw);
-        height: 5px;
+        width: min(320px, 68vw);
+        height: 6px;
         margin: 1.05em auto 0.55em;
         border-radius: 999px;
         background: rgba(92, 61, 31, 0.18);
@@ -132,11 +132,55 @@
         background: linear-gradient(90deg, #6b253b 0%, #c89b3c 55%, #f0cf7b 100%);
         animation: ggmgLoadBar 1.8s ease-in-out infinite;
       }
+      #loading-bar-fill.determinate {
+        width: 0%;
+        animation: none;
+        transition: width 140ms ease-out;
+      }
       #loading-text {
-        font-size: 1.2em;
+        font-size: 1.15em;
         letter-spacing: 0.24em;
         color: #5c3d28;
         margin: 0.2em 0 0;
+      }
+      #loading-stage {
+        font-size: 1.32em;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: #5a1c2e;
+        margin: 0.45em 0 0.12em;
+        min-height: 1.35em;
+      }
+      #loading-meta {
+        font-size: 1.02em;
+        letter-spacing: 0.12em;
+        color: #705136;
+        margin: 0;
+        min-height: 1.2em;
+      }
+      #loading-steps {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.35em 0.55em;
+        margin: 0.65em auto 0;
+        max-width: 560px;
+      }
+      .loading-step-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25em;
+        padding: 0.16em 0.55em;
+        border-radius: 999px;
+        background: rgba(255, 252, 244, 0.74);
+        border: 1px solid rgba(112, 81, 54, 0.28);
+        color: #4c3322;
+        font-size: 0.96em;
+      }
+      .loading-step-chip.done::before {
+        content: "✓";
+        color: #2f6b3a;
+        font-weight: 700;
       }
       #loading-text > span {
         font-size: 1.2em;
@@ -494,6 +538,9 @@
         <div id="versionText">‎ ‎</div>
         <div id="loading-bar" aria-hidden="true"><div id="loading-bar-fill"></div></div>
         <p id="loading-text">LOADING<span>.</span><span>.</span><span>.</span></p>
+        <p id="loading-stage" role="status" aria-live="polite"></p>
+        <p id="loading-meta"></p>
+        <div id="loading-steps" aria-hidden="true"></div>
       </div>
     </div>
     <div id="optionsContainer" style="opacity: 0">

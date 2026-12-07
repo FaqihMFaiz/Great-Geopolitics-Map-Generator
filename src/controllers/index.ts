@@ -68,6 +68,7 @@ export const Controllers = createRegistry(
     ProductionChains: () => import("@/controllers/economy/goods/production-chains").then(m => m.ProductionChains),
     BurgEconomyOverview: () =>
       import("@/controllers/economy/entities/burg-economy-overview").then(m => m.BurgEconomyOverview),
+    DiplomacyLedger: () => import("@/controllers/political/diplomacy-ledger").then(m => m.DiplomacyLedger),
     ProvincesEditor: () => import("@/controllers/political/provinces-editor").then(m => m.ProvincesEditor),
     ProvincesRegeneration: () =>
       import("@/controllers/political/provinces-regeneration").then(m => m.ProvincesRegeneration),

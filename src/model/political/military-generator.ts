@@ -221,17 +221,37 @@ class MilitaryModule {
     });
 
     const getType = (cell: number) => {
-      if ([1, 2, 3, 4].includes(cells.biome[cell])) return "nomadic";
-      if ([7, 8, 9, 12].includes(cells.biome[cell])) return "wetland";
+      const b = cells.biome[cell];
+      if (b >= 1 && b <= 4) return "nomadic";
+      if (b === 7 || b === 8 || b === 9 || b === 12) return "wetland";
       if (cells.h[cell] >= 70) return "highland";
       return "generic";
     };
 
-    function passUnitLimits(unit: MilitaryUnit, biome: number, state: number, culture: number, religion: number) {
-      if (unit.biomes && !unit.biomes.includes(biome)) return false;
-      if (unit.states && !unit.states.includes(state)) return false;
-      if (unit.cultures && !unit.cultures.includes(culture)) return false;
-      if (unit.religions && !unit.religions.includes(religion)) return false;
+    const allUnits = options.map.military.units;
+    const compiled = allUnits.map(unit => ({
+      unit,
+      ruralPerc: +unit.rural,
+      urbanPerc: +unit.urban,
+      biomes: unit.biomes ? new Set(unit.biomes) : null,
+      states: unit.states ? new Set(unit.states) : null,
+      cultures: unit.cultures ? new Set(unit.cultures) : null,
+      religions: unit.religions ? new Set(unit.religions) : null
+    }));
+    const ruralUnits = compiled.filter(u => !Number.isNaN(u.ruralPerc) && u.ruralPerc > 0);
+    const urbanUnits = compiled.filter(u => !Number.isNaN(u.urbanPerc) && u.urbanPerc > 0);
+
+    function passUnitLimits(
+      c: (typeof compiled)[number],
+      biome: number,
+      state: number,
+      culture: number,
+      religion: number
+    ) {
+      if (c.biomes && !c.biomes.has(biome)) return false;
+      if (c.states && !c.states.has(state)) return false;
+      if (c.cultures && !c.cultures.has(culture)) return false;
+      if (c.religions && !c.religions.has(religion)) return false;
       return true;
     }
 
@@ -256,10 +276,10 @@ class MilitaryModule {
         modifier = stateObj.type === "Naval" ? modifier / 1.2 : modifier / 1.8; // different landmass
       const type = getType(i);
 
-      for (const unit of options.map.military.units) {
-        const perc = +unit.rural;
-        if (Number.isNaN(perc) || perc <= 0 || !draft.modifiers[unit.name]) continue;
-        if (!passUnitLimits(unit, biome, state, culture, religion)) continue;
+      for (const entry of ruralUnits) {
+        const { unit, ruralPerc: perc } = entry;
+        if (!draft.modifiers[unit.name]) continue;
+        if (!passUnitLimits(entry, biome, state, culture, religion)) continue;
         if (unit.type === "naval" && !cells.haven[i]) continue; // only near-ocean cells create naval units
 
         const cellTypeMod =
@@ -315,10 +335,10 @@ class MilitaryModule {
       if (cells.f[b.cell] !== cells.f[stateObj.center]) m = stateObj.type === "Naval" ? m / 1.2 : m / 1.8; // different landmass
       const type = getType(b.cell);
 
-      for (const unit of options.map.military.units) {
-        const perc = +unit.urban;
-        if (Number.isNaN(perc) || perc <= 0 || !draft.modifiers[unit.name]) continue;
-        if (!passUnitLimits(unit, biome, state, culture!, religion)) continue;
+      for (const entry of urbanUnits) {
+        const { unit, urbanPerc: perc } = entry;
+        if (!draft.modifiers[unit.name]) continue;
+        if (!passUnitLimits(entry, biome, state, culture!, religion)) continue;
         if (unit.type === "naval" && (!b.port || !cells.haven[b.cell])) continue; // only ports create naval units
 
         const mod =
@@ -449,8 +469,11 @@ class MilitaryModule {
         });
 
       // generate name for regiments
+      let landOrder = 1;
+      let navalOrder = 1;
       regiments.forEach((r: Omit<Regiment, "s" | "t" | "type">) => {
-        r.name = this.getName(r as Regiment, regiments as Regiment[]);
+        const orderIndex = r.n ? navalOrder++ : landOrder++;
+        r.name = this.getName(r as Regiment, regiments as Regiment[], orderIndex);
         r.icon = this.getEmblem(r as Regiment);
         this.generateNote(r as Regiment, s);
       });
@@ -469,18 +492,30 @@ class MilitaryModule {
   private deployToFronts(states: State[]) {
     const { cells } = pack;
     const { p } = cells;
+    const hasEnemy = new Uint8Array(pack.states.length);
+    for (let sIdx = 1; sIdx < pack.states.length; sIdx++) {
+      if (pack.states[sIdx]?.diplomacy?.includes("Enemy")) hasEnemy[sIdx] = 1;
+    }
     const borders = new Map<number, { land: number[]; sea: Set<number> }>(); // by state; sea is water next to either side
     for (const i of cells.i) {
       const s = cells.state[i];
-      if (!s || cells.h[i] < 20) continue;
+      if (!s || !hasEnemy[s] || cells.h[i] < 20) continue;
       const relations = pack.states[s].diplomacy;
-      if (!relations?.includes("Enemy")) continue;
-      const enemies = cells.c[i].filter(n => cells.h[n] >= 20 && relations[cells.state[n]] === "Enemy");
+      if (!relations) continue;
+      const neighbors = cells.c[i];
+      const enemies: number[] = [];
+      for (const n of neighbors) {
+        if (cells.h[n] >= 20 && relations[cells.state[n]] === "Enemy") enemies.push(n);
+      }
       if (!enemies.length) continue;
-      if (!borders.has(s)) borders.set(s, { land: [], sea: new Set() });
-      const border = borders.get(s)!;
+      let border = borders.get(s);
+      if (!border) {
+        border = { land: [], sea: new Set() };
+        borders.set(s, border);
+      }
       border.land.push(i);
-      for (const n of [i, ...enemies]) for (const w of cells.c[n]) if (cells.h[w] < 20) border.sea.add(w);
+      for (const w of neighbors) if (cells.h[w] < 20) border.sea.add(w);
+      for (const n of enemies) for (const w of cells.c[n]) if (cells.h[w] < 20) border.sea.add(w);
     }
 
     // the border line, then lines of cells behind it
@@ -488,16 +523,38 @@ class MilitaryModule {
       const lines = [border];
       const seen = new Set(border);
       for (let depth = 1; depth <= FRONT_DEPTH; depth++) {
-        const line = lines[depth - 1].flatMap(i => cells.c[i]).filter(n => fits(n) && !seen.has(n) && seen.add(n));
+        const line: number[] = [];
+        for (const i of lines[depth - 1]) {
+          for (const n of cells.c[i]) {
+            if (fits(n) && !seen.has(n)) {
+              seen.add(n);
+              line.push(n);
+            }
+          }
+        }
         lines.push(line);
       }
       return lines;
     };
-    const fronts = new Map<number, { land: number[][]; sea: number[][] }>();
+    const bucketByFeature = (lines: number[][]) =>
+      lines.map(line => {
+        const byFeature = new Map<number, number[]>();
+        for (const cell of line) {
+          const f = cells.f[cell];
+          let bucket = byFeature.get(f);
+          if (!bucket) {
+            bucket = [];
+            byFeature.set(f, bucket);
+          }
+          bucket.push(cell);
+        }
+        return byFeature;
+      });
+    const fronts = new Map<number, { land: Map<number, number[]>[]; sea: Map<number, number[]>[] }>();
     for (const [s, { land, sea }] of borders) {
       fronts.set(s, {
-        land: deepen(land, n => cells.state[n] === s && cells.h[n] >= 20),
-        sea: deepen([...sea], n => cells.h[n] < 20)
+        land: bucketByFeature(deepen(land, n => cells.state[n] === s && cells.h[n] >= 20)),
+        sea: bucketByFeature(deepen([...sea], n => cells.h[n] < 20))
       });
     }
 
@@ -509,16 +566,23 @@ class MilitaryModule {
       findAllInQuadtree(x, y, width, placed).some(
         o => Math.abs(o.x - x) < width && Math.abs(o.y - y) < REGIMENT_SIZE * 3
       );
-    const deploy = (regiment: Regiment, lines: number[][], feature: number) => {
+    const deploy = (regiment: Regiment, lines: Map<number, number[]>[], feature: number) => {
       const { x, y } = regiment;
-      const distance = (i: number) => (p[i][0] - x) ** 2 + (p[i][1] - y) ** 2;
-      for (const line of lines) {
-        const target = line
-          .filter(i => cells.f[i] === feature)
-          .sort((a, b) => distance(a) - distance(b))
-          .find(i => !blocked(p[i][0], p[i][1]));
-        if (target === undefined) continue;
-        [regiment.x, regiment.y] = p[target];
+      for (const byFeature of lines) {
+        const bucket = byFeature.get(feature);
+        if (!bucket?.length) continue;
+        let bestCell = -1;
+        let bestDist = Infinity;
+        for (const i of bucket) {
+          const [cx, cy] = p[i];
+          const d2 = (cx - x) ** 2 + (cy - y) ** 2;
+          if (d2 < bestDist && !blocked(cx, cy)) {
+            bestDist = d2;
+            bestCell = i;
+          }
+        }
+        if (bestCell === -1) continue;
+        [regiment.x, regiment.y] = p[bestCell];
         placed.add({ x: regiment.x, y: regiment.y });
         return;
       }
@@ -538,7 +602,7 @@ class MilitaryModule {
     }
   }
 
-  getName(r: Regiment, regiments: Regiment[]) {
+  getName(r: Regiment, regiments: Regiment[], orderIndex?: number) {
     const cells = pack.cells;
     const proper = r.n
       ? null
@@ -547,7 +611,7 @@ class MilitaryModule {
         : cells.burg[r.cell] && pack.burgs[cells.burg[r.cell]]
           ? pack.burgs[cells.burg[r.cell]].name
           : null;
-    const number = nth(regiments.filter(reg => reg.n === r.n && reg.i < r.i).length + 1);
+    const number = nth(orderIndex ?? regiments.filter(reg => reg.n === r.n && reg.i < r.i).length + 1);
     const form = r.n ? "Fleet" : "Regiment";
     return `${number}${proper ? ` (${proper}) ` : ` `}${form}`;
   }

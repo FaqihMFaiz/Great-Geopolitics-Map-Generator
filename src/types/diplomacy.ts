@@ -76,6 +76,10 @@ export type DiplomaticWar = {
   occupiedProvinces: Record<number, number>; // provinceId -> occupying stateId
   attackerCasualties: number;
   defenderCasualties: number;
+  attackerPersonnelCasualties?: number;
+  defenderPersonnelCasualties?: number;
+  attackerUnitCasualties?: Record<string, number>;
+  defenderUnitCasualties?: Record<string, number>;
   battles: number;
   targetProvinceId?: number;
 };
@@ -157,6 +161,81 @@ export type StateDiplomacyMeta = {
   aiPersonality?: AiPersonalityId;
 };
 
+export type DiplomacyWorldHistoryEntry = {
+  cycle: number;
+  activeWars: number;
+  activeCrises: number;
+  treatyCount: number;
+  blocCount: number;
+  avgInfamy: number;
+  avgWarExhaustion: number;
+};
+
+export type ConquestTransfer = {
+  provinceId: number;
+  provinceName: string;
+  fromStateId: number;
+  fromStateName: string;
+  toStateId: number;
+  toStateName: string;
+};
+
+export type WarHistoryEntry = {
+  id: string;
+  warId: string;
+  name: string;
+  casusBelli: CasusBelliKind;
+  attackerLeaderId: number;
+  defenderLeaderId: number;
+  attackers: number[];
+  defenders: number[];
+  attackerNames: string[];
+  defenderNames: string[];
+  startedCycle: number;
+  endedCycle: number;
+  outcome: "attackers" | "defenders" | "white_peace";
+  victorLeaderId: number | null;
+  victorName: string;
+  finalWarscore: number;
+  attackerCasualties: number;
+  defenderCasualties: number;
+  attackerPersonnelCasualties?: number;
+  defenderPersonnelCasualties?: number;
+  attackerUnitCasualties?: Record<string, number>;
+  defenderUnitCasualties?: Record<string, number>;
+  battles: number;
+  conquests: ConquestTransfer[];
+  termsSummary: string[];
+  summary: string;
+};
+
+export type CrisisHistoryOutcome = "yield_demand" | "back_down" | "escalate_war" | "cancelled";
+
+export type CrisisHistoryEntry = {
+  id: string;
+  crisisId: string;
+  name: string;
+  kind: DiplomaticCrisisKind;
+  aggressorId: number;
+  defenderId: number;
+  aggressorName: string;
+  defenderName: string;
+  targetProvinceId?: number;
+  targetProvinceName?: string;
+  startedCycle: number;
+  resolvedCycle: number;
+  peakTension: number;
+  aggressorBackers: number[];
+  defenderBackers: number[];
+  abstained: number[];
+  aggressorBackerNames: string[];
+  defenderBackerNames: string[];
+  outcome: CrisisHistoryOutcome;
+  resultingWarId?: string;
+  conquest?: ConquestTransfer;
+  summary: string;
+};
+
 export type WorldDiplomacyRoot = {
   editMode: DiplomacyEditMode;
   treaties: DiplomaticTreaty[];
@@ -164,6 +243,9 @@ export type WorldDiplomacyRoot = {
   wars: DiplomaticWar[];
   crises: DiplomaticCrisis[];
   log: DiplomacyLogEntry[];
+  worldHistory?: DiplomacyWorldHistoryEntry[];
+  warHistory?: WarHistoryEntry[];
+  crisisHistory?: CrisisHistoryEntry[];
   allowAiWars: boolean;
   allowBorderChanges: boolean;
   cycle: number;
@@ -249,4 +331,6 @@ export type StateDiplomacySnapshot = {
   claimantsOnMe: number[];
   activeWars: DiplomaticWar[];
   activeCrises: DiplomaticCrisis[];
+  warHistory: WarHistoryEntry[];
+  crisisHistory: CrisisHistoryEntry[];
 };

@@ -37,6 +37,7 @@ import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
 import { Stability } from "@/model/political/stability";
+import { formatUnitCasualtiesBreakdown, formatWarCasualties, getWarCasualtyTotals } from "@/model/political/warfare";
 import {
   convertTemperature,
   getArea,
@@ -1697,7 +1698,14 @@ function exportGeographicalPdf(d: StateDossier): void {
 }
 
 function exportDiplomacyCsv(d: StateDossier): void {
-  if (!d.diplomacy.rows.length) {
+  const snap = d.diplomacy.snapshot;
+  const hasAny =
+    d.diplomacy.rows.length > 0 ||
+    snap.activeWars.length > 0 ||
+    snap.warHistory.length > 0 ||
+    snap.activeCrises.length > 0 ||
+    snap.crisisHistory.length > 0;
+  if (!hasAny) {
     tip(t("No diplomatic relations to export"), false, "warn");
     return;
   }
@@ -1716,11 +1724,11 @@ function exportDiplomacyCsv(d: StateDossier): void {
     "GDP",
     "Troops"
   ];
-  const rows = d.diplomacy.rows.map(r => {
-    const subMatch = d.diplomacy.snapshot.subjects.find(s => s.stateId === r.stateId);
+  const rows: (string | number)[][] = d.diplomacy.rows.map(r => {
+    const subMatch = snap.subjects.find(s => s.stateId === r.stateId);
     const tierLabel = subMatch ? SUBJECT_TIERS[subMatch.tier].shortLabel : "";
     const otherBloc = pack.states?.[r.stateId]?.diplomacyMeta?.blocId;
-    const blocName = d.diplomacy.snapshot.bloc?.id === otherBloc ? (d.diplomacy.snapshot.bloc?.name ?? "") : "";
+    const blocName = snap.bloc?.id === otherBloc ? (snap.bloc?.name ?? "") : "";
     return [
       r.stateId,
       r.fullName,
@@ -1737,11 +1745,94 @@ function exportDiplomacyCsv(d: StateDossier): void {
       r.troops
     ];
   });
+
+  if (snap.warHistory.length) {
+    rows.push([]);
+    rows.push([
+      "War & Conquest History",
+      "Conflict",
+      "Casus Belli",
+      "Period",
+      "Outcome",
+      "Attackers",
+      "Defenders",
+      "Warscore",
+      "Casualties (Units)",
+      "Casualties (Personnel)",
+      "Unit Losses",
+      "Conquests",
+      "Terms"
+    ]);
+    for (const w of snap.warHistory) {
+      const conquests = w.conquests.map(c => `${c.provinceName} (${c.fromStateName} -> ${c.toStateName})`).join("; ");
+      const c = getWarCasualtyTotals(w);
+      rows.push([
+        w.id,
+        w.name,
+        CASUS_BELLI_CATALOG[w.casusBelli]?.label || w.casusBelli,
+        `Cycle ${w.startedCycle}-${w.endedCycle}`,
+        w.outcome === "white_peace" ? "White Peace" : `Victor: ${w.victorName}`,
+        w.attackerNames.join("; "),
+        w.defenderNames.join("; "),
+        `${w.finalWarscore}%`,
+        c.totalUnits,
+        c.totalPersonnel,
+        formatUnitCasualtiesBreakdown(c.totalByUnit) || "-",
+        conquests || "-",
+        w.termsSummary.join("; ")
+      ]);
+    }
+  }
+
+  if (snap.crisisHistory.length) {
+    rows.push([]);
+    rows.push([
+      "Great Power Congress & Crisis History",
+      "Congress / Crisis",
+      "Flashpoint",
+      "Period",
+      "Outcome",
+      "Aggressor",
+      "Defender",
+      "Peak Tension",
+      "Aggressor Backers",
+      "Defender Backers",
+      "Resolution",
+      "",
+      ""
+    ]);
+    for (const c of snap.crisisHistory) {
+      rows.push([
+        c.id,
+        c.name,
+        CRISIS_CATALOG[c.kind]?.label || c.kind,
+        `Cycle ${c.startedCycle}-${c.resolvedCycle}`,
+        c.outcome,
+        c.aggressorName,
+        c.defenderName,
+        `${c.peakTension}%`,
+        c.aggressorBackerNames.join("; "),
+        c.defenderBackerNames.join("; "),
+        c.summary,
+        "",
+        ""
+      ]);
+    }
+  }
+
   Csv.download(`State ${d.state.name} Diplomacy`, headers, rows);
 }
 
 function exportDiplomacyPdf(d: StateDossier): void {
-  if (!d.diplomacy.rows.length) {
+  const snap = d.diplomacy.snapshot;
+  const hasAny =
+    d.diplomacy.rows.length > 0 ||
+    snap.activeWars.length > 0 ||
+    snap.warHistory.length > 0 ||
+    snap.activeCrises.length > 0 ||
+    snap.crisisHistory.length > 0 ||
+    snap.activeTreaties.length > 0;
+  if (!hasAny) {
     tip(t("No diplomatic relations to export"), false, "warn");
     return;
   }
@@ -1753,7 +1844,6 @@ function exportDiplomacyPdf(d: StateDossier): void {
   const unionInfo = TradeDiplomacy.getStateUnion(d.stateId);
   const embargoes = d.diplomacy.rows.filter(r => r.tradeStatus.toLowerCase().includes("embargo")).length;
   const pacts = d.diplomacy.rows.filter(r => r.tradeStatus && !r.tradeStatus.toLowerCase().includes("embargo")).length;
-  const snap = d.diplomacy.snapshot;
   const blocNote = snap.bloc ? `${POWER_BLOC_CATALOG[snap.bloc.kind].shortLabel}: ${snap.bloc.name}` : t("Non-Aligned");
   const subjectNote = snap.overlordId
     ? `${SUBJECT_TIERS[snap.subjectTier ?? "vassal"].shortLabel} (${snap.libertyDesire?.total ?? 0}% lib.)`
@@ -1775,8 +1865,8 @@ function exportDiplomacyPdf(d: StateDossier): void {
   const relationEntries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   const relationBars: PdfReportBar[] = relationEntries.map(([rel, count]) => ({
     label: RELATIONS[rel]?.label || rel,
-    valueText: `${count} (${rn((count / d.diplomacy.rows.length) * 100, 1)}%)`,
-    share: (count / d.diplomacy.rows.length) * 100,
+    valueText: `${count} (${rn((count / Math.max(1, d.diplomacy.rows.length)) * 100, 1)}%)`,
+    share: (count / Math.max(1, d.diplomacy.rows.length)) * 100,
     color: d.diplomacy.rows.find(r => r.relation === rel)?.relationColor
   }));
 
@@ -1804,145 +1894,321 @@ function exportDiplomacyPdf(d: StateDossier): void {
           tone: hostileTotal > 0 ? "negative" : "neutral"
         },
         {
-          label: t("Trade Pacts / Embargoes"),
-          value: `${pacts} / ${embargoes}`,
-          note: `${snap.activeTreaties.length} ${t("active treaties")}`,
+          label: t("Wars / Congresses"),
+          value: `${snap.activeWars.length + snap.warHistory.length} / ${snap.activeCrises.length + snap.crisisHistory.length}`,
+          note: `${snap.activeTreaties.length} ${t("treaties")} · ${pacts}/${embargoes} ${t("trade")}`,
           tone: "neutral"
         }
       ]
-    },
-    { type: "bars", title: t("Diplomatic Alignment Distribution"), items: relationBars },
-    { type: "section", title: t("Foreign Relations Register"), subtitle: `${d.diplomacy.rows.length} ${t("states")}` },
-    {
-      type: "table",
-      columns: [
-        { label: t("State"), weight: 1.8 },
-        { label: t("Form"), weight: 1.2 },
-        { label: t("Relation"), weight: 1.0 },
-        { label: t("Opinion"), weight: 0.7, align: "right" },
-        { label: t("Trade"), weight: 1.2 },
-        { label: t("Kinship"), weight: 1.1 },
-        { label: t("Population"), weight: 1.0, align: "right" },
-        { label: t("GDP"), weight: 1.0, align: "right" },
-        { label: t("Troops"), weight: 0.9, align: "right" }
-      ],
-      rows: d.diplomacy.rows.map(r => [
-        r.fullName,
-        r.form || "-",
-        RELATIONS[r.relation]?.label || r.relation,
-        r.opinion > 0 ? `+${r.opinion}` : String(r.opinion),
-        r.tradeStatus || "-",
-        kinshipLabel(r.kinship),
-        si(r.population),
-        r.gdp !== null ? si(r.gdp) : "-",
-        si(r.troops)
-      ])
     }
   ];
 
-  if (d.diplomacy.snapshot.activeTreaties.length) {
+  if (relationBars.length) {
+    blocks.push({ type: "bars", title: t("Diplomatic Alignment Distribution"), items: relationBars });
+  }
+
+  const getStateLabel = (id: number) => pack.states?.[id]?.fullName || pack.states?.[id]?.name || `State #${id}`;
+  if (
+    snap.bloc ||
+    snap.coalitionsAgainstMe.length ||
+    snap.overlordId ||
+    snap.claimedTargets.length ||
+    snap.claimantsOnMe.length
+  ) {
+    blocks.push({
+      type: "keyValue",
+      title: t("Blocs, Coalitions & Dynastic Standing"),
+      columns: 2,
+      items: [
+        {
+          label: t("Power Bloc"),
+          value: snap.bloc
+            ? `${snap.bloc.name} (${POWER_BLOC_CATALOG[snap.bloc.kind].label}, ${snap.bloc.cohesion}%)`
+            : t("Non-Aligned")
+        },
+        {
+          label: t("Coalitions Against Realm"),
+          value: snap.coalitionsAgainstMe.length ? snap.coalitionsAgainstMe.map(c => c.name).join(", ") : t("None")
+        },
+        {
+          label: t("Overlordship"),
+          value: snap.overlordId
+            ? `${getStateLabel(snap.overlordId)} (${SUBJECT_TIERS[snap.subjectTier ?? "vassal"].label}, ${snap.libertyDesire?.total ?? 0}% lib.)`
+            : t("Sovereign")
+        },
+        {
+          label: t("Dynastic Claims"),
+          value:
+            snap.claimedTargets.length || snap.claimantsOnMe.length
+              ? `${snap.claimedTargets.map(getStateLabel).join(", ") || "-"} | Claimants: ${snap.claimantsOnMe.map(getStateLabel).join(", ") || "-"}`
+              : t("None")
+        }
+      ]
+    });
+  }
+
+  if (d.diplomacy.rows.length) {
     blocks.push(
       {
         type: "section",
-        title: t("Active Treaties"),
-        subtitle: `${d.diplomacy.snapshot.activeTreaties.length} ${t("treaties")}`
+        title: t("Foreign Relations Register"),
+        subtitle: `${d.diplomacy.rows.length} ${t("states")}`
       },
       {
         type: "table",
         columns: [
-          { label: t("Treaty"), weight: 1.5 },
-          { label: t("Partner"), weight: 1.8 },
-          { label: t("Remaining"), weight: 0.9, align: "right" }
+          { label: t("State"), weight: 1.55 },
+          { label: t("Form"), weight: 1.0 },
+          { label: t("Relation"), weight: 0.9 },
+          { label: t("Opinion"), weight: 0.65, align: "right" },
+          { label: t("Treaties"), weight: 1.3 },
+          { label: t("Trade"), weight: 1.0 },
+          { label: t("Kinship"), weight: 0.95 },
+          { label: t("Population"), weight: 0.85, align: "right" },
+          { label: t("GDP"), weight: 0.85, align: "right" },
+          { label: t("Troops"), weight: 0.8, align: "right" }
         ],
-        rows: d.diplomacy.snapshot.activeTreaties.map(tr => {
+        rows: d.diplomacy.rows.map(r => [
+          r.fullName,
+          r.form || "-",
+          RELATIONS[r.relation]?.label || r.relation,
+          r.opinion > 0 ? `+${r.opinion}` : String(r.opinion),
+          r.treaties.join(", ") || "-",
+          r.tradeStatus || "-",
+          kinshipLabel(r.kinship),
+          si(r.population),
+          r.gdp !== null ? si(r.gdp) : "-",
+          si(r.troops)
+        ])
+      }
+    );
+  }
+
+  if (snap.activeTreaties.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("Active Treaties"),
+        subtitle: `${snap.activeTreaties.length} ${t("treaties")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Treaty"), weight: 1.4 },
+          { label: t("Partner"), weight: 1.6 },
+          { label: t("Terms"), weight: 1.0 },
+          { label: t("Remaining"), weight: 0.8, align: "right" },
+          { label: t("Annual Value"), weight: 0.9, align: "right" }
+        ],
+        rows: snap.activeTreaties.map(tr => {
           const partnerId = tr.fromStateId === d.stateId ? tr.toStateId : tr.fromStateId;
-          const partner = pack.states?.[partnerId]?.fullName || pack.states?.[partnerId]?.name || String(partnerId);
+          const dir =
+            tr.kind === "reparations"
+              ? tr.fromStateId === d.stateId
+                ? t("Paying")
+                : t("Receiving")
+              : tr.kind === "guarantee"
+                ? tr.fromStateId === d.stateId
+                  ? t("Guarantor")
+                  : t("Guaranteed")
+                : t("Mutual");
           return [
             TREATY_CATALOG[tr.kind]?.label || tr.kind,
-            partner,
-            tr.remainingMonths !== null ? `${Math.round(tr.remainingMonths)}m` : t("Indefinite")
+            getStateLabel(partnerId),
+            dir,
+            tr.remainingMonths !== null ? `${Math.round(tr.remainingMonths)}m` : t("Indefinite"),
+            tr.annualValue ? si(tr.annualValue) : "-"
           ];
         })
       }
     );
   }
 
-  if (d.diplomacy.snapshot.subjects.length) {
+  if (snap.subjects.length) {
     blocks.push(
       {
         type: "section",
         title: t("Subjects & Vassals"),
-        subtitle: `${d.diplomacy.snapshot.subjects.length} ${t("subjects")}`
+        subtitle: `${snap.subjects.length} ${t("subjects")}`
       },
       {
         type: "table",
         columns: [
-          { label: t("Subject Realm"), weight: 1.8 },
-          { label: t("Subject Tier"), weight: 1.2 },
-          { label: t("Liberty Desire"), weight: 0.9, align: "right" },
-          { label: t("Tribute"), weight: 0.7, align: "right" }
+          { label: t("Subject Realm"), weight: 1.5 },
+          { label: t("Subject Tier"), weight: 1.05 },
+          { label: t("Liberty Desire"), weight: 0.85, align: "right" },
+          { label: t("Tribute"), weight: 0.7, align: "right" },
+          { label: t("Supporters"), weight: 1.5 }
         ],
-        rows: d.diplomacy.snapshot.subjects.map(sub => [
+        rows: snap.subjects.map(sub => [
           sub.name,
           SUBJECT_TIERS[sub.tier].label,
           `${sub.libertyDesire}%`,
-          `${rn(sub.tributeShare * 100)}%`
+          `${rn(sub.tributeShare * 100)}%`,
+          sub.supporters.map(getStateLabel).join(", ") || "-"
         ])
       }
     );
   }
 
-  if (d.diplomacy.snapshot.activeWars.length) {
+  if (snap.activeWars.length) {
     blocks.push(
       {
         type: "section",
         title: t("Active Wars"),
-        subtitle: `${d.diplomacy.snapshot.activeWars.length} ${t("active conflicts")}`
+        subtitle: `${snap.activeWars.length} ${t("active conflicts")}`
       },
       {
         type: "table",
         columns: [
-          { label: t("Conflict"), weight: 1.8 },
-          { label: t("Casus Belli"), weight: 1.2 },
-          { label: t("Warscore"), weight: 0.8, align: "right" },
-          { label: t("Occupied"), weight: 0.8, align: "right" }
+          { label: t("Conflict"), weight: 1.4 },
+          { label: t("Casus Belli"), weight: 0.9 },
+          { label: t("Started"), weight: 0.65, align: "right" },
+          { label: t("Warscore"), weight: 0.7, align: "right" },
+          { label: t("Attackers"), weight: 1.3 },
+          { label: t("Defenders"), weight: 1.3 },
+          { label: t("Casualties"), weight: 1.1, align: "right" },
+          { label: t("Occupied"), weight: 1.2 }
         ],
-        rows: d.diplomacy.snapshot.activeWars.map(war => [
-          war.name,
-          CASUS_BELLI_CATALOG[war.casusBelli]?.label || war.casusBelli,
-          `${Math.round(war.warscore)}%`,
-          String(Object.keys(war.occupiedProvinces).length)
+        rows: snap.activeWars.map(war => {
+          const c = getWarCasualtyTotals(war);
+          return [
+            war.name,
+            CASUS_BELLI_CATALOG[war.casusBelli]?.label || war.casusBelli,
+            `#${war.startedCycle}`,
+            `${Math.round(war.warscore)}%`,
+            war.attackers.map(getStateLabel).join(", "),
+            war.defenders.map(getStateLabel).join(", "),
+            formatWarCasualties(c.totalUnits, c.totalPersonnel),
+            Object.entries(war.occupiedProvinces)
+              .map(([pid, occId]) => `${pack.provinces?.[Number(pid)]?.name || pid} (${getStateLabel(occId)})`)
+              .join(", ") || "-"
+          ];
+        })
+      }
+    );
+  }
+
+  if (snap.warHistory.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("War & Conquest History"),
+        subtitle: `${snap.warHistory.length} ${t("concluded wars")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Conflict"), weight: 1.35 },
+          { label: t("Casus Belli"), weight: 0.85 },
+          { label: t("Period"), weight: 0.75, align: "right" },
+          { label: t("Outcome"), weight: 1.1 },
+          { label: t("Belligerents"), weight: 1.65 },
+          { label: t("Warscore"), weight: 0.65, align: "right" },
+          { label: t("Casualties"), weight: 1.1, align: "right" },
+          { label: t("Conquests & Terms"), weight: 1.7 }
+        ],
+        rows: snap.warHistory.map(w => {
+          const conquests = w.conquests.map(c => `${c.provinceName} (${c.fromStateName} -> ${c.toStateName})`);
+          const terms = w.termsSummary.filter(term => !term.startsWith(`${t("Ceded")} `));
+          const c = getWarCasualtyTotals(w);
+          return [
+            w.name,
+            CASUS_BELLI_CATALOG[w.casusBelli]?.label || w.casusBelli,
+            `${w.startedCycle}-${w.endedCycle}`,
+            w.outcome === "white_peace" ? t("White Peace") : `${t("Victor")}: ${w.victorName}`,
+            `${w.attackerNames.join(", ")} vs ${w.defenderNames.join(", ")}`,
+            `${w.finalWarscore}%`,
+            formatWarCasualties(c.totalUnits, c.totalPersonnel),
+            [...conquests, ...terms].join("; ") || w.summary
+          ];
+        })
+      }
+    );
+  }
+
+  if (snap.activeCrises.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("Diplomatic Crises"),
+        subtitle: `${snap.activeCrises.length} ${t("active congresses")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Crisis"), weight: 1.5 },
+          { label: t("Flashpoint"), weight: 1.0 },
+          { label: t("Tension"), weight: 0.7, align: "right" },
+          { label: t("Aggressor & Backers"), weight: 1.5 },
+          { label: t("Defender & Backers"), weight: 1.5 }
+        ],
+        rows: snap.activeCrises.map(cr => [
+          cr.name,
+          CRISIS_CATALOG[cr.kind]?.label || cr.kind,
+          `${Math.round(cr.tension)}%`,
+          cr.aggressorBackers.map(getStateLabel).join(", "),
+          cr.defenderBackers.map(getStateLabel).join(", ")
         ])
       }
     );
   }
 
-  if (d.diplomacy.snapshot.activeCrises.length) {
+  if (snap.crisisHistory.length) {
     blocks.push(
       {
         type: "section",
-        title: t("Diplomatic Crises"),
-        subtitle: `${d.diplomacy.snapshot.activeCrises.length} ${t("active congresses")}`
+        title: t("Great Power Congress & Crisis History"),
+        subtitle: `${snap.crisisHistory.length} ${t("recorded congresses")}`
       },
       {
         type: "table",
         columns: [
-          { label: t("Crisis"), weight: 1.8 },
-          { label: t("Flashpoint"), weight: 1.2 },
-          { label: t("Tension"), weight: 0.8, align: "right" }
+          { label: t("Congress / Crisis"), weight: 1.35 },
+          { label: t("Flashpoint"), weight: 0.9 },
+          { label: t("Period"), weight: 0.7, align: "right" },
+          { label: t("Tension"), weight: 0.6, align: "right" },
+          { label: t("Outcome"), weight: 0.85 },
+          { label: t("Aggressor & Backers"), weight: 1.25 },
+          { label: t("Defender & Backers"), weight: 1.25 },
+          { label: t("Resolution"), weight: 1.7 }
         ],
-        rows: d.diplomacy.snapshot.activeCrises.map(cr => [
-          cr.name,
-          CRISIS_CATALOG[cr.kind]?.label || cr.kind,
-          `${Math.round(cr.tension)}%`
+        rows: snap.crisisHistory.map(c => [
+          c.name,
+          CRISIS_CATALOG[c.kind]?.label || c.kind,
+          `${c.startedCycle}-${c.resolvedCycle}`,
+          `${c.peakTension}%`,
+          c.outcome,
+          c.aggressorBackerNames.join(", "),
+          c.defenderBackerNames.join(", "),
+          c.summary
         ])
+      }
+    );
+  }
+
+  if (d.diplomacy.log.length) {
+    blocks.push(
+      {
+        type: "section",
+        title: t("Diplomatic Chronicle"),
+        subtitle: `${d.diplomacy.log.length} ${t("events")}`
+      },
+      {
+        type: "table",
+        columns: [
+          { label: t("Cycle"), weight: 0.6, align: "right" },
+          { label: t("Event"), weight: 1.2 },
+          { label: t("Summary"), weight: 3.4 }
+        ],
+        rows: d.diplomacy.log.map(ev => [`#${ev.cycle}`, ev.kind.replace(/_/g, " "), ev.summary])
       }
     );
   }
 
   downloadReportPdf(
     `State - ${d.state.name} - Diplomacy`,
-    makeReportBase(d, t("Foreign Affairs & Diplomatic Dossier"), fullName, blocks)
+    makeReportBase(d, t("Foreign Affairs & Diplomatic Dossier"), fullName, blocks, "landscape")
   );
 }
 

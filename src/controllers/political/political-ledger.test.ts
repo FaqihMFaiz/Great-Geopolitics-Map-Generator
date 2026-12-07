@@ -217,6 +217,14 @@ describe("Global Political Ledger", () => {
     expect(pdf.orientation).toBe("landscape");
     expect(pdf.blocks.some(b => b.type === "sparklines")).toBe(true);
     expect(pdf.blocks.some(b => b.type === "table")).toBe(true);
+    const pdfJson = JSON.stringify(pdf);
+    expect(pdfJson).toContain("Factions, Estates & Administration");
+    expect(pdfJson).toContain("Rulers, Dynasties & Succession");
+    expect(pdfJson).toContain("Ruling Houses & Shared Dynasties");
+    expect(pdfJson).toContain("Active Political & Succession Crises");
+    expect(pdfJson).toContain("Provincial Separatism & Unrest Flashpoints");
+    expect(pdfJson).toContain("World Political Chronicle");
+    expect(pdfJson).toContain("World Political History by Cycle");
   });
 
   it("mounts #politicalLedger into #dialogs and opens the dialog", () => {

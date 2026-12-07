@@ -2909,6 +2909,44 @@ body.view-only #scaleBar {
   margin: 0 0.15em;
 }
 
+.map-hud-domain-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-elevated, rgba(0, 0, 0, 0.06));
+  flex-shrink: 0;
+}
+
+.map-hud-domain-btn {
+  padding: 0.2em 0.55em;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 0.92em;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.map-hud-domain-btn.active {
+  background: var(--header);
+  color: #ffffff;
+}
+
+.map-hud-domain-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18em;
+}
+
+.map-hud-domain-slot[hidden] {
+  display: none;
+}
+
 :root[data-theme="dark"] .dialog-window,
 :root[data-theme="dark"] #options {
   font-variant-numeric: tabular-nums;
@@ -3332,4 +3370,116 @@ input[type="range"]:active::-moz-range-thumb {
   flex-wrap: wrap;
   gap: 0.25em;
   margin-top: 0.28em;
+}
+
+/* Simulation Step Progress Modal */
+.sim-progress-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(24, 16, 14, 0.36);
+  backdrop-filter: blur(3px);
+}
+
+.sim-progress-card {
+  width: min(410px, calc(100vw - 28px));
+  padding: 1em 1.2em;
+  border-radius: var(--ui-radius, 8px);
+  border: 1px solid var(--ui-border-strong, #6b253b);
+  background: var(--ui-surface-elevated, #f7f0e2);
+  color: var(--ui-text, #2c1b18);
+  box-shadow: var(--ui-shadow, 0 14px 36px rgba(0, 0, 0, 0.28));
+  font-family: var(--sans-serif);
+  font-size: 13px;
+}
+
+.sim-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+}
+
+.sim-progress-title {
+  font-size: 1.08em;
+  font-weight: 700;
+}
+
+.sim-progress-badge {
+  padding: 0.14em 0.5em;
+  border-radius: 999px;
+  font-size: 0.82em;
+  font-weight: 700;
+  background: var(--header, #6b253b);
+  color: var(--header-color, #fff);
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-progress-stage {
+  margin-top: 0.55em;
+  font-weight: 600;
+  color: var(--header, #6b253b);
+}
+
+.sim-progress-track {
+  height: 7px;
+  margin: 0.45em 0 0.35em;
+  border-radius: 999px;
+  background: var(--ui-notch-light, rgba(0, 0, 0, 0.1));
+  overflow: hidden;
+}
+
+.sim-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--header, #6b253b), #c89b3c);
+  transition: width 100ms ease-out;
+}
+
+.sim-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.84em;
+  color: var(--ui-text-muted, #665);
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-progress-list {
+  list-style: none;
+  margin: 0.65em 0 0;
+  padding: 0.55em 0 0;
+  border-top: 1px solid var(--ui-border, #d8cfbe);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+}
+
+.sim-progress-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: 0.88em;
+}
+
+.sim-progress-item.done {
+  color: var(--ui-positive, #276e3f);
+}
+
+.sim-progress-item.active {
+  font-weight: 700;
+  color: var(--ui-text, #2c1b18);
+}
+
+.sim-progress-item.pending {
+  opacity: 0.55;
+}
+
+.sim-progress-dot {
+  width: 1em;
+  text-align: center;
+  font-weight: 700;
 }

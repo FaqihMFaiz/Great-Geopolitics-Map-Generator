@@ -15,6 +15,7 @@ import { TradeDependency } from "@/model/economy/trade-dependency";
 import { Politics } from "@/model/political/politics";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
+import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { getFileName } from "@/services/io/file-name";
@@ -22,6 +23,7 @@ import { downloadReportPdf, type PdfReportBlock, type PdfReportDocument } from "
 import type { BankingHubRank, EconomicShock, EconomicShockLogEntry, EconomicShockType } from "@/types/economy";
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
+import { runSimulationWithProgress } from "@/ui/sim-progress";
 import { tip } from "@/ui/tooltips";
 import { downloadFile } from "@/utils/file-utils";
 import { t } from "@/utils/i18n";
@@ -656,103 +658,161 @@ export function buildLedgerPdfDocument(data: EconomicLedgerData): PdfReportDocum
   blocks.push(
     {
       type: "table",
-      title: t("State Economic & Fiscal Rankings"),
+      title: t("State Economic Output & Trade"),
       columns: [
         { label: "#", weight: 0.4, align: "right" },
-        { label: t("State"), weight: 1.75 },
-        { label: t("GDP"), weight: 0.9, align: "right" },
-        { label: t("GDP/Cap"), weight: 0.8, align: "right" },
-        { label: t("Trade Bal."), weight: 0.9, align: "right" },
-        { label: t("Reserves"), weight: 0.85, align: "right" },
-        { label: t("Debt"), weight: 0.85, align: "right" },
-        { label: t("Rate"), weight: 0.65, align: "right" },
-        { label: t("Infl. %"), weight: 0.65, align: "right" },
-        { label: t("Status"), weight: 0.85 }
+        { label: t("State"), weight: 1.65 },
+        { label: t("Pop"), weight: 0.75, align: "right" },
+        { label: t("GDP"), weight: 0.85, align: "right" },
+        { label: t("GDP/Cap"), weight: 0.75, align: "right" },
+        { label: t("Exports"), weight: 0.8, align: "right" },
+        { label: t("Imports"), weight: 0.8, align: "right" },
+        { label: t("Trade Bal."), weight: 0.85, align: "right" },
+        { label: t("Ind. Share"), weight: 0.7, align: "right" },
+        { label: t("Prosperity"), weight: 0.75, align: "right" }
       ],
       rows: data.states.map((s, idx) => [
         String(idx + 1),
         s.name,
+        si(s.population),
         formatPrice(s.gdp),
         formatPrice(s.gdpPerCapita),
+        formatPrice(s.exports),
+        formatPrice(s.imports),
         formatPrice(s.tradeBalance),
-        formatPrice(s.reserve),
-        formatPrice(s.debt),
-        `${s.interestRatePct}%`,
-        `${s.inflationPct}%`,
-        s.status
+        `${s.industrialSharePct}%`,
+        `${s.prosperityPct}%`
       ])
     },
     {
       type: "table",
+      title: t("State Sovereign Finance & Debt"),
+      columns: [
+        { label: t("State"), weight: 1.6 },
+        { label: t("Reserves"), weight: 0.85, align: "right" },
+        { label: t("Debt"), weight: 0.85, align: "right" },
+        { label: t("Net Reserve"), weight: 0.9, align: "right" },
+        { label: t("Debt/GDP"), weight: 0.75, align: "right" },
+        { label: t("Rate"), weight: 0.65, align: "right" },
+        { label: t("Minting"), weight: 0.65, align: "right" },
+        { label: t("Creditor"), weight: 1.25 },
+        { label: t("Infl. %"), weight: 0.65, align: "right" },
+        { label: t("Status"), weight: 0.85 }
+      ],
+      rows: data.states.map(s => [
+        s.name,
+        formatPrice(s.reserve),
+        formatPrice(s.debt),
+        formatPrice(s.netReserve),
+        `${s.debtToGdpPct}%`,
+        `${s.interestRatePct}%`,
+        `${s.mintingPct}%`,
+        s.creditor || "-",
+        `${s.inflationPct}%`,
+        s.status
+      ])
+    }
+  );
+
+  if (data.bankingHubs.length) {
+    blocks.push({
+      type: "table",
+      title: t("Global Banking Hubs"),
+      columns: [
+        { label: "#", weight: 0.4, align: "right" },
+        { label: t("State"), weight: 1.6 },
+        { label: t("Hub Score"), weight: 0.8, align: "right" },
+        { label: t("Banking Liquidity"), weight: 1.1, align: "right" },
+        { label: t("Interest Earned"), weight: 1.0, align: "right" },
+        { label: t("Debtors"), weight: 0.7, align: "right" }
+      ],
+      rows: data.bankingHubs.map((h, idx) => [
+        String(idx + 1),
+        h.stateName,
+        String(rn(h.score, 1)),
+        formatPrice(h.bankingLiquidity),
+        formatPrice(h.interestEarned),
+        String(h.debtorCount)
+      ])
+    });
+  }
+
+  blocks.push(
+    {
+      type: "table",
       title: t("Economic Spheres & Global Banking Hubs"),
       columns: [
-        { label: t("State"), weight: 1.7 },
-        { label: t("Role"), weight: 1.0 },
-        { label: t("Dominant Power"), weight: 1.5 },
+        { label: t("State"), weight: 1.55 },
+        { label: t("Role"), weight: 0.95 },
+        { label: t("Dominant Power"), weight: 1.4 },
         { label: t("Dep. Index"), weight: 0.75, align: "right" },
-        { label: t("Top Partner"), weight: 1.4 },
-        { label: t("Leverage"), weight: 0.75, align: "right" }
+        { label: t("Openness"), weight: 0.75, align: "right" },
+        { label: t("Top Partner"), weight: 1.3 },
+        { label: t("Leverage"), weight: 0.7, align: "right" },
+        { label: t("Foreign Debt"), weight: 0.9, align: "right" }
       ],
       rows: data.spheres.map(r => [
         r.name,
         r.role,
         r.dominantPower,
         `${r.dependencyIndex}/100`,
+        `${r.opennessPct}%`,
         r.topPartner,
-        String(r.leverageScore)
+        String(r.leverageScore),
+        formatPrice(r.foreignDebtHeld)
       ])
     },
     {
       type: "table",
-      title: t("Top 20 Burgs by Daily GDP"),
+      title: t("All Burgs by Daily GDP"),
       columns: [
         { label: "#", weight: 0.45, align: "right" },
-        { label: t("Burg"), weight: 1.7 },
-        { label: t("State"), weight: 1.5 },
-        { label: t("Pop"), weight: 0.9, align: "right" },
-        { label: t("GDP"), weight: 1.0, align: "right" },
-        { label: t("GDP/Cap"), weight: 0.9, align: "right" },
-        { label: t("Prosperity"), weight: 0.9, align: "right" },
-        { label: t("Top Good"), weight: 1.3 }
+        { label: t("Burg"), weight: 1.55 },
+        { label: t("State"), weight: 1.4 },
+        { label: t("Pop"), weight: 0.8, align: "right" },
+        { label: t("GDP"), weight: 0.9, align: "right" },
+        { label: t("GDP/Cap"), weight: 0.8, align: "right" },
+        { label: t("Prosperity"), weight: 0.8, align: "right" },
+        { label: t("Treasury"), weight: 0.85, align: "right" },
+        { label: t("Top Good"), weight: 1.2 }
       ],
-      rows: data.burgs
-        .slice(0, 20)
-        .map((b, idx) => [
-          String(idx + 1),
-          b.name,
-          b.stateName,
-          si(b.population),
-          formatPrice(b.gdp),
-          formatPrice(b.gdpPerCapita),
-          `${b.prosperityPct}%`,
-          b.topGood
-        ])
+      rows: data.burgs.map((b, idx) => [
+        String(idx + 1),
+        b.name,
+        b.stateName,
+        si(b.population),
+        formatPrice(b.gdp),
+        formatPrice(b.gdpPerCapita),
+        `${b.prosperityPct}%`,
+        formatPrice(b.treasury),
+        b.topGood
+      ])
     },
     {
       type: "table",
-      title: t("Top 20 Markets by Trade Volume"),
+      title: t("All Markets by Trade Volume"),
       columns: [
         { label: "#", weight: 0.45, align: "right" },
-        { label: t("Market"), weight: 1.7 },
-        { label: t("State"), weight: 1.5 },
-        { label: t("Volume"), weight: 1.0, align: "right" },
-        { label: t("Exports"), weight: 0.95, align: "right" },
-        { label: t("Imports"), weight: 0.95, align: "right" },
-        { label: t("Margin"), weight: 0.9, align: "right" },
-        { label: t("Price Stress"), weight: 1.1, align: "right" }
+        { label: t("Market"), weight: 1.55 },
+        { label: t("State"), weight: 1.35 },
+        { label: t("Volume"), weight: 0.9, align: "right" },
+        { label: t("Exports"), weight: 0.85, align: "right" },
+        { label: t("Imports"), weight: 0.85, align: "right" },
+        { label: t("Trade Bal."), weight: 0.85, align: "right" },
+        { label: t("Margin"), weight: 0.8, align: "right" },
+        { label: t("Price Stress"), weight: 1.05, align: "right" }
       ],
-      rows: data.markets
-        .slice(0, 20)
-        .map((m, idx) => [
-          String(idx + 1),
-          m.name,
-          m.stateName,
-          formatPrice(m.volume),
-          formatPrice(m.exports),
-          formatPrice(m.imports),
-          formatPrice(m.margin),
-          `${m.stressPct}% (${m.tierLabel})`
-        ])
+      rows: data.markets.map((m, idx) => [
+        String(idx + 1),
+        m.name,
+        m.stateName,
+        formatPrice(m.volume),
+        formatPrice(m.exports),
+        formatPrice(m.imports),
+        formatPrice(m.tradeBalance),
+        formatPrice(m.margin),
+        `${m.stressPct}% (${m.tierLabel})`
+      ])
     }
   );
 
@@ -761,12 +821,54 @@ export function buildLedgerPdfDocument(data: EconomicLedgerData): PdfReportDocum
       type: "table",
       title: t("Active World Shocks"),
       columns: [
-        { label: t("Event"), weight: 2.2 },
-        { label: t("Type"), weight: 1.1 },
-        { label: t("Severity"), weight: 0.8, align: "right" },
-        { label: t("Remaining"), weight: 0.9, align: "right" }
+        { label: t("Event"), weight: 2.1 },
+        { label: t("Type"), weight: 1.0 },
+        { label: t("Severity"), weight: 0.75, align: "right" },
+        { label: t("Remaining"), weight: 0.8, align: "right" },
+        { label: t("Started Cycle"), weight: 0.8, align: "right" }
       ],
-      rows: data.shocks.map(s => [s.label, s.type, `${rn(s.severity * 100, 0)}%`, `${s.remainingCycles} mo`])
+      rows: data.shocks.map(s => [
+        s.label,
+        s.type,
+        `${rn(s.severity * 100, 0)}%`,
+        `${s.remainingCycles} mo`,
+        `#${s.startedCycle}`
+      ])
+    });
+  }
+
+  if (data.shockLog.length) {
+    blocks.push({
+      type: "table",
+      title: t("Economic Shock Chronicle"),
+      columns: [
+        { label: t("Cycle"), weight: 0.65, align: "right" },
+        { label: t("Type"), weight: 1.0 },
+        { label: t("Event"), weight: 1.6 },
+        { label: t("Detail"), weight: 2.4 }
+      ],
+      rows: data.shockLog.map(ev => [`#${ev.cycle}`, ev.type, ev.label, ev.detail])
+    });
+  }
+
+  if (data.trends.length) {
+    blocks.push({
+      type: "table",
+      title: t("World Multi-Cycle Economic History"),
+      columns: [
+        { label: t("Cycle"), weight: 0.7, align: "right" },
+        { label: t("World Daily GDP"), weight: 1.2, align: "right" },
+        { label: t("Total Sovereign Debt"), weight: 1.2, align: "right" },
+        { label: t("Avg Inflation %"), weight: 1.0, align: "right" },
+        { label: t("Avg Prosperity %"), weight: 1.0, align: "right" }
+      ],
+      rows: data.trends.map(tr => [
+        `#${tr.cycle}`,
+        formatPrice(tr.worldGdp),
+        formatPrice(tr.totalDebt),
+        `${tr.avgInflationPct}%`,
+        `${tr.avgProsperityPct}%`
+      ])
     });
   }
 
@@ -815,6 +917,7 @@ function afterSimStep(res: SimulationStepResult): void {
   }
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
+  DiplomaticLenses.redraw();
   refreshEditors();
 
   const msg = t("Simulated {{cycles}} cycles ({{months}} mo)", {
@@ -913,6 +1016,7 @@ function triggerShock(): void {
   EconomicShocks.add({ type, label: `${meta.label()}: ${targetName}`, severity, remainingCycles, ...extra });
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
+  DiplomaticLenses.redraw();
   refreshEditors();
   render();
 }
@@ -1056,16 +1160,25 @@ function bindEvents(): void {
 
     if (action === "refresh") return render();
     if (action === "simMonth") {
-      afterSimStep(EconomySimulation.simulateMonth());
-      return render();
+      void runSimulationWithProgress("month", res => {
+        afterSimStep(res);
+        render();
+      });
+      return;
     }
     if (action === "simYear") {
-      afterSimStep(EconomySimulation.simulateYear());
-      return render();
+      void runSimulationWithProgress("year", res => {
+        afterSimStep(res);
+        render();
+      });
+      return;
     }
     if (action === "simFiveYears") {
-      afterSimStep(EconomySimulation.simulateFiveYears());
-      return render();
+      void runSimulationWithProgress("fiveYears", res => {
+        afterSimStep(res);
+        render();
+      });
+      return;
     }
     if (action === "resetSim") {
       EconomySimulation.resetHistory();

@@ -6,6 +6,7 @@ import { REGIME_FAMILY_COLORS, REGIME_FAMILY_LABELS } from "@/model/political/po
 import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
 import { Layers } from "@/renderers/layers";
+import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { getFileName } from "@/services/io/file-name";
@@ -14,6 +15,7 @@ import type { PoliticalEventEntry, PoliticalWorldHistoryEntry, RegimeFamily } fr
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { zoomTo } from "@/ui/map/zoom";
+import { runSimulationWithProgress } from "@/ui/sim-progress";
 import { tip } from "@/ui/tooltips";
 import { downloadFile } from "@/utils/file-utils";
 import { t } from "@/utils/i18n";
@@ -516,32 +518,118 @@ export function buildPoliticalLedgerPdfDocument(data: PoliticalLedgerData): PdfR
     });
   }
 
-  blocks.push({
-    type: "table",
-    title: t("Regimes, Legitimacy & Stability Ranking"),
-    columns: [
-      { label: t("State"), weight: 1.6 },
-      { label: t("Regime"), weight: 1.45 },
-      { label: t("Legitimacy"), weight: 0.75, align: "right" },
-      { label: t("Stability"), weight: 0.7, align: "right" },
-      { label: t("Dominant Estate"), weight: 1.35 },
-      { label: t("Dynasty"), weight: 1.05 },
-      { label: t("Avg Unrest"), weight: 0.7, align: "right" },
-      { label: t("Status"), weight: 1.0 }
-    ],
-    rows: data.states
-      .slice(0, 28)
-      .map(s => [
+  blocks.push(
+    {
+      type: "table",
+      title: t("Regimes, Legitimacy & Stability Ranking"),
+      columns: [
+        { label: t("State"), weight: 1.5 },
+        { label: t("Regime"), weight: 1.35 },
+        { label: t("Legitimacy"), weight: 0.75, align: "right" },
+        { label: t("Stability"), weight: 0.7, align: "right" },
+        { label: t("Avg Unrest"), weight: 0.7, align: "right" },
+        { label: t("Max Sep."), weight: 0.7, align: "right" },
+        { label: t("Cultural Policy"), weight: 1.1 },
+        { label: t("Status"), weight: 1.0 }
+      ],
+      rows: data.states.map(s => [
         s.name,
-        s.regimeLabel,
+        `${s.regimeLabel} (${s.legitimacyLabel})`,
         `${s.legitimacy}/100`,
         `${s.stabilityPct}%`,
-        `${s.dominantEstate} (${s.dominantClout}%)`,
-        s.dynasty || "—",
-        `${s.avgUnrest}`,
+        `${s.avgUnrest}/100`,
+        `${s.maxSeparatism}%`,
+        s.culturalPolicyLabel,
         s.status
       ])
-  });
+    },
+    {
+      type: "table",
+      title: t("Factions, Estates & Administration"),
+      columns: [
+        { label: t("State"), weight: 1.45 },
+        { label: t("Dominant Estate"), weight: 1.25 },
+        { label: t("Clout"), weight: 0.6, align: "right" },
+        { label: t("Approval"), weight: 0.65, align: "right" },
+        { label: t("Parliament"), weight: 1.1 },
+        { label: t("Coalition"), weight: 0.7, align: "right" },
+        { label: t("Privileges"), weight: 0.65, align: "right" },
+        { label: t("Admin Cap / Sprawl"), weight: 1.1, align: "right" },
+        { label: t("Tax Eff."), weight: 0.65, align: "right" }
+      ],
+      rows: data.states.map(s => [
+        s.name,
+        s.dominantEstate,
+        `${s.dominantClout}%`,
+        `${s.dominantApproval}/100`,
+        s.parliamentLabel,
+        s.isElected ? `${s.coalitionSeats}%` : "-",
+        String(s.privilegeCount),
+        `${s.adminCap}/${s.adminSprawl} (${s.adminRatio}x)`,
+        `${s.taxEfficiencyPct}%`
+      ])
+    },
+    {
+      type: "table",
+      title: t("Rulers, Dynasties & Succession"),
+      columns: [
+        { label: t("State"), weight: 1.4 },
+        { label: t("Ruler"), weight: 1.4 },
+        { label: t("Dynasty"), weight: 1.05 },
+        { label: t("Age"), weight: 0.5, align: "right" },
+        { label: t("Traits"), weight: 1.4 },
+        { label: t("Succession Law"), weight: 1.15 },
+        { label: t("Heir / Next Election"), weight: 1.4 }
+      ],
+      rows: data.states.map(s => [
+        s.name,
+        `${s.rulerTitle} ${s.rulerName}`,
+        s.dynasty || "-",
+        String(Math.floor(s.rulerAge)),
+        s.traitsText || "-",
+        s.successionLabel,
+        s.heirOrElection
+      ])
+    }
+  );
+
+  if (data.dynasties.length) {
+    blocks.push({
+      type: "table",
+      title: t("Ruling Houses & Shared Dynasties"),
+      columns: [
+        { label: t("Dynasty"), weight: 1.3 },
+        { label: t("Realms"), weight: 0.6, align: "right" },
+        { label: t("Thrones & Rulers"), weight: 3.4 }
+      ],
+      rows: data.dynasties.map(d => [
+        d.dynasty,
+        String(d.count),
+        d.members.map(m => `${m.name} (${m.rulerTitle} ${m.rulerName})`).join(", ")
+      ])
+    });
+  }
+
+  if (data.crises.length) {
+    blocks.push({
+      type: "table",
+      title: t("Active Political & Succession Crises"),
+      columns: [
+        { label: t("State"), weight: 1.5 },
+        { label: t("Kind"), weight: 0.9 },
+        { label: t("Crisis"), weight: 1.8 },
+        { label: t("Remaining"), weight: 0.85, align: "right" },
+        { label: t("Legitimacy Drag"), weight: 0.9, align: "right" }
+      ],
+      rows: data.crises.map(c => [
+        c.stateName,
+        c.kind === "succession" ? t("Succession") : t("Political"),
+        c.label,
+        `${c.monthsRemaining}m`,
+        `-${c.legitimacyDrag}`
+      ])
+    });
+  }
 
   if (data.hotspots.length) {
     blocks.push({
@@ -556,17 +644,59 @@ export function buildPoliticalLedgerPdfDocument(data: PoliticalLedgerData): PdfR
         { label: t("Separatism"), weight: 0.75, align: "right" },
         { label: t("Drivers"), weight: 1.8 }
       ],
-      rows: data.hotspots
-        .slice(0, 15)
-        .map(h => [
-          h.name,
-          h.stateName,
-          h.majorityCultureName,
-          h.autonomous ? t("Autonomous") : t("Core"),
-          `${h.unrest}/100`,
-          `${h.separatism}%`,
-          h.drivers.join(" · ")
-        ])
+      rows: data.hotspots.map(h => [
+        h.name,
+        h.stateName,
+        h.majorityCultureName,
+        h.autonomous ? t("Autonomous") : t("Core"),
+        `${h.unrest}/100`,
+        `${h.separatism}%`,
+        h.drivers.join(" · ") || "-"
+      ])
+    });
+  }
+
+  if (data.log.length) {
+    blocks.push({
+      type: "table",
+      title: t("World Political Chronicle"),
+      columns: [
+        { label: t("Cycle"), weight: 0.6, align: "right" },
+        { label: t("State"), weight: 1.2 },
+        { label: t("Event"), weight: 0.9 },
+        { label: t("Headline"), weight: 1.5 },
+        { label: t("Detail"), weight: 2.0 }
+      ],
+      rows: data.log.map(ev => [
+        `#${ev.cycle}`,
+        pack.states?.[ev.stateId]?.name || `#${ev.stateId}`,
+        ev.kind,
+        ev.headline,
+        ev.detail
+      ])
+    });
+  }
+
+  if (data.trends.length) {
+    blocks.push({
+      type: "table",
+      title: t("World Political History by Cycle"),
+      columns: [
+        { label: t("Cycle"), weight: 0.7, align: "right" },
+        { label: t("States"), weight: 0.7, align: "right" },
+        { label: t("Avg Legitimacy"), weight: 0.95, align: "right" },
+        { label: t("Avg Unrest"), weight: 0.9, align: "right" },
+        { label: t("Active Crises"), weight: 0.9, align: "right" },
+        { label: t("Total Secessions"), weight: 0.95, align: "right" }
+      ],
+      rows: data.trends.map(tr => [
+        `#${tr.cycle}`,
+        String(tr.stateCount),
+        `${tr.avgLegitimacy}/100`,
+        `${tr.avgUnrest}/100`,
+        String(tr.activeCrises),
+        String(tr.secessionsTotal)
+      ])
     });
   }
 
@@ -605,6 +735,7 @@ function afterSimStep(res: SimulationStepResult): void {
   }
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
+  DiplomaticLenses.redraw();
   refreshEditors();
 
   const msg = t("Simulated {{cycles}} cycles ({{months}} mo)", {
@@ -733,13 +864,14 @@ function wireEvents(host: HTMLElement): void {
     if (!act?.dataset.plAction) return;
     const action = act.dataset.plAction;
 
-    if (action === "simMonth") return void afterSimStep(EconomySimulation.simulateMonth());
-    if (action === "simYear") return void afterSimStep(EconomySimulation.simulateYear());
-    if (action === "simFiveYears") return void afterSimStep(EconomySimulation.simulateFiveYears());
+    if (action === "simMonth") return void runSimulationWithProgress("month", res => afterSimStep(res));
+    if (action === "simYear") return void runSimulationWithProgress("year", res => afterSimStep(res));
+    if (action === "simFiveYears") return void runSimulationWithProgress("fiveYears", res => afterSimStep(res));
     if (action === "resetSim") {
       EconomySimulation.resetHistory();
       EconomicLenses.redraw();
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       refreshEditors();
       tip(t("Simulation history reset"), false, "success", 2000);
       return;
@@ -773,6 +905,7 @@ function wireEvents(host: HTMLElement): void {
     if (action === "concedeCrisis" && act.dataset.state) {
       Politics.resolveCrisis(+act.dataset.state);
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       refreshEditors();
       render();
       tip(t("Concessions ended active crisis"), false, "success", 2000);
@@ -781,6 +914,7 @@ function wireEvents(host: HTMLElement): void {
     if (action === "suppressHotspot" && act.dataset.state && act.dataset.prov) {
       Politics.suppressUnrest(+act.dataset.state, +act.dataset.prov);
       PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
       refreshEditors();
       render();
       tip(t("Suppressed provincial unrest (-25% separatism)"), false, "success", 2000);

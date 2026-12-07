@@ -11,7 +11,8 @@ import {
   TREATY_KINDS
 } from "@/data/diplomacy";
 import { Diplomacy } from "@/model/political/diplomacy";
-import type { CasusBelliKind, PowerBlocKind, TreatyKind } from "@/types/diplomacy";
+import { formatUnitCasualtiesBreakdown, formatWarCasualties, getWarCasualtyTotals } from "@/model/political/warfare";
+import type { CasusBelliKind, CrisisHistoryEntry, PowerBlocKind, TreatyKind, WarHistoryEntry } from "@/types/diplomacy";
 import { t } from "@/utils/i18n";
 import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
@@ -117,6 +118,8 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
     return `<option value="${k}"${k === cbKind ? " selected" : ""}>${escapeHtml(def.label)}</option>`;
   }).join("");
   const alreadyAtWar = Diplomacy.areAtWar(d.stateId, targetId);
+  const partnerUnknown =
+    d.state.diplomacy?.[targetId] === "Unknown" || pack.states?.[targetId]?.diplomacy?.[d.stateId] === "Unknown";
   const aiWarsOn = Diplomacy.isAllowAiWars?.() ?? true;
   const borderChangesOn = Diplomacy.isAllowBorderChanges?.() ?? true;
 
@@ -157,6 +160,11 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
       </div>
       <div class="so-pol-delta-row">${reasonsHtml}</div>
       <div class="so-pol-preview-actions">
+        ${
+          partnerUnknown
+            ? `<button type="button" class="so-mini-btn" data-action="establishContact" data-target-id="${targetId}" data-tip="${t("Dispatch envoys to establish formal diplomatic contact (Unknown → Neutral)")}">${t("Establish Contact")}</button>`
+            : ""
+        }
         <button type="button" class="so-mini-btn" data-action="subjugatePartner" data-target-id="${targetId}"${alreadySub ? " disabled" : ""} data-tip="${t("Make target realm a Vassal (governed by Simulation acceptance or Sandbox decree)")}">${alreadySub ? t("Already Subject") : t("Subjugate")}</button>
         <button type="button" class="so-mini-btn" data-action="claimThrone" data-target-id="${targetId}"${claimCheck.allowed ? "" : " disabled"} data-tip="${escapeHtml(claimCheck.reason || t("Press a dynastic claim on the target throne (+8 Infamy)"))}">${t("Claim Throne")}</button>
         ${
@@ -431,6 +439,13 @@ function renderActiveTreatiesSection(d: StateDossier, formatPrice: (val: number)
     </div>`;
 }
 
+function renderSideCasualtiesSpan(units: number, personnel: number, byUnit: Record<string, number>): string {
+  const exact = `${units.toLocaleString()} ${t("units")} / ${personnel.toLocaleString()} ${t("personnel")}`;
+  const breakdown = formatUnitCasualtiesBreakdown(byUnit);
+  const tipText = breakdown ? `${exact} (${breakdown})` : exact;
+  return `<span class="so-muted" data-tip="${escapeHtml(tipText)}">${t("Casualties")}: ${escapeHtml(formatWarCasualties(units, personnel))}</span>`;
+}
+
 function renderActiveWarsSection(d: StateDossier): string {
   const wars = d.diplomacy.snapshot.activeWars;
   if (!wars.length) return "";
@@ -445,6 +460,7 @@ function renderActiveWarsSection(d: StateDossier): string {
       const fillPct = Math.min(100, Math.abs(ws));
       const fillLeft = ws >= 0 ? 50 : Math.max(0, 50 - fillPct / 2);
       const fillWidth = fillPct / 2;
+      const casualties = getWarCasualtyTotals(war);
       const occEntries = Object.entries(war.occupiedProvinces);
       const occBadges = occEntries.length
         ? occEntries
@@ -482,8 +498,8 @@ function renderActiveWarsSection(d: StateDossier): string {
             <span class="so-dip-scorebar-mid"></span>
             <span class="so-dip-scorebar-fill ${ws >= 0 ? "att" : "def"}" style="left:${fillLeft}%;width:${fillWidth}%"></span>
           </div>
-          <div class="so-kv"><span><b>${t("Attackers")}:</b> ${attackersHtml}</span><span class="so-muted">${t("Casualties")}: ${si(war.attackerCasualties)}</span></div>
-          <div class="so-kv"><span><b>${t("Defenders")}:</b> ${defendersHtml}</span><span class="so-muted">${t("Casualties")}: ${si(war.defenderCasualties)}</span></div>
+          <div class="so-kv"><span><b>${t("Attackers")}:</b> ${attackersHtml}</span>${renderSideCasualtiesSpan(casualties.attackerUnits, casualties.attackerPersonnel, casualties.attackerByUnit)}</div>
+          <div class="so-kv"><span><b>${t("Defenders")}:</b> ${defendersHtml}</span>${renderSideCasualtiesSpan(casualties.defenderUnits, casualties.defenderPersonnel, casualties.defenderByUnit)}</div>
           <div class="so-tags"><span class="so-muted">${t("Occupied Provinces")}:</span> ${occBadges}</div>
           <div class="so-pol-preview-actions">
             <select class="so-pol-cabinet-select" data-peace-terms data-war-id="${escapeHtml(war.id)}" aria-label="${t("Peace Terms")}">
@@ -505,7 +521,7 @@ function renderActiveWarsSection(d: StateDossier): string {
         <h4>${t("Active Wars & Peace Negotiation")}</h4>
         <span class="so-count">${wars.length}</span>
       </div>
-      ${warCards}
+      <div class="so-dip-scroll-list">${warCards}</div>
     </div>`;
 }
 
@@ -555,22 +571,134 @@ function renderActiveCrisesSection(d: StateDossier): string {
         <h4>${t("Great Power Crises & Congresses")}</h4>
         <span class="so-count">${crises.length}</span>
       </div>
-      ${cards}
+      <div class="so-dip-scroll-list">${cards}</div>
+    </div>`;
+}
+
+function renderCrisisHistorySection(d: StateDossier): string {
+  const history = d.diplomacy.snapshot.crisisHistory;
+  if (!history.length) return "";
+
+  const cards = history
+    .map((c: CrisisHistoryEntry) => {
+      const def = CRISIS_CATALOG[c.kind];
+      const role =
+        c.aggressorId === d.stateId
+          ? t("Aggressor")
+          : c.defenderId === d.stateId
+            ? t("Defender")
+            : c.aggressorBackers.includes(d.stateId)
+              ? t("Aggressor Backer")
+              : c.defenderBackers.includes(d.stateId)
+                ? t("Defender Backer")
+                : t("Observer");
+      const outcomeLabel =
+        c.outcome === "yield_demand"
+          ? t("Concession")
+          : c.outcome === "back_down"
+            ? t("Backed Down")
+            : c.outcome === "escalate_war"
+              ? t("Escalated to War")
+              : t("Dissolved");
+      const outCls = c.outcome === "escalate_war" ? "warn" : c.outcome === "yield_demand" ? "accent" : "";
+      const conquestPill = c.conquest
+        ? `<span class="so-badge ${c.conquest.toStateId === d.stateId ? "accent" : "warn"}">${escapeHtml(c.conquest.provinceName)}: ${escapeHtml(c.conquest.fromStateName)} → ${escapeHtml(c.conquest.toStateName)}</span>`
+        : "";
+      const aggrBackers = c.aggressorBackerNames.join(", ") || "—";
+      const defBackers = c.defenderBackerNames.join(", ") || "—";
+
+      return /* html */ `
+        <div class="so-panel so-dip-war-card">
+          <div class="so-section-head">
+            <div>
+              <span class="so-badge">${escapeHtml(def?.label || c.kind)}</span>
+              <b>${escapeHtml(c.name)}</b>
+              <span class="so-muted">· ${t("Cycle")} ${c.startedCycle}–${c.resolvedCycle} · ${escapeHtml(role)}</span>
+            </div>
+            <span class="so-badge ${outCls}">${escapeHtml(outcomeLabel)} · ${c.peakTension}%</span>
+          </div>
+          <div style="font-size:0.88em;margin-bottom:0.2em">${escapeHtml(c.summary)} ${conquestPill}</div>
+          <div class="so-kv"><span class="so-muted"><b>${t("Aggressor")}:</b> ${escapeHtml(aggrBackers)}</span><span class="so-muted"><b>${t("Defender")}:</b> ${escapeHtml(defBackers)}</span></div>
+        </div>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-section">
+      <div class="so-section-head">
+        <h4>${t("Great Power Congress & Crisis History")}</h4>
+        <span class="so-count">${history.length}</span>
+      </div>
+      <div class="so-dip-scroll-list">${cards}</div>
+    </div>`;
+}
+
+function renderWarHistorySection(d: StateDossier): string {
+  const history = d.diplomacy.snapshot.warHistory;
+  if (!history.length) return "";
+
+  const cards = history
+    .map((w: WarHistoryEntry) => {
+      const cbDef = CASUS_BELLI_CATALOG[w.casusBelli] || CASUS_BELLI_CATALOG.conquest;
+      const inAtt = w.attackers.includes(d.stateId);
+      const isWhite = w.outcome === "white_peace";
+      const won = !isWhite && ((w.outcome === "attackers" && inAtt) || (w.outcome === "defenders" && !inAtt));
+      const outcomeLabel = isWhite ? t("White Peace") : won ? t("Victory") : t("Defeat");
+      const outCls = isWhite ? "" : won ? "accent" : "warn";
+      const gains = w.conquests.filter(c => c.toStateId === d.stateId).map(c => c.provinceName);
+      const losses = w.conquests.filter(c => c.fromStateId === d.stateId).map(c => c.provinceName);
+      const otherCessions = w.conquests
+        .filter(c => c.toStateId !== d.stateId && c.fromStateId !== d.stateId)
+        .map(c => `${c.provinceName} (${c.fromStateName} → ${c.toStateName})`);
+      const conquestBadges = [
+        ...gains.map(n => `<span class="so-badge accent">${t("Gained")}: ${escapeHtml(n)}</span>`),
+        ...losses.map(n => `<span class="so-badge warn">${t("Lost")}: ${escapeHtml(n)}</span>`),
+        ...otherCessions.map(n => `<span class="so-badge">${escapeHtml(n)}</span>`)
+      ].join(" ");
+      const termsText = w.termsSummary.filter(term => !term.startsWith(`${t("Ceded")} `)).join(", ");
+      const casualties = getWarCasualtyTotals(w);
+
+      return /* html */ `
+        <div class="so-panel so-dip-war-card">
+          <div class="so-section-head">
+            <div>
+              <span class="so-rel-badge" style="background:#64748b;color:#fff;border-color:#64748b">${escapeHtml(cbDef.label)}</span>
+              <b>${escapeHtml(w.name)}</b>
+              <span class="so-muted">· ${t("Cycle")} ${w.startedCycle}–${w.endedCycle}</span>
+            </div>
+            <span class="so-badge ${outCls}">${escapeHtml(outcomeLabel)} · ${t("Warscore")}: ${w.finalWarscore}%</span>
+          </div>
+          <div class="so-kv"><span><b>${t("Attackers")}:</b> ${escapeHtml(w.attackerNames.join(", "))}</span>${renderSideCasualtiesSpan(casualties.attackerUnits, casualties.attackerPersonnel, casualties.attackerByUnit)}</div>
+          <div class="so-kv"><span><b>${t("Defenders")}:</b> ${escapeHtml(w.defenderNames.join(", "))}</span>${renderSideCasualtiesSpan(casualties.defenderUnits, casualties.defenderPersonnel, casualties.defenderByUnit)}</div>
+          ${conquestBadges || termsText ? `<div class="so-tags">${conquestBadges} ${termsText ? `<span class="so-muted">${t("Terms")}: ${escapeHtml(termsText)}</span>` : ""}</div>` : ""}
+        </div>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-section">
+      <div class="so-section-head">
+        <h4>${t("War & Conquest History")}</h4>
+        <span class="so-count">${history.length}</span>
+      </div>
+      <div class="so-dip-scroll-list">${cards}</div>
     </div>`;
 }
 
 function renderDiplomacyChronicle(d: StateDossier): string {
-  const entries = d.diplomacy.log;
+  const entries = d.diplomacy.log.slice(0, 20);
   if (!entries.length) return "";
   return /* html */ `
     <div class="so-panel">
       <div class="so-section-head"><h4>${t("Recent Diplomatic Chronicle")}</h4></div>
-      ${entries
-        .map(
-          ev =>
-            `<div class="so-kv"><span><b>[${t("Cycle")} ${ev.cycle}]</b> ${escapeHtml(ev.summary)}</span><span class="so-muted">${escapeHtml(ev.kind.replace(/_/g, " "))}</span></div>`
-        )
-        .join("")}
+      <div class="so-dip-scroll-list">
+        ${entries
+          .map(
+            ev =>
+              `<div class="so-kv"><span><b>[${t("Cycle")} ${ev.cycle}]</b> ${escapeHtml(ev.summary)}</span><span class="so-muted">${escapeHtml(ev.kind.replace(/_/g, " "))}</span></div>`
+          )
+          .join("")}
+      </div>
     </div>`;
 }
 
@@ -649,7 +777,9 @@ export function renderDiplomacyTabContent(d: StateDossier, deps: DiplomacyTabDep
 
     ${renderActionDesk(d, deps)}
     ${renderActiveWarsSection(d)}
+    ${renderWarHistorySection(d)}
     ${renderActiveCrisesSection(d)}
+    ${renderCrisisHistorySection(d)}
     ${renderPowerBlocSection(d, deps)}
     ${renderSubjectsAndClaimsSection(d)}
     ${renderActiveTreatiesSection(d, formatPrice)}

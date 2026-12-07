@@ -173,6 +173,21 @@ describe("painting relations", () => {
     expect(states[1].diplomacy![2]).toBe("Rival");
     expect(chronicle()).toEqual([]);
   });
+
+  test("Apply syncs Vassal, Ally, and Enemy changes into worldDiplomacy", async () => {
+    DiplomacyEditor.open(1);
+    choose("Ally");
+    await paint([3]);
+    action("Apply");
+    expect(states[0].worldDiplomacy?.treaties.some(t => t.kind === "defensive_pact")).toBe(true);
+
+    DiplomacyEditor.open(1);
+    choose("Vassal");
+    await paint([2]);
+    action("Apply");
+    expect(states[2].diplomacyMeta?.subjectTier).toBe("vassal");
+    expect(states[1].diplomacyMeta?.subjectTier).toBeUndefined();
+  });
 });
 
 describe("edited state", () => {

@@ -8,11 +8,13 @@ import { Politics } from "@/model/political/politics";
 import type { State } from "@/model/political/states-generator";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
+import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { EconomicShockType } from "@/types/economy";
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
+import { runSimulationWithProgress } from "@/ui/sim-progress";
 import { tip } from "@/ui/tooltips";
 import { t } from "@/utils/i18n";
 import { ensureEl, findEl } from "@/utils/node-utils";
@@ -100,6 +102,7 @@ function redrawEconomyLayers(): void {
   if (active.length) Layers.draw(...active);
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
+  DiplomaticLenses.redraw();
 }
 
 function afterStep(res: SimulationStepResult): void {
@@ -247,18 +250,24 @@ function bindEvents(): void {
       return;
     }
     if (action === "simMonth") {
-      afterStep(EconomySimulation.simulateMonth());
-      render();
+      void runSimulationWithProgress("month", res => {
+        afterStep(res);
+        render();
+      });
       return;
     }
     if (action === "simYear") {
-      afterStep(EconomySimulation.simulateYear());
-      render();
+      void runSimulationWithProgress("year", res => {
+        afterStep(res);
+        render();
+      });
       return;
     }
     if (action === "simFiveYears") {
-      afterStep(EconomySimulation.simulateFiveYears());
-      render();
+      void runSimulationWithProgress("fiveYears", res => {
+        afterStep(res);
+        render();
+      });
       return;
     }
     if (action === "resetSim") {

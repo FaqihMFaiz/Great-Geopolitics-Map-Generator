@@ -3,6 +3,7 @@ import { type D3DragEvent, drag, pointer, select } from "d3";
 import { getInverseRelation, RELATIONS } from "@/data/diplomacy";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
+import { Diplomacy } from "@/model/political/diplomacy";
 import { States } from "@/model/political/states-generator";
 import { Layers } from "@/renderers/layers";
 import { removeRelationsMark, showRelations } from "@/renderers/overlays/diplomacy";
@@ -205,8 +206,10 @@ function apply(): void {
   for (const [subjectId, objectId] of pairs.values()) {
     const oldRelation = original.get(subjectId)?.[objectId];
     const newRelation = pack.states[subjectId].diplomacy![objectId];
-    if (newRelation !== oldRelation)
+    if (newRelation !== oldRelation) {
       chronicle.push(States.getRelationRecord(subjectId, objectId, oldRelation, newRelation));
+      Diplomacy.syncRelationChange(subjectId, objectId, oldRelation, newRelation);
+    }
   }
 
   strokes = [];

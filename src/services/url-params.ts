@@ -2,6 +2,7 @@
 // and the shareable link. Deep links come from the wiki, from shared maps and from MFCG
 import { leastIndex, select } from "d3";
 import type { GenerationConfig } from "@/app/lifecycle";
+import { hideLoading, nextPaint, showLoading, updateLoadingProgress } from "@/app/loading";
 import { Controllers } from "@/controllers";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Layers } from "@/renderers/layers";
@@ -31,6 +32,7 @@ export async function checkLoadParameters(): Promise<void> {
   const maplink = params.get("maplink");
   if (maplink) {
     log.warn("Load map from URL");
+    hideLoading(450);
     if (MAP_LINK_PATTERN.test(maplink)) {
       setTimeout(() => Services.Load.loadMapFromURL(maplink, true), 1000);
       return;
@@ -50,6 +52,7 @@ export async function checkLoadParameters(): Promise<void> {
       const blob = await LocalDB.get("lastMap");
       if (blob) {
         log.warn("Loading last stored map");
+        hideLoading(450);
         Services.Load.uploadMap(blob);
         return;
       }
@@ -59,18 +62,26 @@ export async function checkLoadParameters(): Promise<void> {
   }
 
   log.warn("Generate random map");
-  generateMapOnLoad(size);
+  await generateMapOnLoad(size);
 }
 
 /** The start-up path: style, world, layers, then wherever the URL says to look */
 export async function generateMapOnLoad(config?: GenerationConfig): Promise<void> {
-  await Controllers.StylePresetsEditor.applyOnLoad(); // the previously selected default or custom style
-  await App.generate(config);
-  App.applyLayersPreset();
-  Layers.drawAll();
-  fitMapToScreen();
-  focusOn();
-  toggleAssistant();
+  showLoading({ stage: `${t("Preparing new map")}...`, determinate: true });
+  await nextPaint();
+  try {
+    await Controllers.StylePresetsEditor.applyOnLoad(); // the previously selected default or custom style
+    await App.generate(config);
+    updateLoadingProgress({ stage: `${t("Drawing map layers")}...`, percent: 97 });
+    await nextPaint();
+    App.applyLayersPreset();
+    Layers.drawAll();
+    fitMapToScreen();
+    focusOn();
+    toggleAssistant();
+  } finally {
+    hideLoading(450);
+  }
 }
 
 /** Apply the layer and viewport parameters once the map exists */

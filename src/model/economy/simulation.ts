@@ -23,6 +23,27 @@ export const DEBT_RECOVERY_RATIO = 2.4;
 export const DEBT_RESTRUCTURE_RATIO = 4.2;
 export const MAX_HISTORY_POINTS = 24;
 
+export type SimulationPhaseId = "economy" | "fiscal" | "demographics" | "politics" | "diplomacy" | "render";
+
+export const SIMULATION_PHASES: readonly { id: SimulationPhaseId; label: () => string }[] = [
+  { id: "economy", label: () => t("Simulating production, markets & trade") },
+  { id: "fiscal", label: () => t("Settling banking, sovereign debt & inflation") },
+  { id: "demographics", label: () => t("Updating demographics & world shocks") },
+  { id: "politics", label: () => t("Advancing internal politics, estates & unrest") },
+  { id: "diplomacy", label: () => t("Resolving diplomacy, wars & military clashes") },
+  { id: "render", label: () => t("Refreshing map layers & ledgers") }
+];
+
+export type SimulationProgress = {
+  stepIndex: number;
+  totalSteps: number;
+  monthsPerStep: number;
+  cycleNumber: number;
+  phase: SimulationPhaseId;
+  phaseLabel: string;
+  percent: number;
+};
+
 export type SimulationStepResult = {
   cyclesRun: number;
   monthsAdvanced: number;
@@ -33,6 +54,26 @@ export type SimulationStepResult = {
   unlockedDeposits: number;
   politicalCrises: number[];
   secessions: SecessionRecord[];
+};
+
+export type SimulationStepOptions = {
+  monthsPerStep?: number;
+  rollShocks?: boolean;
+  rng?: () => number;
+};
+
+export type SimulationAsyncOptions = SimulationStepOptions & {
+  onProgress?: (progress: SimulationProgress) => void | Promise<void>;
+};
+
+type StepTrackers = {
+  spawnedShocks: EconomicShock[];
+  defaultSet: Set<number>;
+  restructureSet: Set<number>;
+  repudiationSet: Set<number>;
+  crisisSet: Set<number>;
+  secessions: SecessionRecord[];
+  unlockedDeposits: number;
 };
 
 class EconomySimulationModule {
@@ -136,278 +177,369 @@ class EconomySimulationModule {
     );
   }
 
-  simulateMonth(opts?: { rollShocks?: boolean; rng?: () => number }): SimulationStepResult {
+  simulateMonth(opts?: SimulationStepOptions): SimulationStepResult {
     return this.step(1, { monthsPerStep: 1, ...opts });
   }
 
-  simulateYear(opts?: { rollShocks?: boolean; rng?: () => number }): SimulationStepResult {
+  simulateYear(opts?: SimulationStepOptions): SimulationStepResult {
     return this.step(4, { monthsPerStep: 3, ...opts });
   }
 
-  simulateFiveYears(opts?: { rollShocks?: boolean; rng?: () => number }): SimulationStepResult {
+  simulateFiveYears(opts?: SimulationStepOptions): SimulationStepResult {
     return this.step(10, { monthsPerStep: 6, ...opts });
   }
 
-  step(
-    steps: number,
-    opts?: { monthsPerStep?: number; rollShocks?: boolean; rng?: () => number }
-  ): SimulationStepResult {
+  simulateMonthAsync(opts?: SimulationAsyncOptions): Promise<SimulationStepResult> {
+    return this.stepAsync(1, { monthsPerStep: 1, ...opts });
+  }
+
+  simulateYearAsync(opts?: SimulationAsyncOptions): Promise<SimulationStepResult> {
+    return this.stepAsync(4, { monthsPerStep: 3, ...opts });
+  }
+
+  simulateFiveYearsAsync(opts?: SimulationAsyncOptions): Promise<SimulationStepResult> {
+    return this.stepAsync(10, { monthsPerStep: 6, ...opts });
+  }
+
+  private runEconomyPhase(): void {
+    const carryOver = this.snapshotMarketGoods();
+    pack.deals = [];
+    for (const market of pack.markets ?? []) if (market) market.goods = {};
+
+    Production.produce({ carryOver, reuseRoutes: true });
+    Taxes.collect();
+  }
+
+  private runFiscalPhase(monthsPerStep: number, nextCycle: number, trackers: StepTrackers): void {
+    const root = pack.states?.[0]?.economy;
+    const stabilityByState = new Map<number, number>();
+    const corruptionByState = new Map<number, number>();
+    for (const state of pack.states ?? []) {
+      if (!state || !levies(state)) continue;
+      corruptionByState.set(state.i, Corruption.ofState(state, state.economy.collected || 0));
+      stabilityByState.set(state.i, Stability.get(state.i)?.stability ?? 0.5);
+    }
+
+    const hubs = this.getBankingHubs({ stabilityByState, corruptionByState });
+    const eligibleHubs = hubs.filter(h => h.score >= 35);
+    const hubScoreById = new Map(hubs.map(h => [h.stateId, h.score]));
+
+    for (const state of pack.states ?? []) {
+      if (!state || !levies(state)) continue;
+      state.economy.interestEarned = 0;
+      state.economy.interestPaid = 0;
+    }
+
+    for (const state of pack.states ?? []) {
+      if (!state || !levies(state)) continue;
+      const acc = Accounts.ofState(state.i);
+      const trade = Accounts.getTrade(state.i);
+      const gdp = acc?.product || 0;
+      const prevReserve = state.economy.treasuryReserve ?? 0;
+      const prevDebt = state.economy.debt ?? 0;
+      let prevLender = state.economy.lenderStateId || 0;
+      const annualGdp = Math.max(gdp * 12, 10);
+      const prevRatio = prevDebt / annualGdp;
+      const annualRate = this.computeBorrowingRate(
+        state.i,
+        prevRatio,
+        stabilityByState.get(state.i),
+        corruptionByState.get(state.i)
+      );
+      let interestDue = prevDebt * annualRate * (monthsPerStep / 12);
+
+      // War against your foreign creditor repudiates debt service and breaks credit ties
+      if (prevDebt > 0 && prevLender > 0 && state.diplomacy?.[prevLender] === "Enemy") {
+        const creditorName = pack.states?.[prevLender]?.name || `#${prevLender}`;
+        EconomicShocks.logEvent(
+          nextCycle,
+          "plagueStrike",
+          t("Debt Repudiation: {{debtor}}", { debtor: state.name }),
+          t("Suspended vs {{creditor}}", { creditor: creditorName })
+        );
+        prevLender = 0;
+        interestDue = 0;
+        trackers.repudiationSet.add(state.i);
+      }
+
+      const baseFlow = (state.economy.treasury || 0) * monthsPerStep - interestDue;
+
+      let mintingRate = minmax(state.economy.mintingRate || 0, 0, MAX_MINTING_RATE);
+      if (!state.economy.manualMinting) {
+        if (prevReserve <= 0 && baseFlow < 0 && (prevDebt > 0 || Math.abs(baseFlow) > annualGdp * 0.02)) {
+          const deficitRatio = Math.min(
+            1,
+            Math.abs(baseFlow) / Math.max(1, (state.economy.collected || 1) * monthsPerStep)
+          );
+          const targetMint = rn(
+            minmax(0.03 + deficitRatio * 0.12 + (state.economy.fiscalCrisis ? 0.1 : 0), 0.03, 0.25),
+            2
+          );
+          mintingRate = rn(minmax(mintingRate + (targetMint - mintingRate) * 0.5, 0, MAX_MINTING_RATE), 2);
+        } else if (prevReserve + baseFlow > 0 && mintingRate > 0) {
+          mintingRate = rn(Math.max(0, mintingRate - 0.04 * monthsPerStep), 2);
+        }
+        state.economy.mintingRate = mintingRate;
+      }
+
+      const seigniorage = Math.max(0, state.economy.collected || 0) * mintingRate * 0.6 * monthsPerStep;
+      const netFlow = baseFlow + seigniorage;
+
+      let reserve = prevReserve;
+      let debt = prevDebt;
+      if (prevReserve + netFlow >= 0) {
+        const avail = prevReserve + netFlow;
+        const repay = debt > 0 ? Math.min(debt, avail * 0.5) : 0;
+        debt = rn(debt - repay, 2);
+        reserve = rn(avail - repay, 2);
+      } else {
+        const borrowed = -(prevReserve + netFlow);
+        debt = rn(debt + borrowed, 2);
+        reserve = 0;
+      }
+
+      let lenderStateId = 0;
+      if (debt > 0) {
+        const domLiq = acc?.strata?.bankingLiquidity ?? 0;
+        const existingHub = prevLender ? pack.states?.[prevLender] : undefined;
+        const keepStickyHub = Boolean(
+          prevLender > 0 &&
+            existingHub &&
+            !existingHub.removed &&
+            !existingHub.economy?.fiscalCrisis &&
+            state.diplomacy?.[prevLender] !== "Enemy" &&
+            (hubScoreById.get(prevLender) ?? 0) >= 25
+        );
+
+        if (keepStickyHub && existingHub) {
+          lenderStateId = prevLender;
+          existingHub.economy.interestEarned = rn((existingHub.economy.interestEarned || 0) + interestDue, 2);
+          existingHub.economy.treasuryReserve = rn((existingHub.economy.treasuryReserve || 0) + interestDue, 2);
+        } else if (domLiq >= debt * 0.5 && !state.economy.fiscalCrisis) {
+          lenderStateId = 0;
+        } else {
+          const foreignHub = eligibleHubs.find(h => h.stateId !== state.i && state.diplomacy?.[h.stateId] !== "Enemy");
+          if (foreignHub) {
+            lenderStateId = foreignHub.stateId;
+            const lenderState = pack.states[lenderStateId];
+            if (lenderState) {
+              lenderState.economy.interestEarned = rn((lenderState.economy.interestEarned || 0) + interestDue, 2);
+              lenderState.economy.treasuryReserve = rn((lenderState.economy.treasuryReserve || 0) + interestDue, 2);
+            }
+          }
+        }
+      }
+
+      let creditPenalty = Math.max(0, (state.economy.creditPenalty || 0) - 0.004 * monthsPerStep);
+      let defaultCycles = state.economy.defaultCycles || 0;
+      let debtToGdp = debt / annualGdp;
+      let fiscalCrisis = Boolean(state.economy.fiscalCrisis);
+      if (debtToGdp >= DEBT_CEILING_RATIO) {
+        fiscalCrisis = true;
+        defaultCycles++;
+        trackers.defaultSet.add(state.i);
+        this.enforceAusterity(state);
+
+        // Debt restructuring relief prevents permanent mathematical lock-in
+        const trapUnpayable =
+          defaultCycles >= 3 && interestDue > Math.max(0, state.economy.treasury || 0) * monthsPerStep;
+        if (debtToGdp >= DEBT_RESTRUCTURE_RATIO || trapUnpayable) {
+          const haircut = rn(debt * 0.45, 2);
+          debt = rn(debt - haircut, 2);
+          debtToGdp = debt / annualGdp;
+          creditPenalty = rn(Math.min(0.16, creditPenalty + 0.08), 4);
+          defaultCycles = 0;
+          if (lenderStateId > 0 && pack.states?.[lenderStateId]) {
+            const lender = pack.states[lenderStateId];
+            const writeDown = rn(Math.min((lender.economy.treasuryReserve || 0) * 0.3, haircut * 0.25), 2);
+            if (writeDown > 0)
+              lender.economy.treasuryReserve = rn((lender.economy.treasuryReserve || 0) - writeDown, 2);
+          }
+          trackers.restructureSet.add(state.i);
+          EconomicShocks.logEvent(
+            nextCycle,
+            "plagueStrike",
+            t("Debt Restructuring: {{state}}", { state: state.name }),
+            t("-45% principal (-{{cut}})", { cut: haircut })
+          );
+        }
+      } else if (fiscalCrisis && debtToGdp < DEBT_RECOVERY_RATIO && netFlow >= 0) {
+        fiscalCrisis = false;
+        defaultCycles = 0;
+      } else if (!fiscalCrisis) {
+        defaultCycles = 0;
+      }
+
+      const prevInfl = state.economy.inflation ?? 0;
+      const debtInfl = debtToGdp > 0.15 ? Math.min(0.08, (debtToGdp - 0.15) * 0.03) : 0;
+      let shockInfl = 0;
+      for (const shock of EconomicShocks.getForState(state.i)) {
+        if (shock.type === "harvestBlight" || shock.type === "plagueStrike" || shock.type === "mineralRush")
+          shockInfl += 0.02 * shock.severity;
+        else if (shock.type === "bumperHarvest") shockInfl -= 0.015 * shock.severity;
+      }
+      shockInfl = minmax(shockInfl, -0.03, 0.06);
+      const targetInfl = Math.max(0, mintingRate * 0.85 + (fiscalCrisis ? 0.08 : 0) + debtInfl + shockInfl);
+      const decay = 0.88 ** monthsPerStep;
+      const inflation = rn(
+        minmax(prevInfl * decay + targetInfl * (1 - decay) + mintingRate * 0.08 * monthsPerStep, 0, 1),
+        4
+      );
+
+      state.economy.treasuryReserve = reserve;
+      state.economy.debt = debt;
+      state.economy.interestRate = rn(annualRate, 4);
+      state.economy.interestPaid = rn(interestDue, 2);
+      state.economy.lenderStateId = lenderStateId;
+      state.economy.fiscalCrisis = fiscalCrisis;
+      state.economy.defaultCycles = defaultCycles;
+      state.economy.creditPenalty = rn(creditPenalty, 4);
+      state.economy.inflation = inflation;
+
+      const snapshot: StateEconomySnapshot = {
+        cycle: nextCycle,
+        gdp: rn(gdp, 2),
+        treasuryReserve: reserve,
+        debt,
+        tradeBalance: rn(trade.exports - trade.imports, 2),
+        inflation,
+        prosperity: rn((acc?.prosperity ?? 0) * 100, 1)
+      };
+      state.economy.history ??= [];
+      state.economy.history.push(snapshot);
+      if (state.economy.history.length > MAX_HISTORY_POINTS) {
+        state.economy.history = state.economy.history.slice(-MAX_HISTORY_POINTS);
+      }
+    }
+
+    if (root) {
+      root.simCycle = nextCycle;
+      root.simMonths = (root.simMonths || 0) + monthsPerStep;
+    }
+  }
+
+  private runDemographicsAndShocksPhase(
+    monthsPerStep: number,
+    nextCycle: number,
+    shouldRoll: boolean,
+    rng: () => number,
+    trackers: StepTrackers
+  ): void {
+    EconomicShocks.applyStepEffects(monthsPerStep);
+    trackers.unlockedDeposits += this.applyDemographicAndDevelopmentDrift(monthsPerStep);
+    EconomicShocks.tick(monthsPerStep);
+    const rollChance = Math.min(0.65, 0.2 + monthsPerStep * 0.12);
+    if (shouldRoll && rng() < rollChance) {
+      const spawned = EconomicShocks.rollRandom(nextCycle, rng);
+      if (spawned) trackers.spawnedShocks.push(spawned);
+    }
+  }
+
+  private runPoliticsPhase(monthsPerStep: number, nextCycle: number, rng: () => number, trackers: StepTrackers): void {
+    const polRes = Politics.advanceCycle(monthsPerStep, nextCycle, rng);
+    for (const c of polRes.crises) trackers.crisisSet.add(c);
+    trackers.secessions.push(...polRes.secessions);
+  }
+
+  private runDiplomacyPhase(monthsPerStep: number, nextCycle: number, rng: () => number): void {
+    Diplomacy.advanceCycle(monthsPerStep, nextCycle, rng);
+    Pack.markChanged();
+  }
+
+  private finalizeTrackers(count: number, monthsPerStep: number, trackers: StepTrackers): SimulationStepResult {
+    return {
+      cyclesRun: count,
+      monthsAdvanced: count * monthsPerStep,
+      spawnedShocks: trackers.spawnedShocks,
+      defaults: Array.from(trackers.defaultSet),
+      restructurings: Array.from(trackers.restructureSet),
+      repudiations: Array.from(trackers.repudiationSet),
+      unlockedDeposits: trackers.unlockedDeposits,
+      politicalCrises: Array.from(trackers.crisisSet),
+      secessions: trackers.secessions
+    };
+  }
+
+  step(steps: number, opts?: SimulationStepOptions): SimulationStepResult {
     const count = Math.max(1, Math.round(steps));
     const monthsPerStep = Math.max(1, opts?.monthsPerStep ?? 1);
     const shouldRoll = opts?.rollShocks ?? this.isAutoShocks();
     const rng = opts?.rng ?? Math.random;
-    const spawnedShocks: EconomicShock[] = [];
-    const defaultSet = new Set<number>();
-    const restructureSet = new Set<number>();
-    const repudiationSet = new Set<number>();
-    const crisisSet = new Set<number>();
-    const secessions: SecessionRecord[] = [];
-    let unlockedDeposits = 0;
-
+    const trackers: StepTrackers = {
+      spawnedShocks: [],
+      defaultSet: new Set(),
+      restructureSet: new Set(),
+      repudiationSet: new Set(),
+      crisisSet: new Set(),
+      secessions: [],
+      unlockedDeposits: 0
+    };
     const root = pack.states?.[0]?.economy;
 
     for (let s = 0; s < count; s++) {
-      const carryOver = this.snapshotMarketGoods();
-      pack.deals = [];
-      for (const market of pack.markets ?? []) if (market) market.goods = {};
-
-      Production.produce({ carryOver, reuseRoutes: true });
-      Taxes.collect();
-
-      const stabilityByState = new Map<number, number>();
-      const corruptionByState = new Map<number, number>();
-      for (const state of pack.states ?? []) {
-        if (!state || !levies(state)) continue;
-        corruptionByState.set(state.i, Corruption.ofState(state, state.economy.collected || 0));
-        stabilityByState.set(state.i, Stability.get(state.i)?.stability ?? 0.5);
-      }
-
-      const hubs = this.getBankingHubs({ stabilityByState, corruptionByState });
-      const eligibleHubs = hubs.filter(h => h.score >= 35);
-      const hubScoreById = new Map(hubs.map(h => [h.stateId, h.score]));
       const nextCycle = (root?.simCycle || 0) + 1;
-
-      for (const state of pack.states ?? []) {
-        if (!state || !levies(state)) continue;
-        state.economy.interestEarned = 0;
-        state.economy.interestPaid = 0;
-      }
-
-      for (const state of pack.states ?? []) {
-        if (!state || !levies(state)) continue;
-        const acc = Accounts.ofState(state.i);
-        const trade = Accounts.getTrade(state.i);
-        const gdp = acc?.product || 0;
-        const prevReserve = state.economy.treasuryReserve ?? 0;
-        const prevDebt = state.economy.debt ?? 0;
-        let prevLender = state.economy.lenderStateId || 0;
-        const annualGdp = Math.max(gdp * 12, 10);
-        const prevRatio = prevDebt / annualGdp;
-        const annualRate = this.computeBorrowingRate(
-          state.i,
-          prevRatio,
-          stabilityByState.get(state.i),
-          corruptionByState.get(state.i)
-        );
-        let interestDue = prevDebt * annualRate * (monthsPerStep / 12);
-
-        // War against your foreign creditor repudiates debt service and breaks credit ties
-        if (prevDebt > 0 && prevLender > 0 && state.diplomacy?.[prevLender] === "Enemy") {
-          const creditorName = pack.states?.[prevLender]?.name || `#${prevLender}`;
-          EconomicShocks.logEvent(
-            nextCycle,
-            "plagueStrike",
-            t("Debt Repudiation: {{debtor}}", { debtor: state.name }),
-            t("Suspended vs {{creditor}}", { creditor: creditorName })
-          );
-          prevLender = 0;
-          interestDue = 0;
-          repudiationSet.add(state.i);
-        }
-
-        const baseFlow = (state.economy.treasury || 0) * monthsPerStep - interestDue;
-
-        let mintingRate = minmax(state.economy.mintingRate || 0, 0, MAX_MINTING_RATE);
-        if (!state.economy.manualMinting) {
-          if (prevReserve <= 0 && baseFlow < 0 && (prevDebt > 0 || Math.abs(baseFlow) > annualGdp * 0.02)) {
-            const deficitRatio = Math.min(
-              1,
-              Math.abs(baseFlow) / Math.max(1, (state.economy.collected || 1) * monthsPerStep)
-            );
-            const targetMint = rn(
-              minmax(0.03 + deficitRatio * 0.12 + (state.economy.fiscalCrisis ? 0.1 : 0), 0.03, 0.25),
-              2
-            );
-            mintingRate = rn(minmax(mintingRate + (targetMint - mintingRate) * 0.5, 0, MAX_MINTING_RATE), 2);
-          } else if (prevReserve + baseFlow > 0 && mintingRate > 0) {
-            mintingRate = rn(Math.max(0, mintingRate - 0.04 * monthsPerStep), 2);
-          }
-          state.economy.mintingRate = mintingRate;
-        }
-
-        const seigniorage = Math.max(0, state.economy.collected || 0) * mintingRate * 0.6 * monthsPerStep;
-        const netFlow = baseFlow + seigniorage;
-
-        let reserve = prevReserve;
-        let debt = prevDebt;
-        if (prevReserve + netFlow >= 0) {
-          const avail = prevReserve + netFlow;
-          const repay = debt > 0 ? Math.min(debt, avail * 0.5) : 0;
-          debt = rn(debt - repay, 2);
-          reserve = rn(avail - repay, 2);
-        } else {
-          const borrowed = -(prevReserve + netFlow);
-          debt = rn(debt + borrowed, 2);
-          reserve = 0;
-        }
-
-        let lenderStateId = 0;
-        if (debt > 0) {
-          const domLiq = acc?.strata?.bankingLiquidity ?? 0;
-          const existingHub = prevLender ? pack.states?.[prevLender] : undefined;
-          const keepStickyHub = Boolean(
-            prevLender > 0 &&
-              existingHub &&
-              !existingHub.removed &&
-              !existingHub.economy?.fiscalCrisis &&
-              state.diplomacy?.[prevLender] !== "Enemy" &&
-              (hubScoreById.get(prevLender) ?? 0) >= 25
-          );
-
-          if (keepStickyHub && existingHub) {
-            lenderStateId = prevLender;
-            existingHub.economy.interestEarned = rn((existingHub.economy.interestEarned || 0) + interestDue, 2);
-            existingHub.economy.treasuryReserve = rn((existingHub.economy.treasuryReserve || 0) + interestDue, 2);
-          } else if (domLiq >= debt * 0.5 && !state.economy.fiscalCrisis) {
-            lenderStateId = 0;
-          } else {
-            const foreignHub = eligibleHubs.find(
-              h => h.stateId !== state.i && state.diplomacy?.[h.stateId] !== "Enemy"
-            );
-            if (foreignHub) {
-              lenderStateId = foreignHub.stateId;
-              const lenderState = pack.states[lenderStateId];
-              if (lenderState) {
-                lenderState.economy.interestEarned = rn((lenderState.economy.interestEarned || 0) + interestDue, 2);
-                lenderState.economy.treasuryReserve = rn((lenderState.economy.treasuryReserve || 0) + interestDue, 2);
-              }
-            }
-          }
-        }
-
-        let creditPenalty = Math.max(0, (state.economy.creditPenalty || 0) - 0.004 * monthsPerStep);
-        let defaultCycles = state.economy.defaultCycles || 0;
-        let debtToGdp = debt / annualGdp;
-        let fiscalCrisis = Boolean(state.economy.fiscalCrisis);
-        if (debtToGdp >= DEBT_CEILING_RATIO) {
-          fiscalCrisis = true;
-          defaultCycles++;
-          defaultSet.add(state.i);
-          this.enforceAusterity(state);
-
-          // Debt restructuring relief prevents permanent mathematical lock-in
-          const trapUnpayable =
-            defaultCycles >= 3 && interestDue > Math.max(0, state.economy.treasury || 0) * monthsPerStep;
-          if (debtToGdp >= DEBT_RESTRUCTURE_RATIO || trapUnpayable) {
-            const haircut = rn(debt * 0.45, 2);
-            debt = rn(debt - haircut, 2);
-            debtToGdp = debt / annualGdp;
-            creditPenalty = rn(Math.min(0.16, creditPenalty + 0.08), 4);
-            defaultCycles = 0;
-            if (lenderStateId > 0 && pack.states?.[lenderStateId]) {
-              const lender = pack.states[lenderStateId];
-              const writeDown = rn(Math.min((lender.economy.treasuryReserve || 0) * 0.3, haircut * 0.25), 2);
-              if (writeDown > 0)
-                lender.economy.treasuryReserve = rn((lender.economy.treasuryReserve || 0) - writeDown, 2);
-            }
-            restructureSet.add(state.i);
-            EconomicShocks.logEvent(
-              nextCycle,
-              "plagueStrike",
-              t("Debt Restructuring: {{state}}", { state: state.name }),
-              t("-45% principal (-{{cut}})", { cut: haircut })
-            );
-          }
-        } else if (fiscalCrisis && debtToGdp < DEBT_RECOVERY_RATIO && netFlow >= 0) {
-          fiscalCrisis = false;
-          defaultCycles = 0;
-        } else if (!fiscalCrisis) {
-          defaultCycles = 0;
-        }
-
-        const prevInfl = state.economy.inflation ?? 0;
-        const debtInfl = debtToGdp > 0.15 ? Math.min(0.08, (debtToGdp - 0.15) * 0.03) : 0;
-        let shockInfl = 0;
-        for (const shock of EconomicShocks.getForState(state.i)) {
-          if (shock.type === "harvestBlight" || shock.type === "plagueStrike" || shock.type === "mineralRush")
-            shockInfl += 0.02 * shock.severity;
-          else if (shock.type === "bumperHarvest") shockInfl -= 0.015 * shock.severity;
-        }
-        shockInfl = minmax(shockInfl, -0.03, 0.06);
-        const targetInfl = Math.max(0, mintingRate * 0.85 + (fiscalCrisis ? 0.08 : 0) + debtInfl + shockInfl);
-        const decay = 0.88 ** monthsPerStep;
-        const inflation = rn(
-          minmax(prevInfl * decay + targetInfl * (1 - decay) + mintingRate * 0.08 * monthsPerStep, 0, 1),
-          4
-        );
-
-        state.economy.treasuryReserve = reserve;
-        state.economy.debt = debt;
-        state.economy.interestRate = rn(annualRate, 4);
-        state.economy.interestPaid = rn(interestDue, 2);
-        state.economy.lenderStateId = lenderStateId;
-        state.economy.fiscalCrisis = fiscalCrisis;
-        state.economy.defaultCycles = defaultCycles;
-        state.economy.creditPenalty = rn(creditPenalty, 4);
-        state.economy.inflation = inflation;
-
-        const snapshot: StateEconomySnapshot = {
-          cycle: nextCycle,
-          gdp: rn(gdp, 2),
-          treasuryReserve: reserve,
-          debt,
-          tradeBalance: rn(trade.exports - trade.imports, 2),
-          inflation,
-          prosperity: rn((acc?.prosperity ?? 0) * 100, 1)
-        };
-        state.economy.history ??= [];
-        state.economy.history.push(snapshot);
-        if (state.economy.history.length > MAX_HISTORY_POINTS) {
-          state.economy.history = state.economy.history.slice(-MAX_HISTORY_POINTS);
-        }
-      }
-
-      if (root) {
-        root.simCycle = nextCycle;
-        root.simMonths = (root.simMonths || 0) + monthsPerStep;
-      }
-
-      EconomicShocks.applyStepEffects(monthsPerStep);
-      unlockedDeposits += this.applyDemographicAndDevelopmentDrift(monthsPerStep);
-      EconomicShocks.tick(monthsPerStep);
-      const rollChance = Math.min(0.65, 0.2 + monthsPerStep * 0.12);
-      if (shouldRoll && rng() < rollChance) {
-        const spawned = EconomicShocks.rollRandom(nextCycle, rng);
-        if (spawned) spawnedShocks.push(spawned);
-      }
-      const polRes = Politics.advanceCycle(monthsPerStep, nextCycle, rng);
-      for (const c of polRes.crises) crisisSet.add(c);
-      secessions.push(...polRes.secessions);
-      Diplomacy.advanceCycle(monthsPerStep, nextCycle, rng);
-      Pack.markChanged();
+      this.runEconomyPhase();
+      this.runFiscalPhase(monthsPerStep, nextCycle, trackers);
+      this.runDemographicsAndShocksPhase(monthsPerStep, nextCycle, shouldRoll, rng, trackers);
+      this.runPoliticsPhase(monthsPerStep, nextCycle, rng, trackers);
+      this.runDiplomacyPhase(monthsPerStep, nextCycle, rng);
     }
 
-    return {
-      cyclesRun: count,
-      monthsAdvanced: count * monthsPerStep,
-      spawnedShocks,
-      defaults: Array.from(defaultSet),
-      restructurings: Array.from(restructureSet),
-      repudiations: Array.from(repudiationSet),
-      unlockedDeposits,
-      politicalCrises: Array.from(crisisSet),
-      secessions
+    return this.finalizeTrackers(count, monthsPerStep, trackers);
+  }
+
+  async stepAsync(steps: number, opts?: SimulationAsyncOptions): Promise<SimulationStepResult> {
+    const count = Math.max(1, Math.round(steps));
+    const monthsPerStep = Math.max(1, opts?.monthsPerStep ?? 1);
+    const shouldRoll = opts?.rollShocks ?? this.isAutoShocks();
+    const rng = opts?.rng ?? Math.random;
+    const onProgress = opts?.onProgress;
+    const trackers: StepTrackers = {
+      spawnedShocks: [],
+      defaultSet: new Set(),
+      restructureSet: new Set(),
+      repudiationSet: new Set(),
+      crisisSet: new Set(),
+      secessions: [],
+      unlockedDeposits: 0
     };
+    const root = pack.states?.[0]?.economy;
+    const totalSubSteps = count * 5;
+
+    const emit = async (stepIndex: number, cycleNumber: number, subIndex: number, phaseIdx: number) => {
+      if (!onProgress) return;
+      const desc = SIMULATION_PHASES[phaseIdx];
+      await onProgress({
+        stepIndex,
+        totalSteps: count,
+        monthsPerStep,
+        cycleNumber,
+        phase: desc.id,
+        phaseLabel: desc.label(),
+        percent: Math.min(94, Math.round((subIndex / totalSubSteps) * 94))
+      });
+    };
+
+    for (let s = 0; s < count; s++) {
+      const nextCycle = (root?.simCycle || 0) + 1;
+      const base = s * 5;
+      await emit(s + 1, nextCycle, base, 0);
+      this.runEconomyPhase();
+
+      await emit(s + 1, nextCycle, base + 1, 1);
+      this.runFiscalPhase(monthsPerStep, nextCycle, trackers);
+
+      await emit(s + 1, nextCycle, base + 2, 2);
+      this.runDemographicsAndShocksPhase(monthsPerStep, nextCycle, shouldRoll, rng, trackers);
+
+      await emit(s + 1, nextCycle, base + 3, 3);
+      this.runPoliticsPhase(monthsPerStep, nextCycle, rng, trackers);
+
+      await emit(s + 1, nextCycle, base + 4, 4);
+      this.runDiplomacyPhase(monthsPerStep, nextCycle, rng);
+    }
+
+    return this.finalizeTrackers(count, monthsPerStep, trackers);
   }
 
   resetHistory(): void {
@@ -429,6 +561,9 @@ class EconomySimulationModule {
       dipRoot.log = [];
       dipRoot.wars = [];
       dipRoot.crises = [];
+      dipRoot.worldHistory = [];
+      dipRoot.warHistory = [];
+      dipRoot.crisisHistory = [];
       dipRoot.cycle = 0;
       if (dipRoot.blocs) {
         for (const b of dipRoot.blocs) {
@@ -443,12 +578,6 @@ class EconomySimulationModule {
         if (reg.bx !== undefined) reg.x = reg.bx;
         if (reg.by !== undefined) reg.y = reg.by;
       }
-      if (state.politics) {
-        state.politics.successionCrisis = null;
-        state.politics.activeCrisis = null;
-        state.politics.provinceSeparatism = {};
-        state.politics.reformPenalty = 0;
-      }
       if (state.diplomacyMeta) {
         state.diplomacyMeta.infamy = 0;
         state.diplomacyMeta.warExhaustion = 0;
@@ -456,6 +585,7 @@ class EconomySimulationModule {
           delete state.diplomacyMeta.blocId;
         }
       }
+      if (!state.economy) continue;
       delete state.economy.treasuryReserve;
       delete state.economy.debt;
       delete state.economy.interestRate;

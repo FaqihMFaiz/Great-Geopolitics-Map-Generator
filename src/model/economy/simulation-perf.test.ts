@@ -7,6 +7,7 @@ import { EconomySimulation } from "@/model/economy/simulation";
 import { TradeRoutes } from "@/model/economy/trade-routes";
 import { TradeTraffic } from "@/model/economy/trade-traffic";
 import { Pack } from "@/model/graph/pack-generator";
+import { Diplomacy } from "@/model/political/diplomacy";
 import { Politics } from "@/model/political/politics";
 import { noFinance } from "@/model/political/states-generator";
 import { getWorldCellPoliticsIndex } from "@/model/political/unrest";
@@ -273,5 +274,60 @@ describe("Simulation performance optimizations & cache invalidation", () => {
     expect(pack.states[1].economy.history).toHaveLength(10);
     expect(elapsedMs).toBeLessThan(5000);
     expect(TradeTraffic.getLinks().length).toBeGreaterThanOrEqual(0);
+  });
+
+  it("runs optimized multi-war Diplomacy & Warfare ticks cleanly within budget", () => {
+    Diplomacy.setEditMode("sandbox");
+    for (let i = 1; i <= 5; i++) {
+      Diplomacy.declareWar(i * 2 - 1, i * 2, "conquest", { force: true });
+      Diplomacy.signTreaty(i * 2 - 1, i + 10, "defensive_pact", { force: true });
+    }
+    pack.states[1].diplomacyMeta = {
+      ...(pack.states[1].diplomacyMeta ?? { trust: {}, infamy: 0, warExhaustion: 0 }),
+      infamy: 60
+    };
+
+    const start = performance.now();
+    for (let c = 1; c <= 10; c++) {
+      Diplomacy.advanceCycle(6, c, () => 0.4);
+    }
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(1500);
+    expect(Diplomacy.getWorldHistory()).toHaveLength(10);
+  });
+
+  it("executes stepAsync matching step() and emits all 5 simulation phases per cycle", async () => {
+    const syncRes = EconomySimulation.step(2, { monthsPerStep: 3, rollShocks: false, rng: () => 0.5 });
+    const syncCycle = EconomySimulation.getClock();
+    const syncReserve = pack.states[1].economy.treasuryReserve;
+
+    setupLargeBenchmarkWorld();
+    const phases: string[] = [];
+    const asyncRes = await EconomySimulation.stepAsync(2, {
+      monthsPerStep: 3,
+      rollShocks: false,
+      rng: () => 0.5,
+      onProgress: p => {
+        phases.push(`${p.stepIndex}:${p.phase}`);
+      }
+    });
+
+    expect(asyncRes.cyclesRun).toBe(syncRes.cyclesRun);
+    expect(asyncRes.monthsAdvanced).toBe(syncRes.monthsAdvanced);
+    expect(EconomySimulation.getClock()).toEqual(syncCycle);
+    expect(pack.states[1].economy.treasuryReserve).toBe(syncReserve);
+    expect(phases).toEqual([
+      "1:economy",
+      "1:fiscal",
+      "1:demographics",
+      "1:politics",
+      "1:diplomacy",
+      "2:economy",
+      "2:fiscal",
+      "2:demographics",
+      "2:politics",
+      "2:diplomacy"
+    ]);
   });
 });

@@ -1,12 +1,11 @@
 // The app and map lifecycle: start the app, erase what is on screen, generate a new world, put it back
 
 import { restoreUi, syncOptionInputs } from "@/app/chrome/tabs/options-tab";
-import { hideLoading, showLoading } from "@/app/loading";
+import { hideLoading, nextPaint, showLoading, updateLoadingProgress } from "@/app/loading";
 import { setSeed } from "@/app/seed";
 import { initShell, warnIfServerless } from "@/app/shell";
 import { Controllers } from "@/controllers";
-import { getPointsNumber } from "@/data/graph-density";
-import { GenerationPipeline } from "@/model/generation-pipeline";
+import { GenerationPipeline, getGenerationStepLabel } from "@/model/generation-pipeline";
 import { Icons } from "@/model/icons";
 import { mapHistory, registerMap } from "@/model/map-history";
 import { Options } from "@/model/options/options-model";
@@ -49,7 +48,6 @@ export async function boot(): Promise<void> {
   applyDefaultViewboxEvents();
 
   if (!warnIfServerless()) {
-    hideLoading();
     await checkLoadParameters();
   }
 
@@ -81,7 +79,32 @@ export async function generate(config?: GenerationConfig): Promise<void> {
     }
     applyGraphSize(); // TODO: DOM change, not part of generation
 
-    await GenerationPipeline.run({ graph: precreatedGraph });
+    const completedStages: string[] = [];
+    let lastLabel = "";
+    let lastPaintAt = 0;
+    await GenerationPipeline.run({ graph: precreatedGraph }, async ({ id, index, total }) => {
+      const label = getGenerationStepLabel(id);
+      const labelChanged = label !== lastLabel;
+      if (labelChanged && lastLabel && !completedStages.includes(lastLabel)) {
+        completedStages.push(lastLabel);
+      }
+      lastLabel = label;
+      const percent = Math.round((index / total) * 92);
+      updateLoadingProgress({
+        stage: `${label}...`,
+        current: index,
+        total,
+        percent,
+        completedStages
+      });
+      const now = performance.now();
+      if (labelChanged || now - lastPaintAt >= 20) {
+        lastPaintAt = now;
+        await nextPaint();
+      }
+    });
+    if (lastLabel && !completedStages.includes(lastLabel)) completedStages.push(lastLabel);
+    updateLoadingProgress({ stage: `${t("Finalizing world state")}...`, percent: 94, completedStages });
     Hatches.sync(); // drops the previous map's derived hatchings
     Options.persist();
 
@@ -91,6 +114,7 @@ export async function generate(config?: GenerationConfig): Promise<void> {
   } catch (error) {
     log.error(error);
     clearMainTip();
+    hideLoading(150);
 
     Dialog.message({
       message: /* html */ `${t("An error has occurred on map generation. Please retry.")}<br>${t("If error is critical, clear the stored data and try again.")}
@@ -122,24 +146,27 @@ export const regenerateMap = debounce(async (config?: GenerationConfig | string)
   const reason = typeof config === "string" ? config : "user request";
   log.warn(`Generate new random map: ${reason}`);
 
-  // a big grid takes long enough that the splash is worth showing. The size asked for, not the
-  // one on screen: the map being replaced says nothing about how long the next one will take
-  const shouldShowLoading = getPointsNumber(options.generation.graph.density) > 10000;
-  shouldShowLoading && showLoading();
+  showLoading({ stage: `${t("Preparing new map")}...`, determinate: true });
+  await nextPaint();
 
-  Dialog.closeAll("#worldConfigurator, #options3d", { minimized: true });
-  options.app.mode = null;
-  resetZoom(1000);
-  undraw();
-  await generate(typeof config === "string" ? undefined : config);
-  Layers.drawAll();
+  try {
+    Dialog.closeAll("#worldConfigurator, #options3d", { minimized: true });
+    options.app.mode = null;
+    resetZoom(1000);
+    undraw();
+    await generate(typeof config === "string" ? undefined : config);
+    updateLoadingProgress({ stage: `${t("Drawing map layers")}...`, percent: 97 });
+    await nextPaint();
+    Layers.drawAll();
 
-  if (is3dView()) Controllers.View3d.redraw();
-  if (findEl("worldConfigurator")?.offsetParent) Controllers.WorldConfigurator.open();
+    if (is3dView()) Controllers.View3d.redraw();
+    if (findEl("worldConfigurator")?.offsetParent) Controllers.WorldConfigurator.open();
 
-  fitMapToScreen();
-  shouldShowLoading && hideLoading();
-  clearMainTip();
+    fitMapToScreen();
+  } finally {
+    hideLoading(350);
+    clearMainTip();
+  }
 }, 250);
 
 /** Ask before throwing away a map the user has been working on for a while */
