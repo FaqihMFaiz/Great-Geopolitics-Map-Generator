@@ -1,3 +1,13 @@
+**[0.5.1](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.5.1) - 2026-12-08**:
+
+![State Information Regions Tab — Provincial Status, Autonomy & Special Charters](../images/v0.5.1-autonomy-and-charters.jpg)
+
+- Multi-Tier Provincial Autonomy & Special Charters (`Autonomy`, `StateOverview`): replaced binary provincial autonomy with 5 status tiers (**Crown Core**, **Integrated Province**, **Free City / Urban Charter**, **Frontier March**, **Autonomous Territory**) and 5 special charters (**Free Port**, **Tax Writ**, **Local Diet**, **Martial Law**, **Dev Grant**, max 2 per province) featuring dynamic `0–100%` autonomy drift, `-20%` / `+20%` step controls, legacy `autonomousProvinces` backfill, a dedicated **Regions → Autonomy & Charters** subtab, **Regions → General** status column, **Politics → Unrest** status pills, and **CSV** & Landscape **PDF Report** exports
+- Cross-System Autonomy Integration: wired provincial sprawl weights into Admin Capacity (`Politics`), tax retention multipliers into `Taxes` efficiency, rural/craft output and cell development multipliers into `Output` / `Production` / `EconomySimulation`, `Dev Grant` expansion discounts, and `Frontier March` / `Martial Law` occupation resistance into `Warfare`
+- Autonomous Regional Prospecting & Goods Expansion (`state-investment.ts`, `Goods`): lets solvent states autonomously spend treasury reserves during simulation to survey uncharted deposits and upgrade provincial `industrialTier` (Lv.1–3), using cached distribution evaluators and deterministic `rng`
+- Dynamic Military Recruitment (`military-recruitment.ts`): lets depleted or wartime states reinforce regiments and raise new land units or coastal fleets during simulation based on population manpower caps, `military_service` laws, and consumed + market-stocked war armaments (`Arms`, `Artillery`, `Boats`, etc.), with peasant `levies` fallback and live `military` layer redraws
+- Architecture & Engineering Docs: added the project-wide [Software Development Document](../software-development-document.md) and **Simulation Development Methodology** section in [CONTRIBUTING.md](../../CONTRIBUTING.md)
+
 **[0.5.0](https://github.com/FaqihMFaiz/Fantasy-Map-Generator/releases/tag/v0.5.0) - 2026-12-08**:
 
 ![State Information Laws Tab — 12-Category Statutory Code & Legislative Bills](../images/v0.5.0-statutory-laws-tab.jpg)

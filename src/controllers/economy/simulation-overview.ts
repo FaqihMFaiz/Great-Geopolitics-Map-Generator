@@ -107,16 +107,17 @@ function redrawEconomyLayers(): void {
 
 function afterStep(res: SimulationStepResult): void {
   redrawEconomyLayers();
+  const extraLayers: ("states" | "borders" | "provinces" | "labels" | "burgIcons" | "emblems" | "military")[] = [];
   if (res.secessions?.length) {
-    const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(id =>
-      Layers.isOn(id)
-    );
-    if (polLayers.length) {
-      try {
-        Layers.draw(...polLayers);
-      } catch {
-        // headless guard
-      }
+    extraLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+  }
+  if (res.recruitedTroops) extraLayers.push("military");
+  const polLayers = extraLayers.filter(id => Layers.isOn(id));
+  if (polLayers.length) {
+    try {
+      Layers.draw(...polLayers);
+    } catch {
+      // headless guard
     }
   }
   refreshEditors();
@@ -130,6 +131,9 @@ function afterStep(res: SimulationStepResult): void {
     res.restructurings?.length ? t("{{n}} restructured", { n: res.restructurings.length }) : "",
     res.repudiations?.length ? t("{{n}} debt repudiated", { n: res.repudiations.length }) : "",
     res.unlockedDeposits ? t("{{n}} deposit(s) unlocked", { n: res.unlockedDeposits }) : "",
+    res.prospectedDeposits ? t("{{n}} deposit(s) prospected", { n: res.prospectedDeposits }) : "",
+    res.expandedProvinces ? t("{{n}} province(s) expanded", { n: res.expandedProvinces }) : "",
+    res.recruitedTroops ? t("{{n}} troops recruited", { n: si(res.recruitedTroops) }) : "",
     res.politicalCrises?.length ? t("{{n}} political crisis", { n: res.politicalCrises.length }) : "",
     res.secessions?.length ? t("{{n}} breakaway secession", { n: res.secessions.length }) : ""
   ]

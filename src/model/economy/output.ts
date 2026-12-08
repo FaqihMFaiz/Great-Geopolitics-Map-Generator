@@ -2,6 +2,7 @@ import { sum } from "d3";
 import { DEFAULT_CULTURE_TYPE } from "@/data/culture-types";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
+import { Autonomy } from "@/model/political/autonomy";
 import { getLawOutputMultiplier } from "@/model/political/law-modifiers";
 import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
 import type { Zone } from "@/model/political/zones-generator";
@@ -152,13 +153,16 @@ class OutputModule {
   private getRuralPolicyMultiplier(cellId: number): number {
     const working = this.getWorkingCell(cellId);
     const state = pack.states?.[pack.cells.state[working]];
+    const provId = pack.cells?.province?.[working];
+    const prov = provId ? pack.provinces?.[provId] : undefined;
     return (
       getDoctrineModifiers(state).ruralOutputMult *
       getSubsidyBoost(state, "rural") *
       Infrastructure.getRuralMultiplier(working) *
       this.getProvinceIndustryMultiplier(working) *
       getPoliticalCrisisOutputMultiplier(state) *
-      getLawOutputMultiplier(state, "rural")
+      getLawOutputMultiplier(state, "rural") *
+      Autonomy.getProvinceModifiers(prov, state).ruralOutputMult
     );
   }
 

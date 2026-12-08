@@ -1,4 +1,11 @@
 import { Controllers } from "@/controllers";
+import {
+  getProvinceStatusDef,
+  PROVINCE_CHARTER_CATALOG,
+  PROVINCE_CHARTER_IDS,
+  PROVINCE_STATUS_CATALOG,
+  PROVINCE_STATUS_IDS
+} from "@/data/autonomy";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import { RELATIONS, SUBJECT_TIERS, TREATY_CATALOG } from "@/data/diplomacy";
 import {
@@ -23,13 +30,15 @@ import { Production } from "@/model/economy/production-generator";
 import { PROSPERITY_LEVELS, Prosperity } from "@/model/economy/prosperity";
 import { EconomySimulation } from "@/model/economy/simulation";
 import { SocialStrata } from "@/model/economy/social-strata";
+import { getProvinceExpandCost, MAX_INDUSTRIAL_TIER, PROSPECT_COST } from "@/model/economy/state-investment";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import { Icons } from "@/model/icons";
+import { Autonomy } from "@/model/political/autonomy";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Diplomacy } from "@/model/political/diplomacy";
-import { getEducationIndustryDiscount, getLawDoctrineSynergy } from "@/model/political/law-modifiers";
+import { getLawDoctrineSynergy } from "@/model/political/law-modifiers";
 import { Laws } from "@/model/political/laws";
 import { Military, type Regiment } from "@/model/political/military-generator";
 import { Politics } from "@/model/political/politics";
@@ -53,6 +62,7 @@ import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
+import type { ProvinceCharterId, ProvinceStatusId } from "@/types/autonomy";
 import type {
   CasusBelliKind,
   DiplomacyEditMode,
@@ -112,7 +122,7 @@ export type StateOverviewTab =
   | "diplomacy"
   | "military";
 
-export type RegionsSubtab = "general" | "economy" | "goods" | "trade" | "burgs";
+export type RegionsSubtab = "general" | "autonomy" | "economy" | "goods" | "trade" | "burgs";
 
 type TabDef = { id: StateOverviewTab; label: () => string };
 const TABS: TabDef[] = [
@@ -657,6 +667,23 @@ function onChange(event: Event): void {
     tip(enabled ? t("Enabled AI law reforms") : t("Disabled AI law reforms"), false, "success");
     return;
   }
+  if (target.hasAttribute("data-prov-status")) {
+    const provId = Number(target.getAttribute("data-prov-id"));
+    const status = (target as HTMLSelectElement).value as ProvinceStatusId;
+    if (provId && status) {
+      const res = Autonomy.setProvinceStatus(lastDossier.stateId, provId, status, Politics.getEditMode());
+      if (res.ok) {
+        Politics.clearCache();
+        PoliticalLenses.redraw();
+        refreshEditors();
+        tip(t("Updated status to {{status}}", { status: getProvinceStatusDef(status).label() }), false, "success");
+      } else {
+        refresh();
+        tip(res.reason || t("Cannot change province status"), false, "warn");
+      }
+    }
+    return;
+  }
   if (target.hasAttribute("data-diplomacy-target")) {
     diplomacyDraftTargetId = Number((target as HTMLSelectElement).value) || 0;
     refresh();
@@ -1094,7 +1121,7 @@ function onClick(event: MouseEvent): void {
     if (!prov || prov.removed || prov.state !== stateId) return;
     const state = lastDossier.state;
     const cycle = EconomySimulation.getClock().cycle;
-    const cost = 50;
+    const cost = PROSPECT_COST;
     let charged = false;
     if (cycle > 0) {
       if ((state.economy.treasuryReserve ?? 0) < cost) {
@@ -1127,10 +1154,10 @@ function onClick(event: MouseEvent): void {
   if (action === "expandProvinceIndustry" && id) {
     const prov = pack.provinces?.[id];
     if (!prov || prov.removed || prov.state !== stateId) return;
-    const tier = Math.min(3, Math.max(0, prov.industrialTier || 0));
-    if (tier >= 3) return;
+    const tier = Math.min(MAX_INDUSTRIAL_TIER, Math.max(0, prov.industrialTier || 0));
+    if (tier >= MAX_INDUSTRIAL_TIER) return;
     const state = lastDossier.state;
-    const cost = Math.round(80 * (tier + 1) * getEducationIndustryDiscount(state));
+    const cost = getProvinceExpandCost(state, prov);
     if (EconomySimulation.getClock().cycle > 0) {
       if ((state.economy.treasuryReserve ?? 0) < cost) {
         tip(t("Insufficient treasury reserve ({{cost}} required)", { cost }), false, "warn");
@@ -1262,6 +1289,47 @@ function onClick(event: MouseEvent): void {
     }
     return;
   }
+  if (action === "adjustProvinceAutonomy" && id) {
+    const delta = Number(actionEl.dataset.delta || 0);
+    const res = Autonomy.adjustAutonomy(stateId, id, delta);
+    if (res.ok) {
+      Politics.clearCache();
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(
+        delta > 0
+          ? t("Granted local autonomy ({{pct}}%)", { pct: res.autonomy ?? 0 })
+          : t("Centralized province authority ({{pct}}%)", { pct: res.autonomy ?? 0 }),
+        false,
+        "success"
+      );
+    } else {
+      tip(res.reason || t("Cannot adjust province autonomy further"), false, "warn");
+    }
+    return;
+  }
+  if (action === "toggleProvinceCharter" && id) {
+    const charterId = actionEl.dataset.charter as ProvinceCharterId | undefined;
+    if (charterId) {
+      const res = Autonomy.toggleProvinceCharter(stateId, id, charterId);
+      if (res.ok) {
+        Politics.clearCache();
+        PoliticalLenses.redraw();
+        refreshEditors();
+        const chLabel = PROVINCE_CHARTER_CATALOG[charterId].shortLabel();
+        tip(
+          res.active
+            ? t("Granted charter: {{charter}}", { charter: chLabel })
+            : t("Revoked charter: {{charter}}", { charter: chLabel }),
+          false,
+          "success"
+        );
+      } else {
+        tip(res.reason || t("Cannot update provincial charter"), false, "warn");
+      }
+    }
+    return;
+  }
   if (action === "pressSubjectLaw" && id) {
     const sel = findEl(dialogId)?.querySelector<HTMLSelectElement>(
       `select[data-press-law-category][data-subject-id="${id}"]`
@@ -1282,16 +1350,25 @@ function onClick(event: MouseEvent): void {
   if (action === "openEconomySimulation") return void Controllers.EconomySimulation.open(stateId);
   if (action === "simulateMonth") {
     const res = EconomySimulation.simulateMonth();
-    if (res.secessions?.length) {
-      const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(l =>
-        Layers.isOn(l)
-      );
-      if (polLayers.length) {
-        try {
-          Layers.draw(...polLayers);
-        } catch {
-          // headless guard
-        }
+    const drawLayers: (
+      | "states"
+      | "borders"
+      | "provinces"
+      | "labels"
+      | "burgIcons"
+      | "emblems"
+      | "goods"
+      | "military"
+    )[] = [];
+    if (res.secessions?.length) drawLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+    if (res.prospectedDeposits) drawLayers.push("goods");
+    if (res.recruitedTroops) drawLayers.push("military");
+    const activeDraw = drawLayers.filter(l => Layers.isOn(l));
+    if (activeDraw.length) {
+      try {
+        Layers.draw(...activeDraw);
+      } catch {
+        // headless guard
       }
     }
     refreshEditors();
@@ -1309,16 +1386,25 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "simulateYear") {
     const res = EconomySimulation.simulateYear();
-    if (res.secessions?.length) {
-      const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(l =>
-        Layers.isOn(l)
-      );
-      if (polLayers.length) {
-        try {
-          Layers.draw(...polLayers);
-        } catch {
-          // headless guard
-        }
+    const drawLayers: (
+      | "states"
+      | "borders"
+      | "provinces"
+      | "labels"
+      | "burgIcons"
+      | "emblems"
+      | "goods"
+      | "military"
+    )[] = [];
+    if (res.secessions?.length) drawLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+    if (res.prospectedDeposits) drawLayers.push("goods");
+    if (res.recruitedTroops) drawLayers.push("military");
+    const activeDraw = drawLayers.filter(l => Layers.isOn(l));
+    if (activeDraw.length) {
+      try {
+        Layers.draw(...activeDraw);
+      } catch {
+        // headless guard
       }
     }
     refreshEditors();
@@ -3138,7 +3224,11 @@ function renderRegionsTab(d: StateDossier): string {
       : t("Filter provinces by name, capital, goods, or partners...");
 
   const content =
-    activeRegionsSubtab === "burgs" ? renderBurgsSubtab(d) : renderProvincesSubtab(d, activeRegionsSubtab);
+    activeRegionsSubtab === "burgs"
+      ? renderBurgsSubtab(d)
+      : activeRegionsSubtab === "autonomy"
+        ? renderAutonomySubtab(d)
+        : renderProvincesSubtab(d, activeRegionsSubtab);
 
   return /* html */ `
     <div class="so-subtabs-bar">
@@ -3149,7 +3239,88 @@ function renderRegionsTab(d: StateDossier): string {
     ${content}`;
 }
 
-function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "burgs">): string {
+function renderAutonomySubtab(d: StateDossier): string {
+  Autonomy.backfillState(d.state);
+  const summary = Autonomy.getStateSummary(d.state);
+  const tableId = "regions-provinces-autonomy";
+
+  const rowsHtml = d.provinces
+    .map(p => {
+      const mods = Autonomy.getProvinceModifiers(p, d.state);
+      const isCap = mods.status === "crown_core";
+      const statusOpts = PROVINCE_STATUS_IDS.filter(sid => isCap || sid !== "crown_core")
+        .map(
+          sid =>
+            `<option value="${sid}"${sid === mods.status ? " selected" : ""}>${escapeHtml(PROVINCE_STATUS_CATALOG[sid].label())}</option>`
+        )
+        .join("");
+
+      const charterBtns = PROVINCE_CHARTER_IDS.map(cid => {
+        const cDef = PROVINCE_CHARTER_CATALOG[cid];
+        const active = mods.charters.includes(cid);
+        return `<button type="button" class="so-auto-charter-btn${active ? " active" : ""}" data-action="toggleProvinceCharter" data-id="${p.i}" data-charter="${cid}" data-tip="${escapeHtml(cDef.description())}">${escapeHtml(cDef.shortLabel())}</button>`;
+      }).join("");
+
+      const statusDef = getProvinceStatusDef(mods.status);
+      const hay = `${p.name} ${statusDef.label()} ${mods.charters.join(" ")}`.toLowerCase();
+      return `<tr ${rowFilterAttrs("regions", hay)}>
+        <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
+        <td data-sort-val="${escapeHtml(mods.status)}">
+          ${
+            isCap
+              ? `<span class="so-badge accent" data-tip="${escapeHtml(statusDef.description())}">${escapeHtml(statusDef.label())}</span>`
+              : `<select class="so-pol-cabinet-select" data-prov-status data-prov-id="${p.i}" data-tip="${escapeHtml(statusDef.description())}">${statusOpts}</select>`
+          }
+        </td>
+        <td data-sort-val="${mods.autonomy}">
+          <div class="so-auto-bar-wrap">
+            <div class="so-bar"><div class="so-bar-fill" style="width:${mods.autonomy}%; background:${escapeHtml(statusDef.color)}"></div></div>
+            <span><b>${mods.autonomy}%</b> <span class="so-muted">→${mods.targetAutonomy}%</span></span>
+            <span class="so-auto-ctrl">
+              <button type="button" class="so-mini-btn" data-action="adjustProvinceAutonomy" data-id="${p.i}" data-delta="-20" data-tip="${t("Centralize authority (-20% autonomy, +12 separatism, +2 turmoil)")}"${mods.autonomy <= mods.floor ? " disabled" : ""}>-20%</button>
+              <button type="button" class="so-mini-btn" data-action="adjustProvinceAutonomy" data-id="${p.i}" data-delta="20" data-tip="${t("Grant autonomy (+20% autonomy, -15 separatism)")}"${mods.autonomy >= mods.cap ? " disabled" : ""}>+20%</button>
+            </span>
+          </div>
+        </td>
+        <td data-sort-val="${mods.charters.length}"><div class="so-auto-charters">${charterBtns}</div></td>
+        <td class="right" data-sort-val="${mods.taxRetentionMult}">${rn(mods.taxRetentionMult * 100)}%</td>
+        <td class="right" data-sort-val="${mods.unrestMod}">${mods.unrestMod >= 0 ? "+" : ""}${mods.unrestMod}</td>
+        <td class="right" data-sort-val="${mods.defenseMod}">${rn(mods.defenseMod * 100)}%</td>
+      </tr>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-cards" style="margin-bottom:0.75em">
+      ${renderKpiCard(t("Avg Local Autonomy"), `${rn(summary.avgAutonomy, 1)}%`, `${summary.totalProvinces} ${t("provinces")}`)}
+      ${renderKpiCard(t("Central Tax Retention"), `${rn(summary.taxRetentionMult * 100)}%`, t("Effective provincial share"))}
+      ${renderKpiCard(t("Admin Sprawl Weight"), `${rn(summary.avgSprawlWeight, 2)}x`, t("Average province admin burden"))}
+      ${renderKpiCard(t("Active Charters"), `${summary.charterCount}`, t("Up to 2 charters per province"))}
+    </div>
+    <div class="so-section" data-filter-group="regions" data-filter-id="regions-provinces">
+      <div class="so-section-head">
+        <h4>${t("Provincial Status, Autonomy & Special Charters")}</h4>
+        <span class="so-count" data-filter-count="regions-provinces">${d.provinces.length} / ${d.provinces.length}</span>
+      </div>
+      <div class="so-table-wrap">
+        <table class="so-table" data-sort-table="${tableId}">
+          <thead><tr>
+            ${renderSortTh(tableId, 0, "text", t("Province"))}
+            ${renderSortTh(tableId, 1, "text", t("Status"))}
+            ${renderSortTh(tableId, 2, "num", t("Autonomy & Control"))}
+            ${renderSortTh(tableId, 3, "num", t("Provincial Charters (Max 2)"))}
+            ${renderSortTh(tableId, 4, "num", t("Tax"), "right")}
+            ${renderSortTh(tableId, 5, "num", t("Unrest"), "right")}
+            ${renderSortTh(tableId, 6, "num", t("Defense"), "right")}
+          </tr></thead>
+          <tbody>${rowsHtml || `<tr><td colspan="7" class="so-muted">${t("This state has no provinces")}</td></tr>`}</tbody>
+        </table>
+      </div>
+      <div class="so-empty-filter" hidden>${t("No provinces match the filter")}</div>
+    </div>`;
+}
+
+function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "burgs" | "autonomy">): string {
   const unit = getAreaUnit();
   const tableId = `regions-provinces-${mode}`;
   let headerCols = "";
@@ -3166,10 +3337,13 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
       const corr = stab ? Corruption.ofProvince(d.state, stab.province, d.state.economy.collected) : null;
 
       if (mode === "general") {
-        const searchTerms = `${p.name} ${p.formName || ""} ${capName} ${Tags.format(p.tags)}`;
+        const mods = Autonomy.getProvinceModifiers(p, d.state);
+        const stDef = getProvinceStatusDef(mods.status);
+        const searchTerms = `${p.name} ${p.formName || ""} ${stDef.label()} ${capName} ${Tags.format(p.tags)}`;
         return `<tr ${rowFilterAttrs("regions", searchTerms)}>
           <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
           <td data-sort-val="${escapeHtml(p.formName || "")}">${escapeHtml(p.formName || "—")}</td>
+          <td data-sort-val="${mods.autonomy}"><span class="so-badge">${escapeHtml(stDef.shortLabel())} · ${mods.autonomy}%</span></td>
           <td data-sort-val="${escapeHtml(capName)}">${capName ? escapeHtml(capName) : "—"}</td>
           <td class="right" data-sort-val="${burgsCount}">${burgsCount}</td>
           <td class="right" data-sort-val="${area}">${si(area)} ${unit}</td>
@@ -3220,8 +3394,8 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
             .map(i => `${i.name} (${i.depositCells})`)
             .join(", ") || "—";
         const allNames = summary.items.map(i => i.name).join(" ");
-        const tier = Math.min(3, Math.max(0, p.industrialTier || 0));
-        const expandCost = Math.round(80 * (tier + 1) * getEducationIndustryDiscount(d.state));
+        const tier = Math.min(MAX_INDUSTRIAL_TIER, Math.max(0, p.industrialTier || 0));
+        const expandCost = getProvinceExpandCost(d.state, p);
         return `<tr ${rowFilterAttrs("regions", `${p.name} ${allNames}`)}>
           <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
           <td class="right" data-sort-val="${burgsCount}">${burgsCount}</td>
@@ -3234,7 +3408,7 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
           <td class="right" data-sort-val="${tier}">
             ${tier > 0 ? `<span class="so-badge accent">Lv.${tier}</span> ` : ""}
             <button type="button" class="so-mini-btn" data-action="prospectProvince" data-id="${p.i}" data-tip="${t("Prospect an empty province cell for a new resource deposit (50 treasury during simulation)")}">${t("Prospect")}</button>
-            <button type="button" class="so-mini-btn" data-action="expandProvinceIndustry" data-id="${p.i}"${tier >= 3 ? " disabled" : ""} data-tip="${tier >= 3 ? t("Maximum provincial industrial tier reached") : t("Expand provincial guilds and extraction by +15% ({{cost}} treasury during simulation)", { cost: expandCost })}">${tier >= 3 ? t("Max") : t("Expand")}</button>
+            <button type="button" class="so-mini-btn" data-action="expandProvinceIndustry" data-id="${p.i}"${tier >= MAX_INDUSTRIAL_TIER ? " disabled" : ""} data-tip="${tier >= MAX_INDUSTRIAL_TIER ? t("Maximum provincial industrial tier reached") : t("Expand provincial guilds and extraction by +15% ({{cost}} treasury during simulation)", { cost: expandCost })}">${tier >= MAX_INDUSTRIAL_TIER ? t("Max") : t("Expand")}</button>
           </td>
         </tr>`;
       }
@@ -3274,7 +3448,7 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
     .join("");
 
   if (mode === "general") {
-    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "text", t("Form"))}${renderSortTh(tableId, 2, "text", t("Capital"))}${renderSortTh(tableId, 3, "num", t("Burgs"), "right")}${renderSortTh(tableId, 4, "num", t("Area"), "right")}${renderSortTh(tableId, 5, "num", t("Population"), "right")}${renderSortTh(tableId, 6, "num", t("Prosperity"), "right")}${renderSortTh(tableId, 7, "num", t("Stability"), "right")}`;
+    headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "text", t("Form"))}${renderSortTh(tableId, 2, "num", t("Status & Autonomy"))}${renderSortTh(tableId, 3, "text", t("Capital"))}${renderSortTh(tableId, 4, "num", t("Burgs"), "right")}${renderSortTh(tableId, 5, "num", t("Area"), "right")}${renderSortTh(tableId, 6, "num", t("Population"), "right")}${renderSortTh(tableId, 7, "num", t("Prosperity"), "right")}${renderSortTh(tableId, 8, "num", t("Stability"), "right")}`;
   } else if (mode === "economy") {
     headerCols = `${renderSortTh(tableId, 0, "text", t("Province"))}${renderSortTh(tableId, 1, "num", t("Population"), "right")}${renderSortTh(tableId, 2, "num", t("Prosperity"), "right")}${renderSortTh(tableId, 3, "num", t("Corruption"), "right")}${renderSortTh(tableId, 4, "num", t("Stability"), "right")}${renderSortTh(tableId, 5, "num", t("GDP"), "right")}${renderSortTh(tableId, 6, "num", t("Wealth"), "right")}${renderSortTh(tableId, 7, "num", t("Rural"), "right")}${renderSortTh(tableId, 8, "num", t("Craft"), "right")}${renderSortTh(tableId, 9, "num", t("Margin"), "right")}${renderSortTh(tableId, 10, "num", t("Taxes"), "right")}${renderSortTh(tableId, 11, "num", t("Orders"), "right")}`;
   } else if (mode === "goods") {

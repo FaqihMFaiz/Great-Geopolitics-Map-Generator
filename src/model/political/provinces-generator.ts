@@ -7,6 +7,7 @@ import { Emblems } from "@/model/political/emblems-generator";
 import { States } from "@/model/political/states-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
+import type { ProvinceCharterId, ProvinceStatusId } from "@/types/autonomy";
 import type { Emblem } from "@/types/emblems";
 import { getMixedColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
@@ -34,6 +35,9 @@ export interface Province {
   urban?: number;
   burgs?: number[];
   industrialTier?: number;
+  autonomy?: number; // 0..100 continuous local autonomy percentage
+  status?: ProvinceStatusId;
+  charters?: ProvinceCharterId[];
   note?: string;
   tags?: string[];
 }

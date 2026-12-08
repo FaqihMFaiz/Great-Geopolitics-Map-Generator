@@ -9,8 +9,10 @@ import { Production } from "@/model/economy/production-generator";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
+import { Autonomy } from "@/model/political/autonomy";
 import { Diplomacy } from "@/model/political/diplomacy";
 import { computeLawModifiers, getPolicingShockMitigation, getWelfareLawEffects } from "@/model/political/law-modifiers";
+import { advanceMilitaryRecruitment } from "@/model/political/military-recruitment";
 import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
@@ -18,6 +20,7 @@ import type { BankingHubRank, EconomicShock, MarketCarryOver, StateEconomySnapsh
 import type { SecessionRecord } from "@/types/politics";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
+import { advanceStateInvestments } from "./state-investment";
 
 export const DEBT_CEILING_RATIO = 3.0;
 export const DEBT_RECOVERY_RATIO = 2.4;
@@ -53,6 +56,10 @@ export type SimulationStepResult = {
   restructurings: number[];
   repudiations: number[];
   unlockedDeposits: number;
+  prospectedDeposits?: number;
+  expandedProvinces?: number;
+  recruitedStates?: number;
+  recruitedTroops?: number;
   politicalCrises: number[];
   secessions: SecessionRecord[];
 };
@@ -75,6 +82,10 @@ type StepTrackers = {
   crisisSet: Set<number>;
   secessions: SecessionRecord[];
   unlockedDeposits: number;
+  prospectedDeposits: number;
+  expandedProvinces: number;
+  recruitedStates: number;
+  recruitedTroops: number;
 };
 
 class EconomySimulationModule {
@@ -428,6 +439,9 @@ class EconomySimulationModule {
   ): void {
     EconomicShocks.applyStepEffects(monthsPerStep);
     trackers.unlockedDeposits += this.applyDemographicAndDevelopmentDrift(monthsPerStep);
+    const inv = advanceStateInvestments(monthsPerStep, nextCycle, rng);
+    trackers.prospectedDeposits += inv.prospectedDeposits;
+    trackers.expandedProvinces += inv.expandedProvinces;
     EconomicShocks.tick(monthsPerStep);
     const rollChance = Math.min(0.65, 0.2 + monthsPerStep * 0.12);
     if (shouldRoll && rng() < rollChance) {
@@ -442,8 +456,11 @@ class EconomySimulationModule {
     trackers.secessions.push(...polRes.secessions);
   }
 
-  private runDiplomacyPhase(monthsPerStep: number, nextCycle: number, rng: () => number): void {
+  private runDiplomacyPhase(monthsPerStep: number, nextCycle: number, rng: () => number, trackers: StepTrackers): void {
     Diplomacy.advanceCycle(monthsPerStep, nextCycle, rng);
+    const rec = advanceMilitaryRecruitment(monthsPerStep, nextCycle, rng);
+    trackers.recruitedStates += rec.recruitedStates;
+    trackers.recruitedTroops += rec.recruitedTroops;
     Pack.markChanged();
   }
 
@@ -456,6 +473,10 @@ class EconomySimulationModule {
       restructurings: Array.from(trackers.restructureSet),
       repudiations: Array.from(trackers.repudiationSet),
       unlockedDeposits: trackers.unlockedDeposits,
+      prospectedDeposits: trackers.prospectedDeposits,
+      expandedProvinces: trackers.expandedProvinces,
+      recruitedStates: trackers.recruitedStates,
+      recruitedTroops: trackers.recruitedTroops,
       politicalCrises: Array.from(trackers.crisisSet),
       secessions: trackers.secessions
     };
@@ -473,7 +494,11 @@ class EconomySimulationModule {
       repudiationSet: new Set(),
       crisisSet: new Set(),
       secessions: [],
-      unlockedDeposits: 0
+      unlockedDeposits: 0,
+      prospectedDeposits: 0,
+      expandedProvinces: 0,
+      recruitedStates: 0,
+      recruitedTroops: 0
     };
     const root = pack.states?.[0]?.economy;
 
@@ -483,7 +508,7 @@ class EconomySimulationModule {
       this.runFiscalPhase(monthsPerStep, nextCycle, trackers);
       this.runDemographicsAndShocksPhase(monthsPerStep, nextCycle, shouldRoll, rng, trackers);
       this.runPoliticsPhase(monthsPerStep, nextCycle, rng, trackers);
-      this.runDiplomacyPhase(monthsPerStep, nextCycle, rng);
+      this.runDiplomacyPhase(monthsPerStep, nextCycle, rng, trackers);
     }
 
     return this.finalizeTrackers(count, monthsPerStep, trackers);
@@ -502,7 +527,11 @@ class EconomySimulationModule {
       repudiationSet: new Set(),
       crisisSet: new Set(),
       secessions: [],
-      unlockedDeposits: 0
+      unlockedDeposits: 0,
+      prospectedDeposits: 0,
+      expandedProvinces: 0,
+      recruitedStates: 0,
+      recruitedTroops: 0
     };
     const root = pack.states?.[0]?.economy;
     const totalSubSteps = count * 5;
@@ -537,7 +566,7 @@ class EconomySimulationModule {
       this.runPoliticsPhase(monthsPerStep, nextCycle, rng, trackers);
 
       await emit(s + 1, nextCycle, base + 4, 4);
-      this.runDiplomacyPhase(monthsPerStep, nextCycle, rng);
+      this.runDiplomacyPhase(monthsPerStep, nextCycle, rng, trackers);
     }
 
     return this.finalizeTrackers(count, monthsPerStep, trackers);
@@ -778,7 +807,10 @@ class EconomySimulationModule {
 
         if (devArr && accArr && rates.devRate > 0 && devArr[c] > 0 && devArr[c] < 100) {
           const burgBonus = cells.burg?.[c] ? 1.45 : 0.85;
-          const nextAcc = accArr[c] + rates.devRate * burgBonus;
+          const devProvId = cells.province?.[c] || 0;
+          const devProv = devProvId ? provinces[devProvId] : undefined;
+          const devAutoMult = devProv ? Autonomy.getProvinceModifiers(devProv, states[sId]).devRateMult : 1;
+          const nextAcc = accArr[c] + rates.devRate * burgBonus * devAutoMult;
           if (nextAcc >= 1) {
             const stepUp = Math.floor(nextAcc);
             accArr[c] = nextAcc - stepUp;

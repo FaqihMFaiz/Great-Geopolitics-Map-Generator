@@ -32,6 +32,7 @@ export class GoodsModule {
   readonly iconSet = GOODS_ICON_SET;
 
   private goodById: Good[] = [];
+  private distFnCache = new Map<string, (m: ReturnType<GoodsModule["getMethods"]>) => boolean>();
 
   generate(config: { randomSeed?: number } = {}) {
     Math.random = Alea(config.randomSeed ?? options.map.seed);
@@ -124,38 +125,56 @@ export class GoodsModule {
     }
   }
 
+  private getDistributionFn(methods: string, expr: string): (m: ReturnType<GoodsModule["getMethods"]>) => boolean {
+    const key = `${methods}|${expr}`;
+    let fn = this.distFnCache.get(key);
+    if (!fn) {
+      fn = new Function(methods, `return ${expr}`) as (m: ReturnType<GoodsModule["getMethods"]>) => boolean;
+      this.distFnCache.set(key, fn);
+    }
+    return fn;
+  }
+
   /** Survey an empty province cell for an uncharted resource deposit */
-  prospectProvince(provinceId: number): { ok: boolean; good?: Good; cellId?: number; reason?: string } {
+  prospectProvince(
+    provinceId: number,
+    opts?: { rng?: () => number; candidateCells?: number[]; skipSync?: boolean }
+  ): { ok: boolean; good?: Good; cellId?: number; reason?: string } {
     const { cells } = pack;
     if (!provinceId || !cells?.province || !cells?.good) {
       return { ok: false, reason: t("No province grid available for prospecting") };
     }
-    const candidates = Array.from(cells.i).filter(
-      cellId =>
-        cells.province[cellId] === provinceId &&
-        !cells.good[cellId] &&
-        !(cells.biome?.[cellId] === 11 && pack.biomes?.[11]?.habitability === 0)
-    );
+    const candidates = opts?.candidateCells
+      ? opts.candidateCells.filter(cellId => !cells.good[cellId])
+      : Array.from(cells.i).filter(
+          cellId =>
+            cells.province[cellId] === provinceId &&
+            !cells.good[cellId] &&
+            !(cells.biome?.[cellId] === 11 && pack.biomes?.[11]?.habitability === 0)
+        );
     if (!candidates.length) {
       return { ok: false, reason: t("All surveyable cells in this province already hold deposits") };
     }
 
+    const rng = opts?.rng ?? Math.random;
     const depositGoods = (options.map?.goods ?? []).filter(g => Boolean(g.distribution));
     const isStrategic = (g: Good) => (g.tags ?? []).some(tag => PROSPECT_STRATEGIC_TAGS.has(tag));
     const orderedGoods = [
-      ...shuffler(() => Math.random())(depositGoods.filter(isStrategic)),
-      ...shuffler(() => Math.random())(depositGoods.filter(g => !isStrategic(g)))
+      ...shuffler(rng)(depositGoods.filter(isStrategic)),
+      ...shuffler(rng)(depositGoods.filter(g => !isStrategic(g)))
     ];
-    const shuffledCells = shuffler(() => Math.random())(candidates);
+    const shuffledCells = shuffler(rng)(candidates);
     const methods = `{${Object.keys(this.getMethods()).join(", ")}}`;
 
     for (const good of orderedGoods) {
-      const spread = new Function(methods, `return ${good.distribution}`);
+      const spread = this.getDistributionFn(methods, good.distribution!);
       for (const cellId of shuffledCells) {
         if (!spread(this.getMethods(cellId))) continue;
         cells.good[cellId] = good.i;
-        this.sync();
-        Pack.markChanged();
+        if (!opts?.skipSync) {
+          this.sync();
+          Pack.markChanged();
+        }
         return { ok: true, good, cellId };
       }
     }

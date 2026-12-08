@@ -1,3 +1,4 @@
+import { getProvinceStatusDef, PROVINCE_CHARTER_CATALOG } from "@/data/autonomy";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import {
   CASUS_BELLI_CATALOG,
@@ -35,6 +36,7 @@ import { Prosperity } from "@/model/economy/prosperity";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
+import { Autonomy } from "@/model/political/autonomy";
 import { computeLawModifiers, getLawDoctrineSynergy } from "@/model/political/law-modifiers";
 import { Laws } from "@/model/political/laws";
 import { Politics } from "@/model/political/politics";
@@ -67,6 +69,7 @@ import type { ProvinceGoodSummary, RegionsSubtab, StateDossier, StateOverviewTab
 
 export const REGIONS_SUBTABS: { id: RegionsSubtab; label: () => string }[] = [
   { id: "general", label: () => t("General") },
+  { id: "autonomy", label: () => t("Autonomy & Charters") },
   { id: "economy", label: () => t("Economics") },
   { id: "goods", label: () => t("Goods") },
   { id: "trade", label: () => t("Trade") },
@@ -2530,14 +2533,62 @@ export function exportRegionsCsv(d: StateDossier, subtab: RegionsSubtab): void {
     return;
   }
 
+  if (subtab === "autonomy") {
+    Autonomy.backfillState(d.state);
+    const headers = [
+      "Id",
+      "Province",
+      "Status",
+      "Autonomy %",
+      "Target %",
+      "Charters",
+      "Tax Retention %",
+      "Sprawl Weight",
+      "Unrest Mod",
+      "Defense Mod"
+    ];
+    const rows = d.provinces.map(p => {
+      const mods = Autonomy.getProvinceModifiers(p, d.state);
+      const statusLabel = getProvinceStatusDef(mods.status).label();
+      const charters = mods.charters.map(c => PROVINCE_CHARTER_CATALOG[c].shortLabel()).join("; ");
+      return [
+        p.i,
+        p.name,
+        statusLabel,
+        mods.autonomy,
+        mods.targetAutonomy,
+        charters,
+        rn(mods.taxRetentionMult * 100),
+        rn(mods.sprawlWeight, 2),
+        mods.unrestMod,
+        rn(mods.defenseMod * 100)
+      ];
+    });
+    Csv.download(`Provinces ${stateName} Autonomy`, headers, rows);
+    return;
+  }
+
   const areaUnit = getAreaUnit();
-  const headers = ["Id", "Province", "Form", "Capital", `Area ${areaUnit}`, "Population", "Burgs"];
+  const headers = [
+    "Id",
+    "Province",
+    "Form",
+    "Status",
+    "Autonomy %",
+    "Capital",
+    `Area ${areaUnit}`,
+    "Population",
+    "Burgs"
+  ];
   const rows = d.provinces.map(p => {
     const m = getProvinceMetrics(d, p);
+    const mods = Autonomy.getProvinceModifiers(p, d.state);
     return [
       p.i,
       p.name,
       p.formName || "",
+      getProvinceStatusDef(mods.status).shortLabel(),
+      mods.autonomy,
       p.burg ? pack.burgs?.[p.burg]?.name || "" : "",
       rn(m.area),
       m.population,
@@ -2863,8 +2914,60 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
         partners
       ];
     });
+  } else if (mode === "autonomy") {
+    Autonomy.backfillState(d.state);
+    const summary = Autonomy.getStateSummary(d.state);
+    const provMods = d.provinces.map(p => ({ p, mods: Autonomy.getProvinceModifiers(p, d.state) }));
+
+    blocks.push({
+      type: "narrative",
+      title: t("Provincial Autonomy & Charters Summary"),
+      text: t(
+        "{{- state}} maintains {{avg}}% average provincial autonomy across {{count}} regions with {{tax}}% central tax retention, {{sprawl}}x sprawl relief weight, and {{charters}} active provincial charter(s).",
+        {
+          state: fullName,
+          avg: rn(summary.avgAutonomy, 1),
+          count: summary.totalProvinces,
+          tax: rn(summary.taxRetentionMult * 100),
+          sprawl: rn(summary.avgSprawlWeight, 2),
+          charters: summary.charterCount
+        }
+      )
+    });
+    blocks.push({
+      type: "kpis",
+      items: [
+        { label: t("Avg Local Autonomy"), value: `${rn(summary.avgAutonomy, 1)}%`, tone: "accent" },
+        { label: t("Tax Retention"), value: `${rn(summary.taxRetentionMult * 100)}%`, tone: "neutral" },
+        { label: t("Admin Sprawl Weight"), value: `${rn(summary.avgSprawlWeight, 2)}x`, tone: "positive" },
+        { label: t("Active Charters"), value: String(summary.charterCount), tone: "neutral" }
+      ]
+    });
+
+    columns = [
+      { label: t("Province"), weight: 1.7 },
+      { label: t("Status"), weight: 1.3 },
+      { label: t("Autonomy"), weight: 0.9, align: "right" },
+      { label: t("Charters"), weight: 2.0 },
+      { label: t("Tax"), weight: 0.8, align: "right" },
+      { label: t("Unrest"), weight: 0.8, align: "right" },
+      { label: t("Defense"), weight: 0.9, align: "right" }
+    ];
+    rows = provMods.map(({ p, mods }) => [
+      p.name,
+      getProvinceStatusDef(mods.status).shortLabel(),
+      `${mods.autonomy}% (->${mods.targetAutonomy}%)`,
+      mods.charters.map(c => PROVINCE_CHARTER_CATALOG[c].shortLabel()).join(", ") || "-",
+      `${rn(mods.taxRetentionMult * 100)}%`,
+      `${mods.unrestMod >= 0 ? "+" : ""}${mods.unrestMod}`,
+      `${rn(mods.defenseMod * 100)}%`
+    ]);
   } else {
-    const provMetrics = d.provinces.map(p => ({ p, m: getProvinceMetrics(d, p) }));
+    const provMetrics = d.provinces.map(p => ({
+      p,
+      m: getProvinceMetrics(d, p),
+      mods: Autonomy.getProvinceModifiers(p, d.state)
+    }));
     const ranked = [...provMetrics].sort((a, b) => b.m.population - a.m.population).slice(0, 6);
     const maxPop = Math.max(1, ...ranked.map(r => r.m.population));
 
@@ -2905,16 +3008,18 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
 
     columns = [
       { label: t("Province"), weight: 2 },
-      { label: t("Form"), weight: 1.5 },
-      { label: t("Capital"), weight: 1.6 },
+      { label: t("Form"), weight: 1.4 },
+      { label: t("Status"), weight: 1.3 },
+      { label: t("Capital"), weight: 1.5 },
       { label: t("Burgs"), weight: 0.8, align: "right" },
       { label: `${t("Area")} (${unit})`, weight: 1.2, align: "right" },
       { label: t("Population"), weight: 1.3, align: "right" },
       { label: t("Prosperity"), weight: 1, align: "right" }
     ];
-    rows = provMetrics.map(({ p, m }) => [
+    rows = provMetrics.map(({ p, m, mods }) => [
       p.name,
       p.formName || "-",
+      `${getProvinceStatusDef(mods.status).shortLabel()} (${mods.autonomy}%)`,
       p.burg ? pack.burgs?.[p.burg]?.name || "-" : "-",
       String(m.burgsCount),
       si(m.area),

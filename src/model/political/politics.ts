@@ -22,6 +22,7 @@ import { Corruption } from "@/model/economy/corruption";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Pack } from "@/model/graph/pack-generator";
+import { Autonomy } from "@/model/political/autonomy";
 import {
   advancePoliticalCycle,
   computeLeadershipEffects,
@@ -389,6 +390,7 @@ class PoliticsModule {
           state.politics.cabinet ??= lead.cabinet;
         }
       }
+      Autonomy.backfillState(state);
     }
     seedSharedDynasties();
     this.clearCache();
@@ -440,9 +442,15 @@ class PoliticsModule {
     const infraLevel = Infrastructure.getStateLevel(state.i);
 
     const provList = typeof Corruption.getProvinces === "function" ? Corruption.getProvinces(state.i) : [];
-    const rawProvCount = Math.max(1, state.provinces?.length || provList.length || 1);
-    const autoCount = Math.min(rawProvCount - 1, state.politics?.autonomousProvinces?.length || 0);
-    const effectiveProvCount = Math.max(1, rawProvCount - autoCount * 0.45);
+    const livingProvs = (pack.provinces ?? []).filter(p => p?.i && !p.removed && p.state === state.i);
+    let effectiveProvCount = Math.max(1, state.provinces?.length || provList.length || 1);
+    if (livingProvs.length > 0) {
+      let weightedSum = 0;
+      for (const p of livingProvs) {
+        weightedSum += Autonomy.getProvinceModifiers(p, state).sprawlWeight;
+      }
+      effectiveProvCount = Math.max(1, weightedSum);
+    }
     const popPoints = (state.rural || 0) + (state.urban || 0);
     const avgRemoteness = provList.length ? provList.reduce((sum, p) => sum + p.share * p.remoteness, 0) : 0;
 
@@ -1206,9 +1214,8 @@ class PoliticsModule {
     if (provinceId === capProvId) return this.analyze(stateId);
 
     const cur = new Set(state.politics.autonomousProvinces ?? []);
-    if (cur.has(provinceId)) cur.delete(provinceId);
-    else cur.add(provinceId);
-    state.politics.autonomousProvinces = Array.from(cur);
+    const isCurrentlyAuto = cur.has(provinceId) || prov.status === "autonomous_territory";
+    Autonomy.setProvinceStatus(stateId, provinceId, isCurrentlyAuto ? "integrated" : "autonomous_territory", "instant");
 
     this.clearCache();
     Pack.markChanged();
@@ -1258,6 +1265,7 @@ class PoliticsModule {
       }
     );
     this.clearCache();
+    Autonomy.advanceCycle(months);
 
     const unrestRes = advanceUnrestAndCrises(
       months,

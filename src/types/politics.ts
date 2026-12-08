@@ -1,3 +1,4 @@
+import type { ProvinceCharterId, ProvinceStatusId } from "@/types/autonomy";
 import type { ActiveLegislativeBill, LawReformDemand, StateLawCode } from "@/types/laws";
 
 export type ExecutiveType =
@@ -124,6 +125,10 @@ export type ProvinceUnrestMetrics = {
   y?: number;
   isCapitalProvince: boolean;
   autonomous: boolean;
+  autonomy?: number;
+  status?: ProvinceStatusId;
+  statusLabel?: string;
+  charters?: ProvinceCharterId[];
   unrest: number; // 0..100
   separatism: number; // 0..100
   stabilityPct: number; // 0..100

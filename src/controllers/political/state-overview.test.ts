@@ -1342,4 +1342,54 @@ describe("StateOverview", () => {
     document.querySelector<HTMLElement>('[data-action="pressSubjectLaw"][data-id="2"]')!.click();
     expect(pack.states[2].politics?.laws?.taxation).toBe("progressive_income");
   });
+
+  it("renders v0.5.1 Regions -> Autonomy & Charters subtab, status/charter/step edits, expand cost discount, and exports", () => {
+    StateOverview.open(1, "regions");
+    const body = document.getElementById("stateOverviewBody")!;
+    body.querySelector<HTMLElement>('[data-subtab="general"]')?.click();
+    expect(body.textContent).toContain("Status & Autonomy");
+    expect(body.textContent).toContain("Autonomy & Charters");
+
+    body.querySelector<HTMLElement>('[data-subtab="autonomy"]')!.click();
+    expect(body.textContent).toContain("Provincial Status, Autonomy & Special Charters");
+
+    const statusSel = body.querySelector<HTMLSelectElement>('select[data-prov-status][data-prov-id="2"]')!;
+    expect(statusSel).toBeTruthy();
+    statusSel.value = "frontier_march";
+    statusSel.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.provinces[2].status).toBe("frontier_march");
+
+    // Capital province 1 status selector should not allow arbitrary non-capital change
+    expect(body.querySelector('select[data-prov-status][data-prov-id="1"]')).toBeNull();
+
+    // Toggle up to MAX_PROVINCE_CHARTERS = 2 charters; 3rd should be blocked
+    body
+      .querySelector<HTMLElement>('[data-action="toggleProvinceCharter"][data-id="2"][data-charter="free_port"]')!
+      .click();
+    body
+      .querySelector<HTMLElement>(
+        '[data-action="toggleProvinceCharter"][data-id="2"][data-charter="development_grant"]'
+      )!
+      .click();
+    body
+      .querySelector<HTMLElement>('[data-action="toggleProvinceCharter"][data-id="2"][data-charter="local_diet"]')!
+      .click();
+    expect(pack.provinces[2].charters).toEqual(["free_port", "development_grant"]);
+
+    // Step autonomy +20% first (frontier_march floor is 15%), then -20% back down
+    const beforeAuto = pack.provinces[2].autonomy ?? 0;
+    body.querySelector<HTMLElement>('[data-action="adjustProvinceAutonomy"][data-id="2"][data-delta="20"]')!.click();
+    const raisedAuto = pack.provinces[2].autonomy ?? 0;
+    expect(raisedAuto).toBeGreaterThan(beforeAuto);
+    body.querySelector<HTMLElement>('[data-action="adjustProvinceAutonomy"][data-id="2"][data-delta="-20"]')!.click();
+    expect(pack.provinces[2].autonomy).toBeLessThan(raisedAuto);
+
+    // Export autonomy CSV and PDF
+    csvDownloadMock.mockClear();
+    pdfDownloadMock.mockClear();
+    document.querySelector<HTMLElement>('[data-action="exportRegionsCsv"]')!.click();
+    expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[2])).toContain("Frontier March");
+    document.querySelector<HTMLElement>('[data-action="exportRegionsPdf"]')!.click();
+    expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Provincial Autonomy & Charters Summary");
+  });
 });

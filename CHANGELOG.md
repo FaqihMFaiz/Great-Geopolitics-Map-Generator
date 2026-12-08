@@ -4,6 +4,19 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.5.1] — 2026-12-08 (Provincial Autonomy & Special Charters, Autonomous State Investments & Armament-Driven Military Recruitment)
+
+![State Information Regions Tab — Provincial Status, Autonomy & Special Charters](docs/images/v0.5.1-autonomy-and-charters.jpg)
+
+### Added
+- **Multi-Tier Provincial Autonomy & Special Charters (`Autonomy`, `StateOverview`):** Replaced binary provincial autonomy with 5 status tiers (**Crown Core** capital lock `0%`, **Integrated Province** `8–40%`, **Free City / Urban Charter** `30–75%`, **Frontier March** `15–55%`, and **Autonomous Territory** `45–95%`) and 5 toggleable provincial charters (**Free Port**, **Tax Writ / Immunity**, **Local Diet**, **Martial Law**, and **Dev Grant**, up to `MAX_PROVINCE_CHARTERS = 2` per province), continuous autonomy targets with multi-cycle drift (`Autonomy.advanceCycle()`), `-20%` / `+20%` step adjustment controls (`Autonomy.adjustAutonomy()`) with separatism/turmoil trade-offs, full legacy `autonomousProvinces` backfill migration, a dedicated **Regions → Autonomy & Charters** subtab, a `Status & Autonomy` column on **Regions → General**, live status/autonomy pills inside the **Politics → Unrest** table, and **CSV** & Landscape **PDF Report** exports.
+- **Autonomous Regional Prospecting & Goods Expansion in Simulation (`state-investment.ts`, `Goods`):** Added `advanceStateInvestments()` in `EconomySimulation.runDemographicsAndShocksPhase()` so solvent states above a liquidity reserve buffer autonomously spend `50` treasury reserves to prospect uncharted cells (`Goods.prospectProvince()`) or invest in provincial `industrialTier` upgrades (`getProvinceExpandCost()` with education & `Dev Grant` discounts, capped at Level 3), logging survey discoveries in the shock chronicle and optimizing `GoodsModule` with cached distribution evaluators and injectable deterministic `rng`.
+- **Population & Armament-Driven Military Recruitment (`military-recruitment.ts`, `EconomySimulation`):** Added `advanceMilitaryRecruitment()` inside `EconomySimulation.runDiplomacyPhase()` so depleted or rebuilding states recruit regulars, artillery, and naval fleets toward population-scaled manpower ceilings (`popCap`, `military_service` law, `alert`, and wartime posture) based on consumed + domestic market-stocked war armaments (`EQUIPMENT`), falling back to peasant `levies` when war armaments are exhausted and enforcing fiscal-crisis/peacetime upkeep guardrails.
+- **Software Development Document & Simulation Methodology (`docs/software-development-document.md`, `CONTRIBUTING.md`):** Documented the full FMG 2.0 layered architecture, discrete-time 5-phase simulation pipeline, deterministic RNG & invariant/soak testing methodology, and `docs/domain/laws-and-autonomy.md` `v0.5.1` specification.
+
+### Improved
+- **Cross-System Autonomy & Simulation Integration (`Politics`, `Unrest`, `Output`, `Production`, `Warfare`, UI Layers):** Weighted per-province Admin Capacity sprawl by provincial autonomy tiers (`sprawlWeight`), scaled central tax efficiency via `Autonomy.getStateSummary().taxRetentionMult`, fed provincial `ruralOutputMult`, `craftOutputMult`, `devRateMult`, and `defenseMod` (`Frontier March` + `Martial Law` occupation resistance) across economy and warfare engines, unified `Regions → Goods` UI costs with `state-investment.ts`, and wired live `"goods"` / `"military"` layer redraws and recruitment/investment toast counters across `SimulationOverview`, `EconomicLedger`, `DiplomacyLedger`, and `StateOverview`.
+
 ## [v0.5.0] — 2026-12-08 (Statutory Law Code, Legislative Bills & Deep Politics/Economy/Diplomacy Integration)
 
 ![State Information Laws Tab — 12-Category Statutory Code & Legislative Bills](docs/images/v0.5.0-statutory-laws-tab.jpg)

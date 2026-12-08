@@ -290,8 +290,8 @@ function renderUnrestSection(snap: PoliticsSnapshot, filterQuery: string): strin
           : `<span class="so-swatch" style="background:${escapeHtml(p.color)}"></span><b>${escapeHtml(p.name)}</b>`;
 
       const statusBtn = p.isCapitalProvince
-        ? `<span class="so-badge accent">${t("Capital Core")}</span>`
-        : `<button type="button" class="so-mini-btn" data-action="toggleProvinceAutonomy" data-id="${p.provinceId}" data-tip="${t("Toggle Core vs Autonomous provincial charter")}">${p.autonomous ? t("Autonomous") : t("Core")}</button>`;
+        ? `<span class="so-badge accent">${t("Crown Core")} · 0%</span>`
+        : `<button type="button" class="so-mini-btn" data-action="toggleProvinceAutonomy" data-id="${p.provinceId}" data-tip="${t("Toggle Core vs Autonomous provincial charter")}">${escapeHtml(p.statusLabel || (p.autonomous ? t("Autonomous") : t("Core")))} · ${p.autonomy ?? (p.autonomous ? 60 : 0)}%</button>`;
       const actionBtn =
         !p.isCapitalProvince && p.separatism > 0
           ? `<button type="button" class="so-mini-btn" data-action="suppressUnrest" data-id="${p.provinceId}" data-tip="${t("Dispatch garrison to cut separatism by 25%")}">${t("Suppress")}</button>`

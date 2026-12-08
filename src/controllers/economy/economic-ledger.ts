@@ -904,9 +904,10 @@ const sortState: Record<"states" | "burgs" | "markets" | "spheres", { key: strin
 
 function afterSimStep(res: SimulationStepResult): void {
   const econLayers = (["goods", "trade", "routes", "markets"] as const).filter(id => Layers.isOn(id));
-  const polLayers = res.secessions?.length
-    ? (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(id => Layers.isOn(id))
-    : [];
+  const extraIds: ("states" | "borders" | "provinces" | "labels" | "burgIcons" | "emblems" | "military")[] = [];
+  if (res.secessions?.length) extraIds.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+  if (res.recruitedTroops) extraIds.push("military");
+  const polLayers = extraIds.filter(id => Layers.isOn(id));
   const toRedraw = [...econLayers, ...polLayers];
   if (toRedraw.length) {
     try {
@@ -930,6 +931,9 @@ function afterSimStep(res: SimulationStepResult): void {
     res.restructurings?.length ? t("{{n}} restructured", { n: res.restructurings.length }) : "",
     res.repudiations?.length ? t("{{n}} debt repudiated", { n: res.repudiations.length }) : "",
     res.unlockedDeposits ? t("{{n}} deposit(s) unlocked", { n: res.unlockedDeposits }) : "",
+    res.prospectedDeposits ? t("{{n}} deposit(s) prospected", { n: res.prospectedDeposits }) : "",
+    res.expandedProvinces ? t("{{n}} province(s) expanded", { n: res.expandedProvinces }) : "",
+    res.recruitedTroops ? t("{{n}} troops recruited", { n: si(res.recruitedTroops) }) : "",
     res.politicalCrises?.length ? t("{{n}} political crisis", { n: res.politicalCrises.length }) : "",
     res.secessions?.length ? t("{{n}} breakaway secession", { n: res.secessions.length }) : ""
   ]

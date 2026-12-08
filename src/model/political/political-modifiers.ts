@@ -6,6 +6,7 @@ import {
   RULER_TRAIT_CATALOG,
   synthesizeRegime
 } from "@/data/politics";
+import { Autonomy } from "@/model/political/autonomy";
 import { computeLawModifiers, getLawDoctrineSynergy } from "@/model/political/law-modifiers";
 import type { State } from "@/model/political/states-generator";
 import type { Constitution, PrivilegeId } from "@/types/politics";
@@ -26,14 +27,9 @@ export function computePoliticalTaxEfficiency(
   for (const pid of new Set(privileges)) {
     if (VALID_PRIVILEGE_SET.has(pid)) eff += PRIVILEGE_CATALOG[pid]?.taxMod || 0;
   }
-  const autoIds = new Set(state.politics?.autonomousProvinces ?? []);
-  if (autoIds.size > 0) {
-    const capCell = state.capital ? (pack.burgs?.[state.capital]?.cell ?? -1) : -1;
-    const capProvId = capCell >= 0 ? pack.cells?.province?.[capCell] || 0 : 0;
-    const livingProvs = (pack.provinces ?? []).filter(p => p?.i && !p.removed && p.state === state.i);
-    const autoCount = livingProvs.filter(p => p.i !== capProvId && autoIds.has(p.i)).length;
-    const autoShare = livingProvs.length ? autoCount / livingProvs.length : 0;
-    eff -= autoShare * 0.16;
+  const autoSummary = Autonomy.getStateSummary(state);
+  if (autoSummary.totalProvinces > 0 && autoSummary.taxRetentionMult < 1) {
+    eff -= (1 - autoSummary.taxRetentionMult) * 0.45;
   }
   eff += computeLawModifiers(state).taxEfficiencyMod;
   eff += getLawDoctrineSynergy(state.economy?.doctrine, state.politics?.laws).efficiencyMod;

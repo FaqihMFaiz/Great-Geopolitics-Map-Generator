@@ -32,7 +32,7 @@ import { tip } from "@/ui/tooltips";
 import { downloadFile } from "@/utils/file-utils";
 import { t } from "@/utils/i18n";
 import { ensureEl, findEl } from "@/utils/node-utils";
-import { rn } from "@/utils/number-utils";
+import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
 
 export type DiplomacyLedgerTab = "greatPowers" | "blocs" | "subjects" | "wars" | "crises" | "trends";
@@ -870,7 +870,7 @@ function afterSimStep(res: SimulationStepResult): void {
   const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems", "military"] as const).filter(
     id => Layers.isOn(id)
   );
-  if (polLayers.length && res.secessions?.length) {
+  if (polLayers.length && (res.secessions?.length || res.recruitedTroops)) {
     try {
       Layers.draw(...polLayers);
     } catch {
@@ -886,7 +886,8 @@ function afterSimStep(res: SimulationStepResult): void {
     cycles: res.cyclesRun,
     months: res.monthsAdvanced
   });
-  tip(msg, false, "success", 2800);
+  const extras = res.recruitedTroops ? ` · ${t("{{n}} troops recruited", { n: si(res.recruitedTroops) })}` : "";
+  tip(`${msg}${extras}`, false, "success", 2800);
 }
 
 function redrawMapOnBorderChange(): void {

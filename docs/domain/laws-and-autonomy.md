@@ -33,3 +33,24 @@ This document defines the 4-phase rollout of the **v0.5 Laws, Regions & Autonomy
 2. **Fiscal & Admin (`political-modifiers.ts`, `politics.ts`, `unrest.ts`):** Modifies tax efficiency, court/admin cost multiplier, administrative capacity, corruption tendency, legitimacy, provincial unrest, and Estate approval/clout.
 3. **Military (`military-generator.ts`):** Scales upkeep need and state battle power.
 4. **Diplomacy (`diplomacy.ts`):** Adds a bounded ideological law alignment score (`-12..+12`) to bilateral opinion and scales active war exhaustion buildup.
+
+## v0.5.1: Multi-Tier Provincial Autonomy & Special Charters
+
+### Status Tiers & Continuous Autonomy (`0–100%`)
+Each `Province` (`src/model/political/provinces-generator.ts`, `src/data/autonomy.ts`, `src/model/political/autonomy.ts`) tracks continuous `autonomy` (`0–100`), a `ProvinceStatusId` tier, and up to `2` active `ProvinceCharterId` charters:
+- **Crown Core (`crown_core`)**: Capital province only (`0–15%` cap, `0%` target, `0.75x` sprawl, `1.05x` tax, `-6` unrest, `+15%` defense).
+- **Integrated (`integrated`)**: Standard province (`0–70%`, `1.0x` sprawl, baseline output & defense).
+- **Free City (`free_city`)**: Urban/port commercial charter (`35–85%`, `0.7x` sprawl, `0.88x` tax, `+14%` craft, `+15%` dev drift, `-5` unrest).
+- **Frontier March (`frontier_march`)**: Fortified borderland (`20–75%`, `0.75x` sprawl, `0.85x` tax, `-3` unrest, `+35%` war defense).
+- **Autonomous Territory (`autonomous_territory`)**: Home-rule charter (`50–100%`, `0.55x` sprawl, `0.78x` tax, `-14` unrest, `0.55x` separatism growth), bidirectionally synced with legacy `state.politics.autonomousProvinces`.
+
+### Special Charters (`MAX_PROVINCE_CHARTERS = 2`)
+- **Free Port Charter (`free_port`)**: `+10%` Craft, `+10%` Dev growth, `-6%` tax retention, `-8%` Expand cost, `+6%` autonomy floor.
+- **Fiscal Immunity Writ (`tax_immunity`)**: `-20%` tax retention, `-7` unrest, `0.8x` separatism growth, `+10%` autonomy floor/target.
+- **Provincial Diet (`local_diet`)**: `-18%` sprawl weight, `-8` unrest, `0.75x` separatism growth, `+12%` autonomy floor/target.
+- **Martial Law Garrison (`martial_law`)**: `-20%` autonomy target, `+25%` war defense, `-6` unrest, `-12%` Rural & Craft output, `+15%` sprawl weight.
+- **Chartered Development Grant (`development_grant`)**: `+22%` Dev growth, `-15%` provincial `Expand` industrial cost, `-8%` tax retention.
+
+### Equilibrium Drift & Cross-System Integration
+- **Equilibrium Target & Drift (`Autonomy.advanceCycle`)**: Non-core autonomy drifts monthly toward an equilibrium set by Constitution `structure`, Bureaucracy law (`merit_civil_service` vs. `hereditary_offices` vs. `local_self_gov`), province remoteness, active charters, and war/crisis pressure.
+- **Cross-System Hooks**: Feeds into Admin Sprawl (`politics.ts`), tax efficiency (`political-modifiers.ts`), unrest & separatism (`unrest.ts`), rural output (`output.ts`), craft output (`production-generator.ts`), cell development drift (`simulation.ts`), industrial upgrade cost (`state-overview.ts`), and frontier war occupation resistance (`warfare.ts`).

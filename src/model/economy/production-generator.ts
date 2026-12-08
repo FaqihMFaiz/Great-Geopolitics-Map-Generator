@@ -2,6 +2,7 @@ import { sum } from "d3";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import { noExpenses } from "@/data/expenses";
 import { Pack } from "@/model/graph/pack-generator";
+import { Autonomy } from "@/model/political/autonomy";
 import type { Burg } from "@/model/political/burgs-generator";
 import { getLawOutputMultiplier } from "@/model/political/law-modifiers";
 import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
@@ -335,6 +336,8 @@ export class ProductionModule {
       deposit && !index.productiveGoods.includes(deposit) ? [...index.productiveGoods, deposit] : index.productiveGoods;
 
     const state = pack.states?.[burg.state || 0];
+    const provId = pack.cells?.province?.[burg.cell];
+    const prov = provId ? pack.provinces?.[provId] : undefined;
     const doctrineMods = getDoctrineModifiers(state);
     const craftMult =
       doctrineMods.craftOutputMult *
@@ -342,7 +345,8 @@ export class ProductionModule {
       Infrastructure.getCraftMultiplier(burg) *
       Output.getProvinceIndustryMultiplier(burg.cell) *
       getPoliticalCrisisOutputMultiplier(state) *
-      getLawOutputMultiplier(state, "craft");
+      getLawOutputMultiplier(state, "craft") *
+      Autonomy.getProvinceModifiers(prov, state).craftOutputMult;
 
     return {
       burg,

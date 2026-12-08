@@ -1,8 +1,10 @@
+import { getProvinceStatusDef, PROVINCE_CHARTER_CATALOG } from "@/data/autonomy";
 import { getLawOption } from "@/data/laws";
 import { CULTURAL_POLICY_CATALOG, POLITICAL_CRISIS_CATALOG, pickRulerTitle } from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
 import { Corruption } from "@/model/economy/corruption";
 import { Pack } from "@/model/graph/pack-generator";
+import { Autonomy } from "@/model/political/autonomy";
 import { Emblems } from "@/model/political/emblems-generator";
 import { computeLawModifiers } from "@/model/political/law-modifiers";
 import { generateDynastyName, generatePersonName, pickDistinctTraits } from "@/model/political/leadership";
@@ -206,7 +208,8 @@ export function computeProvinceUnrestList(
     const corrInfo = corrByProv.get(prov.i);
     const remoteness = corrInfo?.remoteness ?? 0;
     const diversity = corrInfo?.diversity ?? 0;
-    const autonomous = prov.i !== capitalProvId && autoSet.has(prov.i);
+    const provMods = Autonomy.getProvinceModifiers(prov, state, remoteness);
+    const autonomous = prov.i !== capitalProvId && (provMods.status === "autonomous_territory" || autoSet.has(prov.i));
 
     const provAcc = null as { prosperity?: number } | null;
     const pros = provAcc?.prosperity ?? acc?.prosperity ?? 0.35;
@@ -268,9 +271,15 @@ export function computeProvinceUnrestList(
       unrest += Math.min(18, Math.round(warExh * 0.22));
       drivers.push(t("War exhaustion"));
     }
-    if (autonomous) {
-      unrest -= 16;
-      drivers.push(t("Autonomous charter"));
+    if (provMods.unrestMod !== 0) {
+      unrest += provMods.unrestMod;
+      if (autonomous) {
+        drivers.push(t("Autonomous charter"));
+      } else if (provMods.charters.length > 0) {
+        drivers.push(PROVINCE_CHARTER_CATALOG[provMods.charters[0]].shortLabel());
+      } else if (Math.abs(provMods.unrestMod) >= 4) {
+        drivers.push(getProvinceStatusDef(provMods.status).shortLabel());
+      }
     }
     if (lawUnrest !== 0) {
       unrest += lawUnrest;
@@ -290,6 +299,10 @@ export function computeProvinceUnrestList(
       y: prov.pole?.[1] ?? pBurg?.y,
       isCapitalProvince: prov.i === capitalProvId,
       autonomous,
+      autonomy: provMods.autonomy,
+      status: provMods.status,
+      statusLabel: getProvinceStatusDef(provMods.status).shortLabel(),
+      charters: provMods.charters,
       unrest: Math.round(minmax(unrest, 0, 100)),
       separatism: Math.round(minmax(sepMap[prov.i] ?? 0, 0, 100)),
       stabilityPct: Math.round(estStab * 100),
@@ -478,7 +491,13 @@ export function advanceUnrestAndCrises(
       }
       let sep = pol.provinceSeparatism[prov.provinceId] ?? prov.separatism;
       if (prov.unrest >= 42) {
-        sep += (prov.unrest - 38) * 0.55 * years * (prov.autonomous ? 0.35 : 1) * policyDef.separatismGrowthMult;
+        const rawProv = pack.provinces?.[prov.provinceId];
+        const sepMult = rawProv
+          ? Autonomy.getProvinceModifiers(rawProv, state).separatismGrowthMult
+          : prov.autonomous
+            ? 0.35
+            : 1;
+        sep += (prov.unrest - 38) * 0.55 * years * sepMult * policyDef.separatismGrowthMult;
       } else if (prov.unrest < 36) {
         sep -= (38 - prov.unrest) * 0.5 * years * (prov.autonomous ? 1.5 : 1);
       }

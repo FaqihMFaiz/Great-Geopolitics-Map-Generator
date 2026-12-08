@@ -54,7 +54,7 @@ interface Platoon {
 
 export const UPKEEP_COST = 20; // military spending a day that keeps troops of power 1, a population point's worth
 const MIN_UPKEEP = 0.05; // unpaid troops still fight, if barely
-const EQUIPMENT = 0.365; // population points of troops equipped by a unit a day a state consumes of their goods
+export const EQUIPMENT = 0.365; // population points of troops equipped by a unit a day a state consumes of their goods
 const FRONT_DEPTH = 2; // lines of cells behind the border a state at war deploys its regiments to
 const REGIMENT_SIZE = 3; // regiment box height at the default style, map units; layout ignores the style
 
