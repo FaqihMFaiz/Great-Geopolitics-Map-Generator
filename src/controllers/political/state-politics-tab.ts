@@ -469,7 +469,16 @@ export function renderPoliticsTab(
     })
     .join("");
 
+  const demandCount = state.politics?.lawDemands?.length ?? 0;
+  const demandBanner = demandCount
+    ? `<div class="so-pol-alert warn" style="display:flex;justify-content:space-between;align-items:center;gap:0.5em;flex-wrap:wrap;margin-bottom:0.6em">
+        <span>${t("Active Statutory Reform Demands: {{count}} Estate demand(s) adding provincial unrest", { count: demandCount })}</span>
+        <button type="button" data-action="switchLawsTab">${t("Review in Laws Tab")}</button>
+      </div>`
+    : "";
+
   return /* html */ `
+    ${demandBanner}
     <div class="so-toolbar">
       <label class="so-search-wrap">
         <span>${t("Filter")}:</span>
@@ -557,6 +566,7 @@ export function renderPoliticsTab(
         <div class="so-kv"><span>${t("Faction Support")}</span><b>${viewSnap.legitimacy.factionSupport >= 0 ? "+" : ""}${viewSnap.legitimacy.factionSupport}</b></div>
         <div class="so-kv"><span>${t("Estate Privileges")}</span><b>${viewSnap.legitimacy.privilegeBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.privilegeBonus}</b></div>
         <div class="so-kv"><span>${t("Leadership & Cabinet")}</span><b>${viewSnap.legitimacy.leadershipBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.leadershipBonus}</b></div>
+        <div class="so-kv"><span>${t("Statutory Laws")}</span><b>${viewSnap.legitimacy.lawBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.lawBonus}</b></div>
         <div class="so-kv"><span>${t("Regency / Succession Crisis")}</span><b>-${viewSnap.legitimacy.crisisPenalty}</b></div>
         <div class="so-kv"><span>${t("Transition Penalty")}</span><b>-${viewSnap.legitimacy.reformPenalty}</b></div>
         <div class="so-kv total"><span>${t("Total Legitimacy")}</span><b>${viewSnap.legitimacy.total}/100 (${escapeHtml(viewSnap.legitimacy.label)})</b></div>
@@ -564,8 +574,10 @@ export function renderPoliticsTab(
       <div class="so-panel">
         <div class="so-section-head"><h4>${t("Governance & Administrative Metrics")}</h4></div>
         <div class="so-kv"><span>${t("Admin Capacity vs. Sprawl")}</span><b>${viewSnap.admin.capacity} / ${viewSnap.admin.sprawl} (${viewSnap.admin.ratio}×)</b></div>
+        <div class="so-kv"><span>${t("Laws Admin Cap Bonus")}</span><b>${viewSnap.admin.lawCapBonus >= 0 ? "+" : ""}${viewSnap.admin.lawCapBonus}</b></div>
         <div class="so-kv"><span>${t("Overextension Corruption")}</span><b>+${viewSnap.admin.corruptionPenalty}%</b></div>
         <div class="so-kv"><span>${t("Constitution Corruption Mod")}</span><b>${viewSnap.corruptionModifier >= 0 ? "+" : ""}${viewSnap.corruptionModifier}%</b></div>
+        <div class="so-kv"><span>${t("Laws Corruption Mod")}</span><b>${viewSnap.lawCorruptionMod >= 0 ? "+" : ""}${viewSnap.lawCorruptionMod}%</b></div>
         <div class="so-kv"><span>${t("Remoteness Multiplier")}</span><b>${viewSnap.admin.remotenessMultiplier}×</b></div>
         <div class="so-kv"><span>${t("Tax Collection Efficiency")}</span><b>${rn(viewSnap.taxEfficiency * 100)}%</b></div>
         <div class="so-kv"><span>${t("Court Cost Multiplier")}</span><b>${rn(viewSnap.courtCostMultiplier * 100)}%</b></div>

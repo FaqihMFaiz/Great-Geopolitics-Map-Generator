@@ -9,6 +9,7 @@ import { minmax, rn, si } from "@/utils/number-utils";
 import { gauss, ra, rand } from "@/utils/probability-utils";
 import { findAllInQuadtree } from "@/utils/quadtree";
 import { requireName, requireOneOf } from "@/utils/validation-utils";
+import { computeLawModifiers } from "./law-modifiers";
 import { levies, type State, States } from "./states-generator";
 
 export interface Regiment {
@@ -651,7 +652,8 @@ class MilitaryModule {
 
   /** The military spending a day that keeps a state's forces in full */
   getUpkeepNeed(stateId: number): number {
-    return this.getNominalPower(stateId) * UPKEEP_COST;
+    const upkeepScale = Math.max(0.6, 1 + computeLawModifiers(pack.states?.[stateId]).militaryUpkeepMod);
+    return this.getNominalPower(stateId) * UPKEEP_COST * upkeepScale;
   }
 
   /** How strongly a state's forces fight for their upkeep: it multiplies their power in battle */
@@ -661,7 +663,8 @@ class MilitaryModule {
 
   /** The state's forces' battle power: troops × unit power × battle upkeep */
   getPower(stateId: number): number {
-    return this.getNominalPower(stateId) * this.getBattleUpkeep(stateId);
+    const powerScale = Math.max(0.75, 1 + computeLawModifiers(pack.states?.[stateId]).militaryPowerMod);
+    return this.getNominalPower(stateId) * this.getBattleUpkeep(stateId) * powerScale;
   }
 
   /** A regiment's battle power: troops × unit power × its state's battle upkeep */

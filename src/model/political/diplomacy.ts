@@ -7,10 +7,17 @@ import {
   SUBJECT_TIERS,
   TREATY_CATALOG
 } from "@/data/diplomacy";
+import { citizenshipToCulturalPolicy, getLawOption, LAW_CATEGORIES } from "@/data/laws";
 import { synthesizeRegime } from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
+import {
+  computeLawModifiers,
+  getLawIdeologicalOpinion,
+  isAbolitionistLawCode,
+  isOppressiveLawCode
+} from "@/model/political/law-modifiers";
 import { Cultures } from "@/model/society/cultures-generator";
 import type {
   AiPersonalityId,
@@ -42,6 +49,7 @@ import type {
   WarHistoryEntry,
   WorldDiplomacyRoot
 } from "@/types/diplomacy";
+import type { LawCategoryId, StateLawCode } from "@/types/laws";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
 import type { State } from "./states-generator";
@@ -956,7 +964,22 @@ class DiplomacyModule {
     if (subject.culture && overlord.culture && typeof Cultures?.getKinship === "function") {
       if (Cultures.getKinship(overlord.culture, subject.culture) === -1) {
         drivers.push({ key: "foreign_culture", label: t("Foreign Rule"), value: 6 });
+        const overCit = overlord.politics?.laws?.citizenship;
+        if (overCit === "multicultural_charter") {
+          drivers.push({ key: "overlord_citizenship", label: t("Overlord Multiculturalism"), value: -8 });
+        } else if (overCit === "civic_equality") {
+          drivers.push({ key: "overlord_citizenship", label: t("Overlord Civic Equality"), value: -4 });
+        } else if (overCit === "core_exclusivity") {
+          drivers.push({ key: "overlord_citizenship", label: t("Overlord Exclusivity"), value: 10 });
+        }
       }
+    }
+
+    const lawIdeo = getLawIdeologicalOpinion(subjectId, overlordId);
+    if (lawIdeo <= -8) {
+      drivers.push({ key: "ideological_clash", label: t("Statutory Clash"), value: 6 });
+    } else if (lawIdeo >= 8) {
+      drivers.push({ key: "ideological_harmony", label: t("Harmonized Laws"), value: -4 });
     }
 
     const relMap = this.getStateDominantReligions();
@@ -1287,6 +1310,7 @@ class DiplomacyModule {
       targetStateId,
       color: leader.color
     };
+    bloc.cohesion = minmax(Math.round(75 + this.getPowerBlocIdeologyShift(bloc)), 20, 100);
     root.blocs.push(bloc);
     for (const mId of bloc.memberIds) this.ensureStateMeta(mId).blocId = bloc.id;
 
@@ -1326,6 +1350,9 @@ class DiplomacyModule {
       const overlordId = this.getOverlordId(stateId);
       if (overlordId && overlordId !== bloc.leaderId && (this.getLibertyDesire(stateId)?.total ?? 0) < 65) {
         return { ok: false, reason: t("Loyal subjects cannot join a foreign Power Bloc.") };
+      }
+      if (getLawIdeologicalOpinion(stateId, bloc.leaderId) <= -10 && leaderRel !== "Ally") {
+        return { ok: false, reason: t("Deep statutory ideology divide prevents joining this Power Bloc.") };
       }
     }
 
@@ -1377,6 +1404,93 @@ class DiplomacyModule {
 
     this.touch(true);
     return true;
+  }
+
+  getPowerBlocIdeologyShift(bloc: PowerBloc): number {
+    const followers = bloc.memberIds.filter(id => id !== bloc.leaderId && isRuledState(pack.states?.[id]));
+    if (!followers.length) return 0;
+    const avgIdeo =
+      followers.reduce((acc, mId) => acc + getLawIdeologicalOpinion(mId, bloc.leaderId), 0) / followers.length;
+    return Math.round(minmax(avgIdeo * 1.1, -14, 14));
+  }
+
+  getIdeologicalWarContext(
+    actorId: number,
+    targetId: number
+  ): { ideologicalClash: boolean; abolitionistMandate: boolean; infamyMult: number; motiveLabel?: string } {
+    const actor = pack.states?.[actorId];
+    const target = pack.states?.[targetId];
+    if (!isRuledState(actor) || !isRuledState(target)) {
+      return { ideologicalClash: false, abolitionistMandate: false, infamyMult: 1 };
+    }
+    const op = getLawIdeologicalOpinion(actorId, targetId);
+    const ideologicalClash = op <= -10;
+    const abolitionistMandate = isAbolitionistLawCode(actor) && isOppressiveLawCode(target);
+    const motiveLabel = abolitionistMandate
+      ? t("Abolitionist / Liberation Mandate")
+      : ideologicalClash
+        ? t("Ideological Crusade (-40% Infamy)")
+        : undefined;
+    return {
+      ideologicalClash,
+      abolitionistMandate,
+      infamyMult: abolitionistMandate || ideologicalClash ? 0.6 : 1,
+      motiveLabel
+    };
+  }
+
+  pressLawAlignment(
+    overlordId: number,
+    subjectId: number,
+    category: LawCategoryId
+  ): { ok: boolean; lawLabel?: string; reason?: string } {
+    const overlord = pack.states?.[overlordId];
+    const subject = pack.states?.[subjectId];
+    if (!isRuledState(overlord) || !isRuledState(subject) || this.getOverlordId(subjectId) !== overlordId) {
+      return { ok: false, reason: t("Target realm is not your subject.") };
+    }
+    const harmonizable: LawCategoryId[] = [
+      "citizenship",
+      "church_state",
+      "labor_land",
+      "taxation",
+      "legal_system",
+      "press_speech"
+    ];
+    if (!harmonizable.includes(category) || !LAW_CATEGORIES[category]) {
+      return { ok: false, reason: t("This statute cannot be harmonized diplomatically.") };
+    }
+    const overLawId = overlord.politics?.laws?.[category];
+    if (!overLawId) return { ok: false, reason: t("Overlord has no enacted statute in this category.") };
+    if (!subject.politics?.constitution) return { ok: false, reason: t("Subject politics not initialized.") };
+    subject.politics.laws ??= {} as StateLawCode;
+    if (subject.politics.laws[category] === overLawId) {
+      return { ok: false, reason: t("Subject already enforces this matching statute.") };
+    }
+
+    subject.politics.laws[category] = overLawId;
+    if (category === "citizenship") {
+      subject.politics.culturalPolicy = citizenshipToCulturalPolicy(overLawId);
+    }
+    if (subject.politics.activeBill?.category === category) {
+      subject.politics.activeBill = null;
+    }
+    subject.politics.reformPenalty = Math.min(30, (subject.politics.reformPenalty || 0) + 10);
+
+    const subjMeta = this.ensureStateMeta(subjectId);
+    subjMeta.trust[overlordId] = minmax((subjMeta.trust[overlordId] ?? 50) - 12, 0, 100);
+
+    const opt = getLawOption(category, overLawId);
+    const root = this.ensureRoot();
+    this.appendLog({
+      cycle: root.cycle,
+      kind: "relation_shift",
+      actorId: overlordId,
+      targetId: subjectId,
+      summary: `${overlord.name} pressed ${opt.label} onto ${subject.name}`
+    });
+    this.touch(true);
+    return { ok: true, lawLabel: opt.label };
   }
 
   dissolvePowerBloc(blocId: string): boolean {
@@ -1573,6 +1687,15 @@ class DiplomacyModule {
       }
     }
 
+    const lawIdeology = getLawIdeologicalOpinion(viewerId, targetId);
+    if (lawIdeology !== 0) {
+      drivers.push({
+        key: "law_ideology",
+        label: lawIdeology > 0 ? t("Shared Legal Tradition") : t("Legal Code Friction"),
+        value: lawIdeology
+      });
+    }
+
     if (viewer.neighbors?.includes(targetId)) {
       drivers.push({ key: "border", label: t("Border Friction"), value: -5 });
     }
@@ -1766,6 +1889,21 @@ class DiplomacyModule {
     const actorInfamy = Math.round(actor.diplomacyMeta?.infamy ?? 0);
     if (actorInfamy >= 10) {
       reasons.push({ label: t("Actor Infamy"), value: -Math.min(35, Math.round(actorInfamy * 0.6)) });
+    }
+
+    const lawIdeo = getLawIdeologicalOpinion(actorId, targetId);
+    const actorBloc = this.getStateBloc(actorId);
+    const actorAuthorityBonus = actorBloc?.leaderId === actorId || this.getOverlordId(targetId) === actorId ? 3 : 0;
+    if (lawIdeo >= 5) {
+      reasons.push({
+        label: t("Ideological Alignment"),
+        value: Math.min(14, Math.round(lawIdeo * 0.7) + actorAuthorityBonus)
+      });
+    } else if (
+      lawIdeo <= -8 &&
+      (kind === "defensive_pact" || kind === "offensive_alliance" || kind === "royal_marriage")
+    ) {
+      reasons.push({ label: t("Ideological Divide"), value: -8 });
     }
 
     if (rel === "Rival" && (kind === "non_aggression" || kind === "military_access")) {
@@ -2259,14 +2397,18 @@ class DiplomacyModule {
     }
 
     const cbDef = CASUS_BELLI_CATALOG[casusBelli];
+    const ideoCtx = casusBelli === "regime_change" ? this.getIdeologicalWarContext(attackerId, defenderId) : null;
     if (mode === "simulation" && !opts?.force) {
       const atkMeta = this.ensureStateMeta(attackerId);
-      atkMeta.infamy = minmax(rn(atkMeta.infamy + cbDef.infamyCost, 1), 0, 100);
+      const cost = rn(cbDef.infamyCost * (ideoCtx?.infamyMult ?? 1), 1);
+      atkMeta.infamy = minmax(rn(atkMeta.infamy + cost, 1), 0, 100);
     }
 
+    const suffix =
+      casusBelli === "regime_change" && ideoCtx?.abolitionistMandate ? t("War of Liberation") : cbDef.suffix;
     const war: DiplomaticWar = {
       id: `war-${root.nextWarSeq++}`,
-      name: `${attacker.name}–${defender.name} ${cbDef.suffix}`,
+      name: `${attacker.name}–${defender.name} ${suffix}`,
       casusBelli,
       attackerLeaderId: attackerId,
       defenderLeaderId: defenderId,
@@ -2351,6 +2493,26 @@ class DiplomacyModule {
         loser.politics.constitution = { ...victor.politics.constitution };
         loser.form = victor.form;
         termsSummary.push(t("Regime Change"));
+        if (victor.politics.laws) {
+          loser.politics.laws ??= {} as StateLawCode;
+          const imposed: LawCategoryId[] = ["legal_system", "press_speech", "church_state"];
+          let updatedLaws = 0;
+          for (const cat of imposed) {
+            const vLaw = victor.politics.laws[cat];
+            if (vLaw && loser.politics.laws[cat] !== vLaw) {
+              loser.politics.laws[cat] = vLaw;
+              updatedLaws++;
+            }
+          }
+          if (loser.politics.laws.labor_land === "serfdom" && victor.politics.laws.labor_land !== "serfdom") {
+            loser.politics.laws.labor_land = victor.politics.laws.labor_land;
+            updatedLaws++;
+          }
+          if (updatedLaws > 0) {
+            loser.politics.activeBill = null;
+            termsSummary.push(t("Statutory Overhaul"));
+          }
+        }
       }
       if (terms.humiliate) {
         const loserMeta = this.ensureStateMeta(loserLeaderId);
@@ -2496,6 +2658,12 @@ class DiplomacyModule {
     if (dup) return { ok: false, reason: t("A crisis is already active between these realms.") };
 
     const crisisDef = CRISIS_CATALOG[kind];
+    let startTension = 35;
+    if (kind === "separatist_crisis") {
+      const defCit = defender.politics?.laws?.citizenship;
+      if (defCit === "core_exclusivity") startTension = 45;
+      else if (defCit === "multicultural_charter") startTension = 27;
+    }
     const crisis: DiplomaticCrisis = {
       id: `crisis-${root.nextCrisisSeq++}`,
       name: `${aggressor.name}–${defender.name} ${crisisDef.label}`,
@@ -2503,7 +2671,7 @@ class DiplomacyModule {
       aggressorId,
       defenderId,
       targetProvinceId,
-      tension: 35,
+      tension: startTension,
       startedCycle: root.cycle,
       aggressorBackers: [aggressorId],
       defenderBackers: [defenderId],
@@ -2872,7 +3040,8 @@ class DiplomacyModule {
           statesInWar.has(s.i) ||
           Boolean(s.diplomacy?.some((rel, idx) => idx > 0 && rel === "Enemy" && isLivingState(pack.states?.[idx])));
         if (atWar) {
-          meta.warExhaustion = minmax(rn(meta.warExhaustion + 0.4 * months, 2), 0, 100);
+          const exhScale = Math.max(0.6, 1 + computeLawModifiers(s).warExhaustionMod);
+          meta.warExhaustion = minmax(rn(meta.warExhaustion + 0.4 * months * exhScale, 2), 0, 100);
         } else if (meta.warExhaustion > 0) {
           meta.warExhaustion = Math.max(0, rn(meta.warExhaustion - 0.8 * months, 2));
         }
@@ -2952,8 +3121,21 @@ class DiplomacyModule {
           ) {
             continue;
           }
-          const opAtk = this.getBilateralOpinion(gpId, crisis.aggressorId).total;
+          let opAtk = this.getBilateralOpinion(gpId, crisis.aggressorId).total;
           const opDef = this.getBilateralOpinion(gpId, crisis.defenderId).total;
+          if (
+            crisis.kind === "separatist_crisis" &&
+            crisis.targetProvinceId &&
+            pack.states?.[crisis.defenderId]?.politics?.laws?.citizenship === "core_exclusivity"
+          ) {
+            const provBurg = pack.provinces?.[crisis.targetProvinceId]?.burg;
+            const provCell = provBurg ? pack.burgs?.[provBurg]?.cell : undefined;
+            const provCult = provCell !== undefined ? pack.cells?.culture?.[provCell] : undefined;
+            const gpCult = pack.states?.[gpId]?.culture;
+            if (provCult && gpCult && Cultures?.getKinship?.(gpCult, provCult) >= 0) {
+              opAtk += 20;
+            }
+          }
           if (opDef >= opAtk + 15) crisis.defenderBackers.push(gpId);
           else if (opAtk >= opDef + 15) crisis.aggressorBackers.push(gpId);
         }
@@ -3083,11 +3265,33 @@ class DiplomacyModule {
             }
           }
           const libertyDrag = Math.min(36, rebelliousCount * 12);
-          bloc.cohesion = minmax(Math.round(60 + avgOp * 0.4 - libertyDrag), 10, 100);
+          const ideoShift = this.getPowerBlocIdeologyShift(bloc);
+          bloc.cohesion = minmax(Math.round(60 + avgOp * 0.4 + ideoShift - libertyDrag), 10, 100);
         }
       }
       if (blocChanged) this.touch(false);
       const { formed: coalitionsFormed } = this.evaluateCoalitions();
+
+      // Passive subject law harmonization for loyal vassals & protectorates
+      const harmonizableCats: LawCategoryId[] = ["citizenship", "church_state", "labor_land", "taxation"];
+      for (const s of pack.states ?? []) {
+        if (!isRuledState(s) || rng() >= 0.08) continue;
+        const ovId = this.getOverlordId(s.i);
+        if (!ovId) continue;
+        const tier = this.getSubjectTier(s.i);
+        if (tier !== "vassal" && tier !== "protectorate") continue;
+        if ((this.getLibertyDesire(s.i)?.total ?? 100) >= 40) continue;
+        const overLaws = pack.states?.[ovId]?.politics?.laws;
+        const subLaws = s.politics?.laws;
+        if (!overLaws || !subLaws) continue;
+        const diffCat = harmonizableCats.find(cat => overLaws[cat] && subLaws[cat] !== overLaws[cat]);
+        if (diffCat) {
+          subLaws[diffCat] = overLaws[diffCat];
+          if (diffCat === "citizenship" && s.politics) {
+            s.politics.culturalPolicy = citizenshipToCulturalPolicy(overLaws[diffCat]);
+          }
+        }
+      }
 
       // Gentle organic AI pacts, bloc accession, independence backing & gated AI wars
       const ruled = (pack.states ?? []).filter(isRuledState);
@@ -3110,7 +3314,8 @@ class DiplomacyModule {
               s.i !== bloc.leaderId &&
               !this.getStateBloc(s.i) &&
               !this.getOverlordId(s.i) &&
-              s.diplomacy?.[bloc.leaderId] === "Ally"
+              s.diplomacy?.[bloc.leaderId] === "Ally" &&
+              getLawIdeologicalOpinion(s.i, bloc.leaderId) >= 2
           );
           if (ally) this.joinPowerBloc(ally.i, bloc.id);
         }
@@ -3142,7 +3347,8 @@ class DiplomacyModule {
           return (rel === "Rival" || rel === "Enemy") && !this.areAtWar(a.i, nId);
         });
         if (targetId) {
-          this.declareWar(a.i, targetId, "conquest");
+          const ideoCtx = this.getIdeologicalWarContext(a.i, targetId);
+          this.declareWar(a.i, targetId, ideoCtx.ideologicalClash ? "regime_change" : "conquest");
         }
       }
 

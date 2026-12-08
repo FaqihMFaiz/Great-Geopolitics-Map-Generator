@@ -1,6 +1,7 @@
 import { sum } from "d3";
 import { getTotalSubsidyShare } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
+import { getTaxLawChannelMultipliers, getWelfareLawEffects } from "@/model/political/law-modifiers";
 import { getDiplomaticTradeDiscount, getPoliticalTaxEfficiency } from "@/model/political/political-modifiers";
 import type { Deal } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
@@ -27,24 +28,32 @@ class TaxesModule {
     for (const state of states) {
       if (!state.i || state.removed) continue;
       const { budget, adjustments, subsidies } = state.economy;
-      const rawTaxes =
-        (salesTax[state.i] || 0) +
+      const chan = getTaxLawChannelMultipliers(state);
+      const rawBase =
+        (salesTax[state.i] || 0) * chan.sales +
         (exportDuties?.[state.i] || 0) +
-        (tariffs[state.i] || 0) +
-        (landTax[state.i] || 0) +
+        (tariffs[state.i] || 0) * chan.tariffs +
+        (landTax[state.i] || 0) * chan.land +
         (transitTolls[state.i] || 0) +
-        (pollTax[state.i] || 0) +
-        (marketFees[state.i] || 0);
+        (pollTax[state.i] || 0) * chan.poll +
+        (marketFees[state.i] || 0) * chan.marketFees;
+      const rawTaxes = rawBase + (chan.incomeLevy > 0 ? rn(rawBase * chan.incomeLevy * 1.4, 2) : 0);
       const collected = rn(rawTaxes * getPoliticalTaxEfficiency(state) + sum(adjustments, line => line.value), 2);
       const expenses = sum(EXPENSES.map(expense => budget[expense]));
       const corruption = Corruption.ofState(state, collected);
       const pocketed = rn((Math.max(0, collected) * expenses * corruption) / 10000, 2); // officials' cut of each expense
       const subsidyShare = getTotalSubsidyShare(subsidies);
       const subsidySpent = subsidyShare ? rn((Math.max(0, collected) * subsidyShare) / 100, 2) : 0;
+      const welfareEffects = getWelfareLawEffects(state);
+      const welfareSpent = welfareEffects.upkeepShare ? rn(Math.max(0, collected) * welfareEffects.upkeepShare, 2) : 0;
       state.economy.collected = collected;
       state.economy.pocketed = pocketed;
       state.economy.subsidySpent = subsidySpent;
-      state.economy.treasury = rn(collected - pocketed - sum(Object.values(state.economy.spent)) - subsidySpent, 2);
+      state.economy.welfareSpent = welfareSpent;
+      state.economy.treasury = rn(
+        collected - pocketed - sum(Object.values(state.economy.spent)) - subsidySpent - welfareSpent,
+        2
+      );
     }
   }
 

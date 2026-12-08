@@ -6,6 +6,7 @@ import {
   RULER_TRAIT_CATALOG,
   synthesizeRegime
 } from "@/data/politics";
+import { computeLawModifiers, getLawDoctrineSynergy } from "@/model/political/law-modifiers";
 import type { State } from "@/model/political/states-generator";
 import type { Constitution, PrivilegeId } from "@/types/politics";
 import { minmax, rn } from "@/utils/number-utils";
@@ -34,6 +35,8 @@ export function computePoliticalTaxEfficiency(
     const autoShare = livingProvs.length ? autoCount / livingProvs.length : 0;
     eff -= autoShare * 0.16;
   }
+  eff += computeLawModifiers(state).taxEfficiencyMod;
+  eff += getLawDoctrineSynergy(state.economy?.doctrine, state.politics?.laws).efficiencyMod;
   eff -= (state.politics?.activeCrisis?.outputPenalty || 0) * 0.5;
   return rn(minmax(eff, 0.6, 1.3), 3);
 }
@@ -56,7 +59,7 @@ export function getPoliticalTaxEfficiency(state: State | undefined): number {
 
 export function getPoliticalCourtCostMultiplier(state: State | undefined): number {
   if (!state?.i || state.removed || !state.politics?.constitution) return 1;
-  let mult = 1;
+  let mult = 1 + computeLawModifiers(state).courtCostMod;
   for (const pillar of CONSTITUTION_PILLARS) {
     mult += getPillarOption(pillar.key, state.politics.constitution[pillar.key]).courtCostMod;
   }

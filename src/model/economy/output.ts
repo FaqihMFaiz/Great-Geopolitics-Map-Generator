@@ -2,6 +2,7 @@ import { sum } from "d3";
 import { DEFAULT_CULTURE_TYPE } from "@/data/culture-types";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
+import { getLawOutputMultiplier } from "@/model/political/law-modifiers";
 import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
 import type { Zone } from "@/model/political/zones-generator";
 import { Development } from "@/model/society/development-generator";
@@ -156,7 +157,8 @@ class OutputModule {
       getSubsidyBoost(state, "rural") *
       Infrastructure.getRuralMultiplier(working) *
       this.getProvinceIndustryMultiplier(working) *
-      getPoliticalCrisisOutputMultiplier(state)
+      getPoliticalCrisisOutputMultiplier(state) *
+      getLawOutputMultiplier(state, "rural")
     );
   }
 

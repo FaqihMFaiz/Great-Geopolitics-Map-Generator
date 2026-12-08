@@ -10,6 +10,7 @@ import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
 import { Diplomacy } from "@/model/political/diplomacy";
+import { computeLawModifiers, getPolicingShockMitigation, getWelfareLawEffects } from "@/model/political/law-modifiers";
 import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
@@ -596,6 +597,8 @@ class EconomySimulationModule {
       delete state.economy.defaultCycles;
       delete state.economy.creditPenalty;
       delete state.economy.inflation;
+      delete state.economy.welfareSpent;
+      delete state.economy.lastMigrationNet;
       delete state.economy.history;
       if (!state.economy.manualMinting) delete state.economy.mintingRate;
     }
@@ -619,26 +622,109 @@ class EconomySimulationModule {
       const infra = StateOrders.getProvision(state, "infrastructure");
       const mfgShare = acc?.product ? (acc.manufacturing || 0) / acc.product : 0;
       const stateShocks = activeShocks.filter(s => !s.stateId || s.stateId === state.i);
+      const shockMit = Math.min(0.55, getWelfareLawEffects(state).shockMitigation + getPolicingShockMitigation(state));
       let shockDrag = 0;
       for (const s of stateShocks) {
-        if (s.type === "plagueStrike") shockDrag += 0.004 * s.severity;
-        else if (s.type === "harvestBlight") shockDrag += 0.0025 * s.severity;
+        if (s.type === "plagueStrike") shockDrag += 0.004 * s.severity * (1 - shockMit);
+        else if (s.type === "harvestBlight") shockDrag += 0.0025 * s.severity * (1 - shockMit);
         else if (s.type === "bumperHarvest") shockDrag -= 0.0015 * s.severity;
       }
 
+      const lawMods = computeLawModifiers(state);
+      const laborLaw = state.politics?.laws?.labor_land;
+      const urbanFactor = laborLaw === "wage_factory_act" ? 1.35 : laborLaw === "serfdom" ? 0.85 : 1.15;
       const annualPopDelta = minmax(
-        (pros - 0.35) * 0.025 + (afford - 0.7) * 0.015 - (state.economy.fiscalCrisis ? 0.006 : 0) - shockDrag,
+        (pros - 0.35) * 0.025 +
+          (afford - 0.7) * 0.015 -
+          (state.economy.fiscalCrisis ? 0.006 : 0) -
+          shockDrag +
+          lawMods.popGrowthMod,
         -0.035,
-        0.022
+        0.024
       );
       const stepFactor = monthsPerStep / 12;
       const ruralGrowth = annualPopDelta * stepFactor;
-      const urbanGrowth = annualPopDelta * 1.15 * stepFactor;
+      const urbanGrowth = annualPopDelta * urbanFactor * stepFactor;
       const devRate =
         state.economy.fiscalCrisis || !cells.development
           ? 0
-          : minmax((infra * 0.45 + pros * 0.3 + mfgShare * 0.25) * 0.85, 0, 1) * stepFactor;
+          : minmax(
+              (infra * 0.45 + pros * 0.3 + mfgShare * 0.25) * 0.85 * Math.max(0.65, 1 + lawMods.devRateMod),
+              0,
+              1.15
+            ) * stepFactor;
       stateRates.set(state.i, { urbanGrowth, ruralGrowth, devRate });
+    }
+
+    // Cross-border migration & refugee flow driven by migration, citizenship, serfdom & war
+    const migScores = new Map<number, { pull: number; push: number; atWar: boolean; devGain: number }>();
+    for (const state of states) {
+      if (!state?.i || state.removed || state.form === "Anarchy") continue;
+      const laws = state.politics?.laws;
+      const acc = Accounts.ofState(state.i);
+      const pros = acc?.prosperity ?? 0.35;
+      const atWar = Boolean(state.diplomacy?.some(rel => rel === "Enemy"));
+      let pull = (pros - 0.35) * 40;
+      if (laws?.migration === "open_asylum") pull += 25;
+      else if (laws?.migration === "chartered_settlement") pull += 6;
+      else if (laws?.migration === "closed_borders") pull -= 45;
+      if (laws?.citizenship === "multicultural_charter") pull += 14;
+      if (laws?.press_speech === "free_press") pull += 6;
+
+      let push = 0;
+      if (atWar) push += 24;
+      if (state.politics?.activeCrisis) push += 16;
+      if (laws?.labor_land === "serfdom") push += 16;
+      if (laws?.citizenship === "core_exclusivity") push += 10;
+      if (state.economy.fiscalCrisis) push += 12;
+      migScores.set(state.i, { pull, push, atWar, devGain: 0 });
+    }
+
+    const migNetDelta = new Map<number, number>();
+    const stepFrac = monthsPerStep / 12;
+    for (const donor of states) {
+      if (!donor?.i || donor.removed) continue;
+      if (donor.politics?.laws?.migration === "closed_borders") continue;
+      const dScore = migScores.get(donor.i);
+      if (!dScore || dScore.push < 14) continue;
+      const eligibleNeighbors = (donor.neighbors ?? [])
+        .map(id => states[id])
+        .filter((n): n is NonNullable<typeof n> => {
+          if (!n?.i || n.removed || n.politics?.laws?.migration === "closed_borders") return false;
+          const nScore = migScores.get(n.i);
+          return Boolean(nScore && nScore.pull - nScore.push > dScore.pull - dScore.push + 8);
+        });
+      if (!eligibleNeighbors.length) continue;
+
+      const bestTarget = eligibleNeighbors.sort((a, b) => {
+        const sb = migScores.get(b.i)!;
+        const sa = migScores.get(a.i)!;
+        return sb.pull - sb.push - (sa.pull - sa.push);
+      })[0];
+      const flow = minmax(dScore.push * 0.00025 * stepFrac, 0.001 * stepFrac, 0.012 * stepFrac);
+      migNetDelta.set(donor.i, (migNetDelta.get(donor.i) || 0) - flow);
+      migNetDelta.set(bestTarget.i, (migNetDelta.get(bestTarget.i) || 0) + flow);
+      if (
+        dScore.atWar &&
+        bestTarget.politics?.laws?.migration === "open_asylum" &&
+        bestTarget.politics?.laws?.press_speech === "free_press"
+      ) {
+        const tScore = migScores.get(bestTarget.i);
+        if (tScore) tScore.devGain += 0.08 * stepFrac;
+      }
+    }
+
+    for (const state of states) {
+      if (!state?.i || state.removed) continue;
+      const rates = stateRates.get(state.i);
+      const delta = migNetDelta.get(state.i) || 0;
+      const devGain = migScores.get(state.i)?.devGain || 0;
+      if (rates && delta !== 0) {
+        rates.ruralGrowth = rn(rates.ruralGrowth + delta * 0.85, 5);
+        rates.urbanGrowth = rn(rates.urbanGrowth + delta * 1.15, 5);
+      }
+      if (rates && devGain > 0) rates.devRate += devGain;
+      if (state.economy) state.economy.lastMigrationNet = rn(delta * 100, 3);
     }
 
     for (const state of states) {

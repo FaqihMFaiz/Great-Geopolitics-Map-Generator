@@ -182,6 +182,8 @@ vi.mock("@/model/economy/prosperity", () => ({
 import { Deals } from "@/model/economy/deals";
 import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
+import { Diplomacy } from "@/model/political/diplomacy";
+import { Laws } from "@/model/political/laws";
 import { noFinance } from "@/model/political/states-generator";
 import { tip } from "@/ui/tooltips";
 import { rn } from "@/utils/number-utils";
@@ -440,7 +442,7 @@ describe("StateOverview", () => {
     expect(document.getElementById("stateOverviewCoa")).not.toBeNull();
 
     const tabs = dialog!.querySelectorAll(".so-tab");
-    expect(tabs).toHaveLength(8);
+    expect(tabs).toHaveLength(9);
 
     const text = dialog!.textContent || "";
     expect(text).toContain("Kingdom of Valoria");
@@ -1249,5 +1251,95 @@ describe("StateOverview", () => {
     expect(pdfDocJson).toContain("1.2K units / 2.6K personnel");
     expect(pdfDocJson).toContain("Great Power Congress & Crisis History");
     expect(pdfDocJson).toContain("Diplomatic Chronicle");
+  });
+
+  it("renders v0.5.0 Laws tab with bill negotiation, instant enactment, AI toggle, and exports", () => {
+    StateOverview.open(1, "laws");
+    const body = document.getElementById("stateOverviewBody")!;
+
+    expect(body.textContent).toContain("Governance & Rights");
+    expect(body.textContent).toContain("Economy & Labor");
+    expect(body.textContent).toContain("Society & Order");
+    expect(body.textContent).toContain("12 / 12");
+
+    // Toggle AI law reforms rule
+    const aiToggle = body.querySelector<HTMLInputElement>("input[data-allow-ai-law-reforms]")!;
+    aiToggle.checked = false;
+    aiToggle.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[0].politics?.allowAiLawReforms).toBe(false);
+    const aiToggle2 = document.querySelector<HTMLInputElement>("input[data-allow-ai-law-reforms]")!;
+    aiToggle2.checked = true;
+    aiToggle2.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[0].politics?.allowAiLawReforms).toBe(true);
+
+    // Select a different taxation law in Reform Mode to preview and propose a bill
+    const taxSelect = document.querySelector<HTMLSelectElement>('select[data-law-category="taxation"]')!;
+    const currentTax = pack.states[1].politics!.laws!.taxation;
+    const altTax = Array.from(taxSelect.options).find(o => o.value !== currentTax)!.value;
+    taxSelect.value = altTax;
+    taxSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("Support:");
+    document.querySelector<HTMLElement>('[data-action="proposeLaw"][data-category="taxation"]')!.click();
+    expect(pack.states[1].politics?.activeBill?.category).toBe("taxation");
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("Active Legislative Bill");
+
+    // Compromise increases bill progress
+    const prevProgress = pack.states[1].politics!.activeBill!.progress;
+    document.querySelector<HTMLElement>('[data-action="lawBillAction"][data-bill-action="compromise"]')!.click();
+    expect(pack.states[1].politics!.activeBill!.progress).toBeGreaterThan(prevProgress);
+
+    // CSV & PDF export on Laws tab
+    csvDownloadMock.mockClear();
+    pdfDownloadMock.mockClear();
+    document.querySelector<HTMLElement>('[data-action="exportTabCsv"]')!.click();
+    expect(csvDownloadMock.mock.calls[0]?.[0]).toContain("Laws");
+    expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[2])).toContain("Active Bill");
+
+    document.querySelector<HTMLElement>('[data-action="exportTabPdf"]')!.click();
+    const lawsPdfJson = JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1]);
+    expect(lawsPdfJson).toContain("Statutory Law Code");
+    expect(lawsPdfJson).toContain("Active Legislative Bill");
+
+    // Abandon bill, switch to Instant Sandbox, and enact multicultural citizenship -> culturalPolicy sync
+    document.querySelector<HTMLElement>('[data-action="lawBillAction"][data-bill-action="abandon"]')!.click();
+    expect(pack.states[1].politics?.activeBill).toBeNull();
+
+    document.querySelector<HTMLElement>('[data-action="setPoliticalEditMode"][data-mode="instant"]')!.click();
+    const citSelect = document.querySelector<HTMLSelectElement>('select[data-law-category="citizenship"]')!;
+    const currentCit = pack.states[1].politics!.laws!.citizenship;
+    const expectedCit = currentCit === "multicultural_charter" ? "core_exclusivity" : "multicultural_charter";
+    citSelect.value = expectedCit;
+    citSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    document.querySelector<HTMLElement>('[data-action="proposeLaw"][data-category="citizenship"]')!.click();
+
+    expect(pack.states[1].politics?.laws?.citizenship).toBe(expectedCit);
+    expect(pack.states[1].politics?.culturalPolicy).toBe(
+      expectedCit === "multicultural_charter" ? "pluralist" : "assimilationist"
+    );
+
+    // Reset edit mode back to reform
+    document.querySelector<HTMLElement>('[data-action="setPoliticalEditMode"][data-mode="reform"]')!.click();
+
+    // Politics tab displays Statutory Laws breakdown; Economic tab shows Doctrine synergy badge
+    StateOverview.open(1, "politics");
+    const polHtml = document.getElementById("stateOverviewBody")!.textContent || "";
+    expect(polHtml).toContain("Statutory Laws");
+    expect(polHtml).toContain("Laws Admin Cap Bonus");
+
+    pack.states[1].economy.doctrine = "freeTrade";
+    Laws.proposeLaw(1, "labor_land", "serfdom", "instant");
+    StateOverview.open(1, "economic");
+    expect(document.getElementById("stateOverviewBody")!.textContent).toContain("Free Trade + Hereditary Serfdom");
+
+    // Diplomacy tab renders Press Law Alignment for subjects and harmonizes subject statute
+    Diplomacy.setSubjectRelation(1, 2, "vassal", { force: true });
+    Laws.proposeLaw(1, "taxation", "progressive_income", "instant");
+    Laws.proposeLaw(2, "taxation", "feudal_dues", "instant");
+    StateOverview.open(1, "diplomacy");
+    const pressSel = document.querySelector<HTMLSelectElement>('select[data-press-law-category][data-subject-id="2"]')!;
+    pressSel.value = "taxation";
+    document.querySelector<HTMLElement>('[data-action="pressSubjectLaw"][data-id="2"]')!.click();
+    expect(pack.states[2].politics?.laws?.taxation).toBe("progressive_income");
   });
 });

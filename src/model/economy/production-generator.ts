@@ -3,6 +3,7 @@ import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines
 import { noExpenses } from "@/data/expenses";
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { getLawOutputMultiplier } from "@/model/political/law-modifiers";
 import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
 import { Development } from "@/model/society/development-generator";
 import type { DealKind, Good, Market, MarketCarryOver, Transaction } from "@/types/economy";
@@ -340,7 +341,8 @@ export class ProductionModule {
       getSubsidyBoost(state, "craft") *
       Infrastructure.getCraftMultiplier(burg) *
       Output.getProvinceIndustryMultiplier(burg.cell) *
-      getPoliticalCrisisOutputMultiplier(state);
+      getPoliticalCrisisOutputMultiplier(state) *
+      getLawOutputMultiplier(state, "craft");
 
     return {
       burg,

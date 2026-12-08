@@ -9,6 +9,7 @@ import {
 import { Markets } from "@/model/economy/markets-generator";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
+import { getWelfareLawEffects } from "@/model/political/law-modifiers";
 import type { Good, Market, SocialStratumId, StrataSummary, StratumAccount } from "@/types/economy";
 import { minmax, rn } from "@/utils/number-utils";
 
@@ -145,8 +146,10 @@ class SocialStrataModule {
     const elitePeople = urbanPop * 0.06 + ruralPopRaw * eliteRuralShare;
 
     const state = pack.states?.[stateId];
+    const laws = state?.politics?.laws;
     const landTaxRate = state?.economy?.landTax || 0;
-    const landRentRate = stateId ? 0.08 + landTaxRate * 0.5 : 0;
+    const landRentLawMod = laws?.labor_land === "serfdom" ? 0.12 : laws?.labor_land === "freeholders" ? -0.04 : 0;
+    const landRentRate = stateId ? Math.max(0.02, 0.08 + landTaxRate * 0.5 + landRentLawMod) : 0;
     const landRent = accounts.rural * Math.min(0.45, landRentRate);
     let rawRuralPollTax = 0;
     if (overrides?.pollTaxPaid !== undefined) {
@@ -164,10 +167,22 @@ class SocialStrataModule {
     const ruralPollTaxPaid = Math.min(Math.max(0, accounts.rural - landRent), rawRuralPollTax);
     const pocketed = overrides?.pocketed ?? (state?.economy?.pocketed || 0);
 
-    const peasantIncome = Math.max(0, accounts.rural - landRent - ruralPollTaxPaid);
-    const artisanIncome = Math.max(0, accounts.manufacturing * 0.68);
-    const merchantIncome = Math.max(0, accounts.trade * 0.8 + accounts.manufacturing * 0.22);
-    const eliteIncome = Math.max(0, landRent + pocketed + accounts.trade * 0.2 + accounts.manufacturing * 0.1);
+    const wageAct = laws?.labor_land === "wage_factory_act";
+    const artMfgShare = wageAct ? 0.72 : 0.68;
+    const merMfgShare = wageAct ? 0.21 : 0.22;
+    const eliMfgShare = wageAct ? 0.07 : 0.1;
+
+    let peasantIncome = Math.max(0, accounts.rural - landRent - ruralPollTaxPaid);
+    let artisanIncome = Math.max(0, accounts.manufacturing * artMfgShare);
+    const merchantIncome = Math.max(0, accounts.trade * 0.8 + accounts.manufacturing * merMfgShare);
+    let eliteIncome = Math.max(0, landRent + pocketed + accounts.trade * 0.2 + accounts.manufacturing * eliMfgShare);
+
+    if (laws?.taxation === "progressive_income" && eliteIncome > 0) {
+      const levy = eliteIncome * 0.06;
+      eliteIncome -= levy;
+      peasantIncome += levy * 0.55;
+      artisanIncome += levy * 0.45;
+    }
 
     const wageOf = (inc: number, ppl: number) => (ppl > 0 ? inc / ppl : 0);
     const peasantWage = wageOf(peasantIncome, peasantPeople);
@@ -263,6 +278,11 @@ class SocialStrataModule {
       stapleAffordability = rn(ruralAfford, 3);
     } else if (artisanPeople > 0) {
       stapleAffordability = rn(urbanAfford, 3);
+    }
+    const welfareEffects = getWelfareLawEffects(state);
+    if (welfareEffects.affordabilityFloor > 0) {
+      const floor = welfareEffects.affordabilityFloor * (state?.economy?.fiscalCrisis ? 0.5 : 1);
+      stapleAffordability = rn(Math.max(stapleAffordability, floor), 3);
     }
     const bankingLiquidity = rn(accounts.trade * 0.6 + merchantIncome * 0.35, 2);
 

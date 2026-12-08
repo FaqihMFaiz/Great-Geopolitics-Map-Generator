@@ -15,6 +15,7 @@ import {
 } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
 import { EXPENSE_LABELS, PROSPERITY_LEVEL_LABELS } from "@/data/id-labels";
+import { getLawOption, LAW_CATEGORIES, LAW_CATEGORY_IDS, LAW_GROUPS } from "@/data/laws";
 import {
   CABINET_ROLE_CATALOG,
   CONSTITUTION_PILLARS,
@@ -34,6 +35,8 @@ import { Prosperity } from "@/model/economy/prosperity";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
+import { computeLawModifiers, getLawDoctrineSynergy } from "@/model/political/law-modifiers";
+import { Laws } from "@/model/political/laws";
 import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
 import { Stability } from "@/model/political/stability";
@@ -2982,9 +2985,11 @@ function exportPoliticsCsv(d: StateDossier): void {
     ["Legitimacy", "Faction Support", String(snap.legitimacy.factionSupport), ""],
     ["Legitimacy", "Privilege Bonus", String(snap.legitimacy.privilegeBonus), ""],
     ["Legitimacy", "Leadership & Cabinet", String(snap.legitimacy.leadershipBonus), ""],
+    ["Legitimacy", "Statutory Laws", String(snap.legitimacy.lawBonus), ""],
     ["Legitimacy", "Regency / Crisis Drag", String(snap.legitimacy.crisisPenalty), ""],
     ["Legitimacy", "Transition Penalty", String(snap.legitimacy.reformPenalty), ""],
     ["Admin", "Capacity / Sprawl", `${snap.admin.capacity} / ${snap.admin.sprawl}`, `${snap.admin.ratio}x`],
+    ["Admin", "Laws Admin Cap Bonus", String(snap.admin.lawCapBonus), `${snap.lawCorruptionMod}% graft mod`],
     ["Admin", "Overextension Graft", `${snap.admin.corruptionPenalty}%`, `${snap.admin.remotenessMultiplier}x`],
     ["Admin", "Tax Efficiency", `${rn(snap.taxEfficiency * 100)}%`, ""],
     ...CONSTITUTION_PILLARS.map(({ key, label }) => [
@@ -3133,7 +3138,7 @@ function exportPoliticsPdf(d: StateDossier): void {
         {
           label: t("Legitimacy Components"),
           value: `${snap.legitimacy.total}/100`,
-          note: `Base +${snap.legitimacy.base} | Regime ${snap.legitimacy.regimePillar >= 0 ? "+" : ""}${snap.legitimacy.regimePillar} | Factions ${snap.legitimacy.factionSupport >= 0 ? "+" : ""}${snap.legitimacy.factionSupport}`
+          note: `Base +${snap.legitimacy.base} | Regime ${snap.legitimacy.regimePillar >= 0 ? "+" : ""}${snap.legitimacy.regimePillar} | Factions ${snap.legitimacy.factionSupport >= 0 ? "+" : ""}${snap.legitimacy.factionSupport} | Laws ${snap.legitimacy.lawBonus >= 0 ? "+" : ""}${snap.legitimacy.lawBonus}`
         }
       ]
     },
@@ -3221,12 +3226,220 @@ function exportPoliticsPdf(d: StateDossier): void {
   );
 }
 
+function formatLawModSummary(opt: ReturnType<typeof getLawOption>): string {
+  const parts: string[] = [];
+  if (opt.legitimacyMod) parts.push(`Legitimacy ${opt.legitimacyMod > 0 ? "+" : ""}${opt.legitimacyMod}`);
+  if (opt.adminCapMod) parts.push(`Admin Cap ${opt.adminCapMod > 0 ? "+" : ""}${opt.adminCapMod}`);
+  if (opt.taxEfficiencyMod)
+    parts.push(`Tax Eff ${opt.taxEfficiencyMod > 0 ? "+" : ""}${rn(opt.taxEfficiencyMod * 100)}%`);
+  if (opt.corruptionMod) parts.push(`Corruption ${opt.corruptionMod > 0 ? "+" : ""}${opt.corruptionMod}%`);
+  if (opt.unrestMod) parts.push(`Unrest ${opt.unrestMod > 0 ? "+" : ""}${opt.unrestMod}`);
+  if (opt.ruralOutputMod) parts.push(`Rural ${opt.ruralOutputMod > 0 ? "+" : ""}${rn(opt.ruralOutputMod * 100)}%`);
+  if (opt.craftOutputMod) parts.push(`Craft ${opt.craftOutputMod > 0 ? "+" : ""}${rn(opt.craftOutputMod * 100)}%`);
+  if (opt.devRateMod) parts.push(`Dev Rate ${opt.devRateMod > 0 ? "+" : ""}${rn(opt.devRateMod * 100)}%`);
+  if (opt.popGrowthMod) parts.push(`Pop Growth ${opt.popGrowthMod > 0 ? "+" : ""}${rn(opt.popGrowthMod * 100, 1)}%`);
+  if (opt.militaryPowerMod)
+    parts.push(`Mil Power ${opt.militaryPowerMod > 0 ? "+" : ""}${rn(opt.militaryPowerMod * 100)}%`);
+  if (opt.militaryUpkeepMod)
+    parts.push(`Mil Upkeep ${opt.militaryUpkeepMod > 0 ? "+" : ""}${rn(opt.militaryUpkeepMod * 100)}%`);
+  return parts.join("; ") || "Baseline";
+}
+
+function exportLawsCsv(d: StateDossier): void {
+  if (!d.state.politics?.constitution || !pack.states?.[0]?.politics) Politics.backfillDefaults();
+  Laws.backfillState(d.state);
+  const laws = d.state.politics?.laws;
+  if (!laws) {
+    tip(t("No statutory laws to export"), false, "error");
+    return;
+  }
+  const mods = computeLawModifiers(d.state);
+  const rows: (string | number)[][] = [];
+  for (const group of LAW_GROUPS) {
+    const groupLabel = group.label();
+    for (const catId of group.categories) {
+      const catDef = LAW_CATEGORIES[catId];
+      const opt = getLawOption(catId, laws[catId]);
+      rows.push([groupLabel, catDef.label, opt.label, opt.shortLabel, opt.description, formatLawModSummary(opt)]);
+    }
+  }
+  const bill = d.state.politics?.activeBill;
+  if (bill) {
+    const targetOpt = getLawOption(bill.category, bill.targetLawId);
+    rows.push([
+      "Active Bill",
+      LAW_CATEGORIES[bill.category].label,
+      targetOpt.label,
+      `${bill.progress}%`,
+      `Support ${bill.supportPct}% · Oppose ${bill.opposePct}%`,
+      `Stalls ${bill.stalls}/3`
+    ]);
+  }
+  for (const dm of d.state.politics?.lawDemands ?? []) {
+    const dmOpt = getLawOption(dm.category, dm.targetLawId);
+    rows.push([
+      "Reform Demand",
+      ESTATE_CATALOG[dm.estateId]?.shortLabel() || dm.estateId,
+      dmOpt.label,
+      dmOpt.shortLabel,
+      LAW_CATEGORIES[dm.category].label,
+      `+${dm.unrestPenalty} Unrest`
+    ]);
+  }
+  const syn = getLawDoctrineSynergy(d.state.economy?.doctrine, laws);
+  if (syn.bonuses.length || syn.warnings.length) {
+    rows.push([
+      "Doctrine Synergy",
+      d.state.economy?.doctrine || "-",
+      `${syn.efficiencyMod >= 0 ? "+" : ""}${rn(syn.efficiencyMod * 100, 1)}% Tax Eff`,
+      "-",
+      [...syn.bonuses, ...syn.warnings].join("; "),
+      "-"
+    ]);
+  }
+  rows.push([
+    "Aggregate Modifiers",
+    "Statutory Totals",
+    `Tax ${rn(mods.taxEfficiencyMod * 100)}% / Cap ${mods.adminCapMod}`,
+    `Unrest ${mods.unrestMod} / Graft ${mods.corruptionMod}%`,
+    `Rural ${rn(mods.ruralOutputMod * 100)}% · Craft ${rn(mods.craftOutputMod * 100)}%`,
+    `Mil ${rn(mods.militaryPowerMod * 100)}% · Upkeep ${rn(mods.militaryUpkeepMod * 100)}%`
+  ]);
+  Csv.download(
+    `State ${d.state.name} Laws`,
+    ["Group", "Category", "Enacted Law", "Short Label", "Description", "Effects"],
+    rows
+  );
+}
+
+function exportLawsPdf(d: StateDossier): void {
+  if (!d.state.politics?.constitution || !pack.states?.[0]?.politics) Politics.backfillDefaults();
+  Laws.backfillState(d.state);
+  const laws = d.state.politics?.laws;
+  if (!laws) {
+    tip(t("No statutory laws to export"), false, "error");
+    return;
+  }
+  const fullName = d.state.fullName || d.state.name;
+  const mods = computeLawModifiers(d.state);
+  const bill = d.state.politics?.activeBill ?? null;
+  const enactedCount = LAW_CATEGORY_IDS.filter(cat => Boolean(laws[cat])).length;
+
+  const billText = bill
+    ? `${LAW_CATEGORIES[bill.category].label} → ${getLawOption(bill.category, bill.targetLawId).shortLabel} (${bill.progress}%)`
+    : t("No active bill");
+
+  const blocks: PdfReportBlock[] = [
+    {
+      type: "narrative",
+      title: t("Statutory Law Code"),
+      text: t(
+        "{{- state}} maintains {{count}} active statutes across Governance, Economy, and Society. Combined statutory effects yield {{tax}}% tax efficiency, {{cap}} administrative capacity, {{unrest}} unrest shift, and {{mil}}% military power modifier.",
+        {
+          state: fullName,
+          count: enactedCount,
+          tax: `${mods.taxEfficiencyMod >= 0 ? "+" : ""}${rn(mods.taxEfficiencyMod * 100)}`,
+          cap: `${mods.adminCapMod >= 0 ? "+" : ""}${mods.adminCapMod}`,
+          unrest: `${mods.unrestMod >= 0 ? "+" : ""}${mods.unrestMod}`,
+          mil: `${mods.militaryPowerMod >= 0 ? "+" : ""}${rn(mods.militaryPowerMod * 100)}`
+        }
+      )
+    },
+    {
+      type: "kpis",
+      items: [
+        { label: t("Enacted Statutes"), value: `${enactedCount} / ${LAW_CATEGORY_IDS.length}`, tone: "accent" },
+        { label: t("Legislative Status"), value: billText, tone: "neutral" },
+        {
+          label: t("Fiscal & Economy"),
+          value: `${t("Tax")} ${mods.taxEfficiencyMod >= 0 ? "+" : ""}${rn(mods.taxEfficiencyMod * 100)}%`,
+          note: `${t("Rural")} ${mods.ruralOutputMod >= 0 ? "+" : ""}${rn(mods.ruralOutputMod * 100)}% · ${t("Craft")} ${mods.craftOutputMod >= 0 ? "+" : ""}${rn(mods.craftOutputMod * 100)}%`,
+          tone: "neutral"
+        },
+        {
+          label: t("Order & Military"),
+          value: `${t("Unrest")} ${mods.unrestMod >= 0 ? "+" : ""}${mods.unrestMod}`,
+          note: `${t("Mil")} ${mods.militaryPowerMod >= 0 ? "+" : ""}${rn(mods.militaryPowerMod * 100)}% · ${t("Upkeep")} ${mods.militaryUpkeepMod >= 0 ? "+" : ""}${rn(mods.militaryUpkeepMod * 100)}%`,
+          tone: "neutral"
+        }
+      ]
+    }
+  ];
+
+  if (bill) {
+    const targetOpt = getLawOption(bill.category, bill.targetLawId);
+    blocks.push({ type: "section", title: t("Active Legislative Bill") });
+    blocks.push({
+      type: "keyValue",
+      columns: 2,
+      items: [
+        { label: LAW_CATEGORIES[bill.category].label, value: `${targetOpt.label} (${bill.progress}%)` },
+        {
+          label: t("Estate Support"),
+          value: `${t("Support")} ${bill.supportPct}% / ${t("Oppose")} ${bill.opposePct}%`,
+          note: `${t("Stalls")}: ${bill.stalls}/3`
+        }
+      ]
+    });
+  }
+
+  for (const group of LAW_GROUPS) {
+    blocks.push({ type: "section", title: group.label() });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Category"), weight: 1.4 },
+        { label: t("Enacted Law"), weight: 1.6 },
+        { label: t("Effects & Mandate"), weight: 2.6 }
+      ],
+      rows: group.categories.map(catId => {
+        const opt = getLawOption(catId, laws[catId]);
+        return [LAW_CATEGORIES[catId].label, opt.label, `${opt.description} (${formatLawModSummary(opt)})`];
+      })
+    });
+  }
+
+  const lawDemands = d.state.politics?.lawDemands ?? [];
+  if (lawDemands.length) {
+    blocks.push({ type: "section", title: t("Political Reform Demands") });
+    blocks.push({
+      type: "table",
+      columns: [
+        { label: t("Estate"), weight: 1.3 },
+        { label: t("Demanded Statute"), weight: 1.8 },
+        { label: t("Unrest Pressure"), weight: 1.2 }
+      ],
+      rows: lawDemands.map(dm => [
+        ESTATE_CATALOG[dm.estateId]?.shortLabel() || dm.estateId,
+        getLawOption(dm.category, dm.targetLawId).label,
+        `+${dm.unrestPenalty} ${t("Unrest")}`
+      ])
+    });
+  }
+
+  const syn = getLawDoctrineSynergy(d.state.economy?.doctrine, laws);
+  if (syn.bonuses.length || syn.warnings.length) {
+    blocks.push({ type: "section", title: t("Economic Doctrine Alignment") });
+    blocks.push({
+      type: "narrative",
+      title: `${t("Net Tax Efficiency Shift")}: ${syn.efficiencyMod >= 0 ? "+" : ""}${rn(syn.efficiencyMod * 100, 1)}%`,
+      text: [...syn.bonuses, ...syn.warnings].join(" · ")
+    });
+  }
+
+  downloadReportPdf(
+    `State - ${d.state.name} - Laws`,
+    makeReportBase(d, t("Statutory Laws Report"), fullName, blocks, "portrait")
+  );
+}
+
 export function exportStateTabCsv(d: StateDossier, tab: StateOverviewTab, regionsSubtab: RegionsSubtab): void {
   const exporters: Record<Exclude<StateOverviewTab, "regions">, (dossier: StateDossier) => void> = {
     main: exportMainCsv,
     demographics: exportDemographicsCsv,
     economic: exportEconomicCsv,
     politics: exportPoliticsCsv,
+    laws: exportLawsCsv,
     geographical: exportGeographicalCsv,
     diplomacy: exportDiplomacyCsv,
     military: exportMilitaryCsv
@@ -3241,6 +3454,7 @@ export function exportStateTabPdf(d: StateDossier, tab: StateOverviewTab, region
     demographics: exportDemographicsPdf,
     economic: exportEconomicPdf,
     politics: exportPoliticsPdf,
+    laws: exportLawsPdf,
     geographical: exportGeographicalPdf,
     diplomacy: exportDiplomacyPdf,
     military: exportMilitaryPdf

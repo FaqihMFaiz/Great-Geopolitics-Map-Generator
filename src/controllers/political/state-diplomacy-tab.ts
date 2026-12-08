@@ -10,9 +10,11 @@ import {
   TREATY_CATALOG,
   TREATY_KINDS
 } from "@/data/diplomacy";
+import { LAW_CATEGORIES } from "@/data/laws";
 import { Diplomacy } from "@/model/political/diplomacy";
 import { formatUnitCasualtiesBreakdown, formatWarCasualties, getWarCasualtyTotals } from "@/model/political/warfare";
 import type { CasusBelliKind, CrisisHistoryEntry, PowerBlocKind, TreatyKind, WarHistoryEntry } from "@/types/diplomacy";
+import type { LawCategoryId } from "@/types/laws";
 import { t } from "@/utils/i18n";
 import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
@@ -118,6 +120,7 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
     return `<option value="${k}"${k === cbKind ? " selected" : ""}>${escapeHtml(def.label)}</option>`;
   }).join("");
   const alreadyAtWar = Diplomacy.areAtWar(d.stateId, targetId);
+  const ideoWar = Diplomacy.getIdeologicalWarContext(d.stateId, targetId);
   const partnerUnknown =
     d.state.diplomacy?.[targetId] === "Unknown" || pack.states?.[targetId]?.diplomacy?.[d.stateId] === "Unknown";
   const aiWarsOn = Diplomacy.isAllowAiWars?.() ?? true;
@@ -181,6 +184,7 @@ function renderActionDesk(d: StateDossier, deps: DiplomacyTabDeps): string {
           <select class="so-pol-cabinet-select" data-diplomacy-cb aria-label="${t("Casus Belli")}">${cbOptions}</select>
           <button type="button" class="so-mini-btn warn" data-action="declareWar" data-target-id="${targetId}" data-cb-kind="${cbKind}"${alreadyAtWar ? " disabled" : ""} data-tip="${t("Declare war against this realm using the chosen Casus Belli")}">${alreadyAtWar ? t("At War") : t("Declare War")}</button>
           <button type="button" class="so-mini-btn" data-action="sparkCrisis" data-target-id="${targetId}" data-tip="${t("Ignite an international crisis involving Great Powers")}">${t("Spark Crisis")}</button>
+          ${ideoWar.motiveLabel ? `<span class="so-badge accent" data-tip="${t("Reduces Regime Change War infamy cost by 40%")}">${escapeHtml(ideoWar.motiveLabel)}</span>` : ""}
         </span>
       </div>
     </div>`;
@@ -217,12 +221,13 @@ function renderPowerBlocSection(d: StateDossier, deps: DiplomacyTabDeps): string
       )
       .join(" ");
 
+    const ideoShift = Diplomacy.getPowerBlocIdeologyShift(activeBloc);
     blocBody = /* html */ `
       <div class="so-kv">
         <span>
           <span class="so-rel-badge" style="background:${def.badgeColor};color:#fff;border-color:${def.badgeColor}">${escapeHtml(def.label)}</span>
           <b>${escapeHtml(activeBloc.name)}</b>
-          · ${t("Cohesion")}: <b>${activeBloc.cohesion}%</b>
+          · ${t("Cohesion")}: <b>${activeBloc.cohesion}%</b> <span class="so-muted">(${t("Ideology")}: ${ideoShift >= 0 ? "+" : ""}${ideoShift}%)</span>
           ${activeBloc.targetStateId ? ` · ${t("Target")}: <b>${escapeHtml(getStateDisplayName(activeBloc.targetStateId))}</b>` : ""}
         </span>
         <span class="so-export-group">
@@ -317,6 +322,17 @@ function renderSubjectsAndClaimsSection(d: StateDossier): string {
 
   let subjectsTableHtml = "";
   if (snap.subjects.length) {
+    const harmonizableCats: LawCategoryId[] = [
+      "citizenship",
+      "church_state",
+      "labor_land",
+      "taxation",
+      "legal_system",
+      "press_speech"
+    ];
+    const pressCatOpts = harmonizableCats
+      .map(cat => `<option value="${cat}">${escapeHtml(LAW_CATEGORIES[cat].label)}</option>`)
+      .join("");
     const rows = snap.subjects
       .map(sub => {
         const tierSelect = SUBJECT_TIER_IDS.map(
@@ -330,7 +346,13 @@ function renderSubjectsAndClaimsSection(d: StateDossier): string {
           <td class="right"><span class="so-badge ${sub.rebellious ? "warn" : ""}">${sub.libertyDesire}%</span></td>
           <td class="right">${rn(sub.tributeShare * 100)}%</td>
           <td>${escapeHtml(supportersText)}</td>
-          <td class="right"><button type="button" class="so-mini-btn" data-action="releaseSubject" data-id="${sub.stateId}">${t("Release")}</button></td>
+          <td class="right">
+            <span class="so-export-group">
+              <select class="so-pol-cabinet-select" data-press-law-category data-subject-id="${sub.stateId}" aria-label="${t("Harmonize Statute")}">${pressCatOpts}</select>
+              <button type="button" class="so-mini-btn" data-action="pressSubjectLaw" data-id="${sub.stateId}" data-tip="${t("Impose your state's statute onto this subject (-12 trust, +10 turmoil)")}">${t("Press Law")}</button>
+              <button type="button" class="so-mini-btn" data-action="releaseSubject" data-id="${sub.stateId}">${t("Release")}</button>
+            </span>
+          </td>
         </tr>`;
       })
       .join("");

@@ -114,6 +114,8 @@ export interface StateFinance {
   exportDuty?: number; // share (0–0.5) levied on foreign exports
   subsidies?: StateSubsidies; // % of collected taxes spent subsidizing rural/craft/trade
   subsidySpent?: number; // currency spent on subsidies last run
+  welfareSpent?: number; // currency spent on statutory poor relief last run
+  lastMigrationNet?: number; // net cross-border migration flow last simulation step
   customsUnion?: string; // customs union id
   tradePacts?: Record<number, TradePactType>; // bilateral partner state id -> trade pact
   transitToll?: number; // share (0–0.25) levied on third-party transit trade

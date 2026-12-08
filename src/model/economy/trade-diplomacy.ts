@@ -1,3 +1,4 @@
+import { getLawCommercialTradeBonus } from "@/model/political/law-modifiers";
 import { getDiplomaticTradeDiscount } from "@/model/political/political-modifiers";
 import type { State } from "@/model/political/states-generator";
 import { getRandomColor } from "@/utils/color-utils";
@@ -221,12 +222,23 @@ class TradeDiplomacyModule {
     return this.isBlocked(originState, transitState);
   }
 
-  /** Foreign carriage multiplier from bilateral pacts; 1 inside a customs union is handled by caller */
+  /** Foreign carriage multiplier from bilateral pacts & commercial laws; 1 inside a customs union is handled by caller */
   getPactCarriageMultiplier(stateA: number, stateB: number): number {
     const pact = this.getTradePact(stateA, stateB);
-    if (pact === "freeTrade") return 0.8;
-    if (pact === "preferential") return 0.9;
-    return 1;
+    let mult = 1;
+    if (pact === "freeTrade") mult = 0.8;
+    else if (pact === "preferential") mult = 0.9;
+
+    const aBloc = pack.states?.[stateA]?.diplomacyMeta?.blocId;
+    const bBloc = pack.states?.[stateB]?.diplomacyMeta?.blocId;
+    const sharedTradeConfed =
+      Boolean(aBloc && aBloc === bBloc) &&
+      Boolean(pack.states?.[0]?.worldDiplomacy?.blocs?.some(b => b.id === aBloc && b.kind === "trade_confederation"));
+
+    if (pact === "freeTrade" || pact === "preferential" || sharedTradeConfed) {
+      mult = rn(mult * getLawCommercialTradeBonus(stateA, stateB), 3);
+    }
+    return mult;
   }
 
   getEffectiveExportDuty(exporterStateId: number, importerStateId: number, baseRate: number): number {

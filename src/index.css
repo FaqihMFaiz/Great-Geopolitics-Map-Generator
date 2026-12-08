@@ -3483,3 +3483,186 @@ input[type="range"]:active::-moz-range-thumb {
   text-align: center;
   font-weight: 700;
 }
+
+.so-law-ai-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.so-law-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.7em;
+}
+
+.so-law-card {
+  border: 1px solid var(--ui-border, #d8cfbe);
+  border-radius: 6px;
+  background: var(--ui-bg-alt, rgba(255, 255, 255, 0.45));
+  padding: 0.65em 0.75em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+}
+
+.so-law-card.active-bill {
+  border-color: var(--ui-accent, #7a4b2a);
+  box-shadow: 0 0 0 1px var(--ui-accent, #7a4b2a);
+}
+
+.so-law-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+
+.so-law-card-title {
+  font-weight: 700;
+  font-size: 0.96em;
+}
+
+.so-law-effects,
+.so-law-bill-effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+}
+
+.so-law-select-row {
+  margin-top: 0.15em;
+}
+
+.so-law-select-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.so-law-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.so-law-preview {
+  border-top: 1px dashed var(--ui-border, #d8cfbe);
+  padding-top: 0.45em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+
+.so-law-preview-desc {
+  font-size: 0.85em;
+  line-height: 1.35;
+}
+
+.so-law-preview-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4em;
+}
+
+.so-law-preview-odds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  font-size: 0.85em;
+}
+
+.so-law-bill-panel {
+  border-color: var(--ui-accent, #7a4b2a);
+}
+
+.so-law-bill-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8em;
+  font-size: 0.88em;
+  margin-bottom: 0.45em;
+}
+
+.so-law-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ui-border, #d8cfbe);
+  overflow: hidden;
+  margin-bottom: 0.55em;
+}
+
+.so-law-progress-fill {
+  height: 100%;
+  background: var(--ui-accent, #7a4b2a);
+  transition: width 0.2s ease;
+}
+
+.so-law-stances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35em;
+  margin: 0.45em 0;
+}
+
+.so-law-stance-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  font-size: 0.82em;
+  padding: 0.15em 0.45em;
+  border-radius: 4px;
+  border: 1px solid var(--ui-border, #d8cfbe);
+  background: var(--ui-bg, #f8f4ec);
+}
+
+.so-law-stance-chip.pos {
+  border-color: #4f8a5b;
+}
+
+.so-law-stance-chip.neg {
+  border-color: #b54a4a;
+}
+
+.so-law-bill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45em;
+  margin-top: 0.35em;
+}
+
+.so-law-abandon-btn {
+  margin-left: auto;
+}
+
+.so-law-pos {
+  color: var(--ui-positive, #276e3f);
+}
+
+.so-law-neg {
+  color: var(--ui-negative, #a43232);
+}
+
+.so-law-demands-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+
+.so-law-demand-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  padding: 0.35em 0.55em;
+  border-radius: 4px;
+  background: var(--ui-bg-alt, rgba(255, 255, 255, 0.45));
+  border: 1px solid var(--ui-border, #d8cfbe);
+}

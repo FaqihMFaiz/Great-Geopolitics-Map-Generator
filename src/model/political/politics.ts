@@ -1,4 +1,5 @@
 import Alea from "alea";
+import { citizenshipToCulturalPolicy, culturalPolicyToCitizenship } from "@/data/laws";
 import {
   CONSTITUTION_PILLARS,
   CULTURAL_POLICY_CATALOG,
@@ -61,6 +62,8 @@ import type {
 } from "@/types/politics";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
+import { computeLawModifiers } from "./law-modifiers";
+import { Laws } from "./laws";
 import {
   computePoliticalTaxEfficiency,
   getDiplomaticTradeDiscount,
@@ -183,16 +186,19 @@ class PoliticsModule {
   generateForState(state: State): StatePolitics {
     const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
     const rng = Alea(`${mapSeed}-politics-${state.i}-${state.name}`);
+    const avgDev = getStateAvgDevelopment(state.i);
     const { constitution, privileges } = this.buildDefaultConstitution(state, rng);
     const leadership = generateLeadership(state, constitution, rng);
+    const laws = Laws.generateForState(state, constitution, rng, avgDev);
     return {
       constitution,
       privileges,
       reformPenalty: 0,
-      culturalPolicy: pickDefaultCulturalPolicy(constitution),
+      culturalPolicy: citizenshipToCulturalPolicy(laws.citizenship),
       autonomousProvinces: [],
       provinceSeparatism: {},
       activeCrisis: null,
+      laws,
       ...leadership
     };
   }
@@ -357,6 +363,7 @@ class PoliticsModule {
       };
       states[0].politics.defaultEditMode ??= "reform";
       states[0].politics.allowSecessions ??= true;
+      states[0].politics.allowAiLawReforms ??= true;
     }
 
     const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
@@ -370,6 +377,7 @@ class PoliticsModule {
         state.politics.culturalPolicy ??= pickDefaultCulturalPolicy(state.politics.constitution);
         state.politics.autonomousProvinces ??= [];
         state.politics.provinceSeparatism ??= {};
+        Laws.backfillState(state);
         if (!state.politics.ruler || !state.politics.cabinet || !state.politics.successionLaw) {
           const rng = Alea(`${mapSeed}-politics-fill-${state.i}-${state.name}`);
           const lead = generateLeadership(state, state.politics.constitution, rng);
@@ -402,8 +410,14 @@ class PoliticsModule {
       state.politics.successionLaw,
       state.politics.successionCrisis
     );
-    const admin = this.computeAdminMetrics(state, constitution, leadEffects.adminCapMod, leadEffects.remotenessMod);
-    let mod = admin.corruptionPenalty + leadEffects.corruptionMod;
+    const lawMods = computeLawModifiers(state);
+    const admin = this.computeAdminMetrics(
+      state,
+      constitution,
+      leadEffects.adminCapMod + lawMods.adminCapMod,
+      leadEffects.remotenessMod
+    );
+    let mod = admin.corruptionPenalty + leadEffects.corruptionMod + lawMods.corruptionMod;
     for (const { key, options: opts } of CONSTITUTION_PILLARS) {
       const opt = opts.find(o => o.id === constitution[key]);
       if (opt) mod += opt.corruptionMod;
@@ -434,7 +448,7 @@ class PoliticsModule {
 
     const structureOpt = getPillarOption("structure", constitution.structure);
     let modRemoteness = 1 + structureOpt.remotenessMod + remotenessModBonus;
-    let courtCostMod = 1 + structureOpt.courtCostMod;
+    let courtCostMod = 1 + structureOpt.courtCostMod + computeLawModifiers(state).courtCostMod;
     for (const pillar of CONSTITUTION_PILLARS) {
       if (pillar.key === "structure") continue;
       const opt = getPillarOption(pillar.key, constitution[pillar.key]);
@@ -457,7 +471,15 @@ class PoliticsModule {
     const corruptionPenalty = rn(Math.min(22, overextension * 18), 1);
     const remotenessMultiplier = rn(minmax(modRemoteness + overextension * 0.35, 0.55, 1.55), 3);
 
-    return { capacity, sprawl, ratio, overextension, corruptionPenalty, remotenessMultiplier };
+    return {
+      capacity,
+      sprawl,
+      ratio,
+      overextension,
+      corruptionPenalty,
+      remotenessMultiplier,
+      lawCapBonus: computeLawModifiers(state).adminCapMod
+    };
   }
 
   analyze(
@@ -516,8 +538,14 @@ class PoliticsModule {
     const heir = basePolitics.heir !== undefined ? basePolitics.heir : (fallbackLead?.heir ?? null);
     const cabinet = basePolitics.cabinet ?? fallbackLead!.cabinet!;
     const leadEffects = computeLeadershipEffects(ruler, cabinet, successionLaw, successionCrisis);
+    const lawMods = computeLawModifiers(state);
 
-    const admin = this.computeAdminMetrics(state, constitution, leadEffects.adminCapMod, leadEffects.remotenessMod);
+    const admin = this.computeAdminMetrics(
+      state,
+      constitution,
+      leadEffects.adminCapMod + lawMods.adminCapMod,
+      leadEffects.remotenessMod
+    );
     const regime = synthesizeRegime(constitution);
     const religiousUnity = getReligiousUnity(stateId);
     const acc = Accounts.ofState(stateId);
@@ -552,9 +580,9 @@ class PoliticsModule {
       peasantry: 10 + peasantShare * 0.62
     };
 
-    let _taxEfficiency = 1 + leadEffects.taxMod;
-    let courtCostMultiplier = 1;
-    let corruptionModifier = admin.corruptionPenalty + leadEffects.corruptionMod;
+    let _taxEfficiency = 1 + leadEffects.taxMod + lawMods.taxEfficiencyMod;
+    let courtCostMultiplier = 1 + lawMods.courtCostMod;
+    let corruptionModifier = admin.corruptionPenalty + leadEffects.corruptionMod + lawMods.corruptionMod;
 
     for (const pillar of CONSTITUTION_PILLARS) {
       const opt = getPillarOption(pillar.key, constitution[pillar.key]);
@@ -567,7 +595,9 @@ class PoliticsModule {
       }
     }
 
-    for (const eid of ESTATE_IDS) rawClout[eid] += leadEffects.estateCloutBonus[eid] || 0;
+    for (const eid of ESTATE_IDS) {
+      rawClout[eid] += (leadEffects.estateCloutBonus[eid] || 0) + (lawMods.estateCloutBonus[eid] || 0);
+    }
 
     let privilegeLegitimacyBonus = 0;
     const privSet = new Set(privileges);
@@ -677,6 +707,13 @@ class PoliticsModule {
       const leadApp = leadEffects.estateApprovalBonus[id] || 0;
       if (leadApp !== 0) addDriver(leadApp, t("Leadership & Cabinet"));
 
+      const lawApp = lawMods.estateApprovalMod[id] || 0;
+      if (lawApp !== 0) addDriver(lawApp, t("Law code alignment"));
+      const lawClout = lawMods.estateCloutBonus[id] || 0;
+      if (Math.abs(lawClout) >= 3) {
+        tagged.push({ text: `${lawClout > 0 ? "+" : ""}${lawClout}% ${t("Statutory clout")}`, score: lawClout });
+      }
+
       if (id === "clergy" && policyDef.clergyApprovalMod) {
         addDriver(policyDef.clergyApprovalMod, policyDef.label());
       } else if (id === "nobility" && policyDef.nobilityApprovalMod) {
@@ -738,7 +775,8 @@ class PoliticsModule {
           regimePillar +
           factionSupport +
           privilegeLegitimacyBonus +
-          leadEffects.legitimacyBonus -
+          leadEffects.legitimacyBonus +
+          lawMods.legitimacyMod -
           crisisPenalty -
           reformPenalty,
         0,
@@ -815,6 +853,7 @@ class PoliticsModule {
         factionSupport,
         privilegeBonus: privilegeLegitimacyBonus,
         leadershipBonus: leadEffects.legitimacyBonus,
+        lawBonus: lawMods.legitimacyMod,
         crisisPenalty,
         reformPenalty: rn(reformPenalty, 1)
       },
@@ -825,6 +864,7 @@ class PoliticsModule {
       taxEfficiency: rn(minmax(effectiveTaxEfficiency, 0.6, 1.3), 3),
       courtCostMultiplier: rn(minmax(courtCostMultiplier, 0.65, 1.35), 3),
       corruptionModifier: rn(corruptionModifier, 1),
+      lawCorruptionMod: rn(lawMods.corruptionMod, 1),
       avgApproval: Math.round(weightedApproval),
       ruler,
       heir,
@@ -1073,8 +1113,13 @@ class PoliticsModule {
       culturalPolicy: prevPol?.culturalPolicy ?? pickDefaultCulturalPolicy(cleanDraft),
       autonomousProvinces: prevPol?.autonomousProvinces ?? [],
       provinceSeparatism: prevPol?.provinceSeparatism ?? {},
-      activeCrisis: prevPol?.activeCrisis ?? null
+      activeCrisis: prevPol?.activeCrisis ?? null,
+      laws: prevPol?.laws,
+      activeBill: prevPol?.activeBill ?? null,
+      lawDemands: prevPol?.lawDemands,
+      lawPushCount: prevPol?.lawPushCount
     };
+    Laws.backfillState(state);
     state.form = synthesizeRegime(cleanDraft).stateForm;
 
     this.clearCache();
@@ -1143,6 +1188,9 @@ class PoliticsModule {
     if (!stateId || !state || state.removed || !CULTURAL_POLICY_CATALOG[policy]) return null;
     if (!state.politics?.constitution) state.politics = this.generateForState(state);
     state.politics.culturalPolicy = policy;
+    if (state.politics.laws) {
+      state.politics.laws.citizenship = culturalPolicyToCitizenship(policy);
+    }
     this.clearCache();
     Pack.markChanged();
     return this.analyze(stateId);
@@ -1229,9 +1277,12 @@ class PoliticsModule {
       }
     );
 
-    if (unrestRes.events.length && pack.states?.[0]?.politics) {
+    const lawEvents = Laws.advanceCycle(months, nextCycle, rng, sId => this.analyze(sId)?.estates);
+    const mergedEvents = [...unrestRes.events, ...lawEvents];
+
+    if (mergedEvents.length && pack.states?.[0]?.politics) {
       pack.states[0].politics.politicalLog ??= [];
-      pack.states[0].politics.politicalLog.unshift(...unrestRes.events);
+      pack.states[0].politics.politicalLog.unshift(...mergedEvents);
       if (pack.states[0].politics.politicalLog.length > 40) {
         pack.states[0].politics.politicalLog = pack.states[0].politics.politicalLog.slice(0, 40);
       }
@@ -1269,7 +1320,7 @@ class PoliticsModule {
     }
 
     return {
-      events: [...leadEvents, ...unrestRes.events],
+      events: [...leadEvents, ...mergedEvents],
       crises: unrestRes.crises,
       secessions: unrestRes.secessions
     };
@@ -1367,3 +1418,11 @@ class PoliticsModule {
 }
 
 export const Politics = new PoliticsModule();
+
+Laws.registerHooks(
+  sId => Politics.analyze(sId)?.estates,
+  () => {
+    Politics.clearCache();
+  },
+  sId => Politics.analyze(sId)?.parliament
+);

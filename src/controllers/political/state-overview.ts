@@ -9,6 +9,7 @@ import {
 } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
 import { EXPENSE_LABELS, PROSPERITY_LEVEL_LABELS } from "@/data/id-labels";
+import { getLawOption } from "@/data/laws";
 import { Accounts, type ProvinceGoodProduction, type StateAccounts, type StateTrade } from "@/model/economy/accounts";
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { Corruption } from "@/model/economy/corruption";
@@ -28,6 +29,8 @@ import { Pack } from "@/model/graph/pack-generator";
 import { Icons } from "@/model/icons";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Diplomacy } from "@/model/political/diplomacy";
+import { getEducationIndustryDiscount, getLawDoctrineSynergy } from "@/model/political/law-modifiers";
+import { Laws } from "@/model/political/laws";
 import { Military, type Regiment } from "@/model/political/military-generator";
 import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
@@ -61,6 +64,7 @@ import type {
   TreatyKind
 } from "@/types/diplomacy";
 import type { Market, SocialStratumId, StrataSummary } from "@/types/economy";
+import type { LawCategoryId } from "@/types/laws";
 import type {
   CabinetRoleId,
   Constitution,
@@ -82,6 +86,7 @@ import { ensureEl, findEl } from "@/utils/node-utils";
 import { rn, si } from "@/utils/number-utils";
 import { escapeHtml } from "@/utils/string-utils";
 import { renderDiplomacyTabContent } from "./state-diplomacy-tab";
+import { renderLawsTab } from "./state-laws-tab";
 import {
   collectProvinceGoodSummary,
   exportRegionsCsv,
@@ -101,6 +106,7 @@ export type StateOverviewTab =
   | "demographics"
   | "economic"
   | "politics"
+  | "laws"
   | "regions"
   | "geographical"
   | "diplomacy"
@@ -114,6 +120,7 @@ const TABS: TabDef[] = [
   { id: "demographics", label: () => t("Demographics") },
   { id: "economic", label: () => t("Economic") },
   { id: "politics", label: () => t("Politics") },
+  { id: "laws", label: () => t("Laws") },
   { id: "regions", label: () => t("Regions") },
   { id: "geographical", label: () => t("Geographical") },
   { id: "diplomacy", label: () => t("Diplomacy") },
@@ -363,6 +370,7 @@ const searchQueries: Record<string, string> = {};
 const tableSort: Record<string, { col: number; dir: 1 | -1; type: "text" | "num" }> = {};
 let lastDossier: StateDossier | null = null;
 let politicsDraft: { constitution: Constitution; privileges: PrivilegeId[] } | null = null;
+let lawDraftSelections: Partial<Record<LawCategoryId, string>> = {};
 let diplomacyDraftTargetId = 0;
 let diplomacyDraftTreaty: TreatyKind = "non_aggression";
 let diplomacyDraftBlocKind: PowerBlocKind = "defensive_league";
@@ -443,6 +451,7 @@ function open(stateId: number, initialTab?: StateOverviewTab): void {
   if (stateChanged) {
     activeRelationFilter = "all";
     politicsDraft = null;
+    lawDraftSelections = {};
     diplomacyDraftTargetId = 0;
     for (const key of Object.keys(searchQueries)) delete searchQueries[key];
   }
@@ -630,8 +639,22 @@ function onChange(event: Event): void {
   if (target.hasAttribute("data-politics-cultural-policy")) {
     const policy = (target as HTMLSelectElement).value as CulturalPolicyId;
     Politics.setCulturalPolicy(lastDossier.stateId, policy);
+    lawDraftSelections = {};
     refreshEditors();
     tip(t("Updated cultural integration policy"), false, "success");
+    return;
+  }
+  const lawCategory = target.getAttribute("data-law-category") as LawCategoryId | null;
+  if (lawCategory) {
+    lawDraftSelections[lawCategory] = (target as HTMLSelectElement).value;
+    refresh();
+    return;
+  }
+  if (target.hasAttribute("data-allow-ai-law-reforms")) {
+    const enabled = (target as HTMLInputElement).checked;
+    Laws.setAllowAiLawReforms(enabled);
+    refresh();
+    tip(enabled ? t("Enabled AI law reforms") : t("Disabled AI law reforms"), false, "success");
     return;
   }
   if (target.hasAttribute("data-diplomacy-target")) {
@@ -1107,7 +1130,7 @@ function onClick(event: MouseEvent): void {
     const tier = Math.min(3, Math.max(0, prov.industrialTier || 0));
     if (tier >= 3) return;
     const state = lastDossier.state;
-    const cost = 80 * (tier + 1);
+    const cost = Math.round(80 * (tier + 1) * getEducationIndustryDiscount(state));
     if (EconomySimulation.getClock().cycle > 0) {
       if ((state.economy.treasuryReserve ?? 0) < cost) {
         tip(t("Insufficient treasury reserve ({{cost}} required)", { cost }), false, "warn");
@@ -1132,6 +1155,13 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "switchPoliticsTab") {
     activeTab = "politics";
+    refresh();
+    const bodyEl = findEl("stateOverviewBody");
+    if (bodyEl) bodyEl.scrollTop = 0;
+    return;
+  }
+  if (action === "switchLawsTab") {
+    activeTab = "laws";
     refresh();
     const bodyEl = findEl("stateOverviewBody");
     if (bodyEl) bodyEl.scrollTop = 0;
@@ -1166,6 +1196,85 @@ function onClick(event: MouseEvent): void {
           2500
         );
       }
+    }
+    return;
+  }
+  if (action === "proposeLaw") {
+    const category = actionEl.dataset.category as LawCategoryId | undefined;
+    const targetLawId = actionEl.dataset.lawId;
+    if (category && targetLawId) {
+      const mode = Politics.getEditMode();
+      const res = Laws.proposeLaw(stateId, category, targetLawId, mode);
+      if (res.ok) {
+        delete lawDraftSelections[category];
+        PoliticalLenses.redraw();
+        DiplomaticLenses.redraw();
+        refreshEditors();
+        const optLabel = getLawOption(category, targetLawId).label;
+        tip(
+          res.enacted
+            ? t("Enacted law: {{law}}", { law: optLabel })
+            : t("Proposed legislative bill: {{law}}", { law: optLabel }),
+          false,
+          "success",
+          2500
+        );
+      } else {
+        tip(res.reason || t("Could not propose law"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (action === "lawBillAction") {
+    const billAction = actionEl.dataset.billAction as "compromise" | "push" | "abandon" | undefined;
+    if (billAction) {
+      const res = Laws.billAction(stateId, billAction);
+      if (res.ok) {
+        PoliticalLenses.redraw();
+        DiplomaticLenses.redraw();
+        refreshEditors();
+        tip(
+          res.enacted
+            ? t("Bill enacted into law")
+            : billAction === "abandon"
+              ? t("Legislative bill withdrawn")
+              : t("Updated legislative bill"),
+          false,
+          "success",
+          2500
+        );
+      } else {
+        tip(res.reason || t("Could not update legislative bill"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (action === "suppressLawDemand") {
+    const category = actionEl.dataset.category as LawCategoryId | undefined;
+    if (category) {
+      const res = Laws.suppressDemand(stateId, category);
+      if (res.ok) {
+        refreshEditors();
+        tip(t("Dispatched constabulary to quell reform demand"), false, "success");
+      } else {
+        tip(res.reason || t("Could not suppress reform demand"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (action === "pressSubjectLaw" && id) {
+    const sel = findEl(dialogId)?.querySelector<HTMLSelectElement>(
+      `select[data-press-law-category][data-subject-id="${id}"]`
+    );
+    const category = (sel?.value as LawCategoryId | undefined) || "citizenship";
+    const res = Diplomacy.pressLawAlignment(stateId, id, category);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
+      refreshEditors();
+      tip(t("Pressed {{law}} onto subject realm", { law: res.lawLabel || category }), false, "success", 2500);
+    } else {
+      tip(res.reason || t("Could not press law alignment"), false, "warn");
     }
     return;
   }
@@ -2126,6 +2235,8 @@ function renderActiveTab(d: StateDossier): string {
         searchQueries.politics ?? "",
         renderExportButtons()
       );
+    case "laws":
+      return renderLawsTab(d, lawDraftSelections, Politics.getEditMode(), renderExportButtons());
     case "regions":
       return renderRegionsTab(d);
     case "geographical":
@@ -2453,6 +2564,10 @@ function renderEconomicTab(d: StateDossier): string {
   const doctrineEffects = doctrineInfo ? formatDoctrineEffects(doctrineInfo.id) : "";
   const unionInfo = TradeDiplomacy.getStateUnion(stateId);
   const unionMembersCount = unionInfo ? TradeDiplomacy.getUnionMembers(unionInfo.id).length : 0;
+  const docLawSynergy = getLawDoctrineSynergy(
+    doctrineId && isEconomicDoctrine(doctrineId) ? doctrineId : undefined,
+    d.state.politics?.laws
+  );
   const stateChokepoints = Chokepoints.ofState(stateId, 10);
   const infraSummary = Infrastructure.getStateSummary(stateId);
   const dep = accounts ? TradeDependency.ofState(stateId) : null;
@@ -2637,7 +2752,7 @@ function renderEconomicTab(d: StateDossier): string {
               unionInfo
                 ? `<span class="so-badge accent" data-tip="${t("Common external tariff: {{rate}}% · {{members}} members", { rate: rn(unionInfo.externalTariff * 100, 1), members: unionMembersCount })}"><b>${t("Customs Union")}: ${escapeHtml(unionInfo.name)}</b></span>`
                 : ""
-            }${doctrineEffects ? `<span class="so-muted" style="font-style: normal; font-size: 0.86em">${escapeHtml(doctrineEffects)}</span>` : ""}</div>`
+            }${doctrineEffects ? `<span class="so-muted" style="font-style: normal; font-size: 0.86em">${escapeHtml(doctrineEffects)}</span>` : ""}${docLawSynergy.bonuses.map(b => `<span class="so-pol-delta pos">${escapeHtml(b)}</span>`).join("")}${docLawSynergy.warnings.map(w => `<span class="so-pol-delta neg">${escapeHtml(w)}</span>`).join("")}</div>`
           : ""
       }
       <div class="so-policy-grid">
@@ -2667,6 +2782,16 @@ function renderEconomicTab(d: StateDossier): string {
           ${
             subsidyShare > 0 || (budgetData.subsidies || 0) > 0
               ? `<div class="so-kv" data-tip="${escapeHtml(subsidySplit)}"><span>${t("Sector Subsidies")} (${subsidyShare}%)</span><b class="negative">${formatPrice(-(budgetData.subsidies || 0))}</b></div>`
+              : ""
+          }
+          ${
+            (economy?.welfareSpent || 0) > 0
+              ? `<div class="so-kv"><span>${t("Statutory Poor Relief")}</span><b class="negative">${formatPrice(-(economy?.welfareSpent || 0))}</b></div>`
+              : ""
+          }
+          ${
+            (economy?.lastMigrationNet || 0) !== 0
+              ? `<div class="so-kv"><span>${t("Net Cross-Border Migration")}</span><b class="${(economy?.lastMigrationNet || 0) > 0 ? "positive" : "negative"}">${(economy?.lastMigrationNet || 0) > 0 ? "+" : ""}${rn(economy?.lastMigrationNet || 0, 2)}%</b></div>`
               : ""
           }
           <div class="so-kv total"><span>${t("Day Balance")} (${budgetBalancePct}%)</span><b class="${tone(treasury)}">${formatPrice(treasury)}</b></div>
@@ -3096,7 +3221,7 @@ function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "bu
             .join(", ") || "—";
         const allNames = summary.items.map(i => i.name).join(" ");
         const tier = Math.min(3, Math.max(0, p.industrialTier || 0));
-        const expandCost = 80 * (tier + 1);
+        const expandCost = Math.round(80 * (tier + 1) * getEducationIndustryDiscount(d.state));
         return `<tr ${rowFilterAttrs("regions", `${p.name} ${allNames}`)}>
           <td data-sort-val="${escapeHtml(p.name)}"><span class="so-swatch" style="background: ${escapeHtml(p.color || "#ccc")}"></span><button type="button" class="so-link-btn" data-action="openProvinceEconomy" data-id="${p.i}">${escapeHtml(p.name)}</button></td>
           <td class="right" data-sort-val="${burgsCount}">${burgsCount}</td>

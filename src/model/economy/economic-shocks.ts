@@ -1,5 +1,6 @@
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { getPolicingShockMitigation, getWelfareLawEffects } from "@/model/political/law-modifiers";
 import type { EconomicShock, EconomicShockLogEntry, EconomicShockType } from "@/types/economy";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
@@ -368,12 +369,14 @@ class EconomicShocksModule {
     if (!shocks.length) return 1;
     const biomeId = pack.cells?.biome?.[cellId];
     const stateId = pack.cells?.state?.[cellId];
+    const state = stateId ? pack.states?.[stateId] : undefined;
+    const blightMit = getWelfareLawEffects(state).shockMitigation;
     let mult = 1;
     for (const s of shocks) {
       if (s.type !== "harvestBlight" && s.type !== "bumperHarvest") continue;
       if (s.biomeId !== undefined && s.biomeId !== biomeId) continue;
       if (s.stateId !== undefined && s.stateId !== stateId) continue;
-      mult *= s.type === "harvestBlight" ? 1 - 0.55 * s.severity : 1 + 0.5 * s.severity;
+      mult *= s.type === "harvestBlight" ? 1 - 0.55 * s.severity * (1 - blightMit) : 1 + 0.5 * s.severity;
     }
     return minmax(mult, 0.25, 2.0);
   }
@@ -463,13 +466,15 @@ class EconomicShocksModule {
     const shocks = this.getActive();
     if (!shocks.length) return 1;
     const marketId = pack.cells?.market?.[burg.cell];
+    const st = burg.state ? pack.states?.[burg.state] : undefined;
+    const strikeMit = Math.min(0.55, getWelfareLawEffects(st).shockMitigation + getPolicingShockMitigation(st));
     let mult = 1;
     for (const s of shocks) {
       if (s.type !== "plagueStrike") continue;
       if (s.burgId && s.burgId !== burg.i) continue;
       if (s.stateId && s.stateId !== (burg.state || 0)) continue;
       if (s.marketId && s.marketId !== marketId) continue;
-      mult *= 1 - 0.45 * s.severity;
+      mult *= 1 - 0.45 * s.severity * (1 - strikeMit);
     }
     return Math.max(0.35, mult);
   }

@@ -1,8 +1,10 @@
+import { getLawOption } from "@/data/laws";
 import { CULTURAL_POLICY_CATALOG, POLITICAL_CRISIS_CATALOG, pickRulerTitle } from "@/data/politics";
 import { Accounts } from "@/model/economy/accounts";
 import { Corruption } from "@/model/economy/corruption";
 import { Pack } from "@/model/graph/pack-generator";
 import { Emblems } from "@/model/political/emblems-generator";
+import { computeLawModifiers } from "@/model/political/law-modifiers";
 import { generateDynastyName, generatePersonName, pickDistinctTraits } from "@/model/political/leadership";
 import { type Province, Provinces } from "@/model/political/provinces-generator";
 import { type State, States } from "@/model/political/states-generator";
@@ -172,6 +174,19 @@ export function computeProvinceUnrestList(
   const sepMap = state.politics?.provinceSeparatism ?? {};
   const acc = Accounts.ofState(state.i);
   const crisisPenalty = state.politics?.activeCrisis ? 10 : 0;
+  const lawUnrest = computeLawModifiers(state).unrestMod;
+  const worldCycle = pack.states?.[0]?.economy?.simCycle ?? pack.states?.[0]?.worldDiplomacy?.cycle ?? 0;
+  const activeBillCat = state.politics?.activeBill?.category;
+  const effectiveDemands = (state.politics?.lawDemands ?? []).filter(
+    d => d.suppressedUntilCycle === undefined || d.suppressedUntilCycle <= worldCycle
+  );
+  let demandUnrest = 0;
+  let topDemandLabel = "";
+  for (const dm of effectiveDemands) {
+    const mult = activeBillCat === dm.category ? 0.5 : 1;
+    demandUnrest += Math.round(dm.unrestPenalty * mult);
+    if (!topDemandLabel) topDemandLabel = getLawOption(dm.category, dm.targetLawId).shortLabel;
+  }
 
   const list: ProvinceUnrestMetrics[] = provinces.map(prov => {
     const cMap = provCulturePop.get(prov.i);
@@ -256,6 +271,14 @@ export function computeProvinceUnrestList(
     if (autonomous) {
       unrest -= 16;
       drivers.push(t("Autonomous charter"));
+    }
+    if (lawUnrest !== 0) {
+      unrest += lawUnrest;
+      if (Math.abs(lawUnrest) >= 3) drivers.push(t("Law code"));
+    }
+    if (demandUnrest > 0) {
+      unrest += demandUnrest;
+      drivers.push(`${t("Reform demand")}: ${topDemandLabel}`);
     }
 
     const pBurg = prov.burg ? burgs[prov.burg] : undefined;

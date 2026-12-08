@@ -1,3 +1,5 @@
+import type { ActiveLegislativeBill, LawReformDemand, StateLawCode } from "@/types/laws";
+
 export type ExecutiveType =
   | "hereditary_monarch"
   | "elective_monarch"
@@ -149,7 +151,10 @@ export type PoliticalEventKind =
   | "coup"
   | "revolution"
   | "secession"
-  | "assimilation";
+  | "assimilation"
+  | "law_proposed"
+  | "law_enacted"
+  | "law_failed";
 
 export type PoliticalEventEntry = {
   cycle: number;
@@ -185,6 +190,11 @@ export type StatePolitics = {
   autonomousProvinces?: number[];
   provinceSeparatism?: Record<number, number>;
   activeCrisis?: ActivePoliticalCrisis | null;
+  laws?: StateLawCode;
+  activeBill?: ActiveLegislativeBill | null;
+  lawDemands?: LawReformDemand[];
+  lawPushCount?: number;
+  allowAiLawReforms?: boolean; // stored on state 0 root; defaults to true
   politicalLog?: PoliticalEventEntry[]; // stored on state 0 root
   worldHistory?: PoliticalWorldHistoryEntry[]; // stored on state 0 root
 };
@@ -196,6 +206,7 @@ export type AdminCapacityMetrics = {
   overextension: number; // 0 when ratio >= 1, capped positive overrun otherwise
   corruptionPenalty: number; // percentage points added to base corruption tendency
   remotenessMultiplier: number; // multiplier on province remoteness unrest in Stability
+  lawCapBonus: number;
 };
 
 export type EstateMetrics = {
@@ -236,6 +247,7 @@ export type LegitimacyBreakdown = {
   factionSupport: number;
   privilegeBonus: number;
   leadershipBonus: number;
+  lawBonus: number;
   crisisPenalty: number;
   reformPenalty: number;
 };
@@ -262,6 +274,7 @@ export type PoliticsSnapshot = {
   taxEfficiency: number;
   courtCostMultiplier: number;
   corruptionModifier: number;
+  lawCorruptionMod: number;
   avgApproval: number;
   ruler: Ruler;
   heir: Heir | null;
