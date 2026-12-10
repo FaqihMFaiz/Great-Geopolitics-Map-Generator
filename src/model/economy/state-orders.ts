@@ -1,7 +1,8 @@
 import { sum } from "d3";
 import { EXPENSES, type Expense, noExpenses } from "@/data/expenses";
 import type { Burg } from "@/model/political/burgs-generator";
-import { getPoliticalCourtCostMultiplier } from "@/model/political/political-modifiers";
+import { getTaxLawChannelMultipliers } from "@/model/political/law-modifiers";
+import { getPoliticalCourtCostMultiplier, getPoliticalTaxEfficiency } from "@/model/political/political-modifiers";
 import type { State } from "@/model/political/states-generator";
 import type { DemandCategory, Good, Market } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
@@ -29,7 +30,9 @@ export const PROVISION_NEED = { infrastructure: 0.05, court: 0.08 }; // spending
 type Buyer = { burg: Burg; share: number; corruption: number; spent: number };
 type StateRun = {
   stateId: number;
-  dawn: number; // money known at dawn: the poll tax its burgs owe, its market fees and its adjustments
+  burgPollTax: number; // settled at dawn from burgs
+  marketFees: number; // settled at dawn from market licenses
+  adjustments: number; // fixed daily adjustments
   ruralPollTax: number; // settled at the day's last orders
   transitTolls: number; // settled at the day's last orders
   buyers: Record<Expense, Buyer[]>;
@@ -70,10 +73,11 @@ class StateOrdersModule {
           const burg = province.burg && Markets.ofBurg(province.burg) ? province.burg : atCapital;
           return burg ? [{ burg, share: province.share, corruption: this.tendency(state, province), spent: 0 }] : [];
         });
-      const opening = (dawn[state.i] || 0) + (fees[state.i] || 0) + sum(state.economy.adjustments, line => line.value);
       this.runs.push({
         stateId: state.i,
-        dawn: opening,
+        burgPollTax: dawn[state.i] || 0,
+        marketFees: fees[state.i] || 0,
+        adjustments: sum(state.economy.adjustments, line => line.value),
         ruralPollTax: 0,
         transitTolls: 0,
         buyers: {
@@ -114,12 +118,18 @@ class StateOrdersModule {
     }
   }
 
-  /** What the state collected so far, including taxes other states' orders pay it, tolls, and seigniorage */
+  /** What the state collected so far, aligned with Taxes.collect() law channels and efficiency */
   private getCollected(run: StateRun): number {
-    const base = run.dawn + run.ruralPollTax + run.transitTolls + Trade.getTaxesSoFar(run.stateId);
-    const mintRate = pack.states?.[run.stateId]?.economy?.mintingRate || 0;
-    const seigniorage = base > 0 && mintRate > 0 ? base * mintRate * 0.6 : 0;
-    return base + seigniorage;
+    const state = pack.states?.[run.stateId];
+    const chan = getTaxLawChannelMultipliers(state);
+    const tradeChanMult = (chan.sales * 2 + chan.tariffs + chan.land) / 4;
+    const rawBase =
+      (run.burgPollTax + run.ruralPollTax) * chan.poll +
+      run.marketFees * chan.marketFees +
+      run.transitTolls +
+      Trade.getTaxesSoFar(run.stateId) * tradeChanMult;
+    const rawWithLevy = rawBase + (chan.incomeLevy > 0 ? rawBase * chan.incomeLevy * 1.4 : 0);
+    return rawWithLevy * getPoliticalTaxEfficiency(state) + run.adjustments;
   }
 
   /** Ends the run: each state keeps what it spent and collected, for readers before collection */

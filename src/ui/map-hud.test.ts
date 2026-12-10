@@ -1,24 +1,34 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { openOmnibar, openStyleEditor, openEconomicLedger, openPoliticalLedger, openDiplomacyLedger, resetZoomMock } =
-  vi.hoisted(() => ({
-    openOmnibar: vi.fn(),
-    openStyleEditor: vi.fn(),
-    openEconomicLedger: vi.fn(),
-    openPoliticalLedger: vi.fn(),
-    openDiplomacyLedger: vi.fn(),
-    resetZoomMock: vi.fn()
-  }));
+const {
+  openOmnibar,
+  openStyleEditor,
+  openEconomicLedger,
+  openPoliticalLedger,
+  openDiplomacyLedger,
+  openGovernanceLedger,
+  resetZoomMock
+} = vi.hoisted(() => ({
+  openOmnibar: vi.fn(),
+  openStyleEditor: vi.fn(),
+  openEconomicLedger: vi.fn(),
+  openPoliticalLedger: vi.fn(),
+  openDiplomacyLedger: vi.fn(),
+  openGovernanceLedger: vi.fn(),
+  resetZoomMock: vi.fn()
+}));
 
 const activeLayers = new Set<string>(["states", "borders"]);
 const activeLenses = new Set<string>();
 const activePolLenses = new Set<string>();
 const activeDipLenses = new Set<string>();
+const activeGovLenses = new Set<string>();
 const listeners = new Set<() => void>();
 const lensListeners = new Set<() => void>();
 const polLensListeners = new Set<() => void>();
 const dipLensListeners = new Set<() => void>();
+const govLensListeners = new Set<() => void>();
 
 vi.mock("@/controllers", () => ({
   Controllers: {
@@ -26,7 +36,8 @@ vi.mock("@/controllers", () => ({
     StyleEditor: { open: openStyleEditor },
     EconomicLedger: { open: openEconomicLedger },
     PoliticalLedger: { open: openPoliticalLedger },
-    DiplomacyLedger: { open: openDiplomacyLedger }
+    DiplomacyLedger: { open: openDiplomacyLedger },
+    GovernanceLedger: { open: openGovernanceLedger }
   }
 }));
 vi.mock("@/renderers/layers", () => ({
@@ -99,6 +110,23 @@ vi.mock("@/renderers/overlays/diplomatic-lenses", () => ({
     }
   }
 }));
+vi.mock("@/renderers/overlays/governance-lenses", () => ({
+  GovernanceLenses: {
+    isOn: (id: string) => activeGovLenses.has(id),
+    toggle: (id: string) => {
+      if (activeGovLenses.has(id)) activeGovLenses.delete(id);
+      else {
+        activeGovLenses.clear();
+        activeGovLenses.add(id);
+      }
+      for (const listener of govLensListeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      govLensListeners.add(listener);
+      return () => govLensListeners.delete(listener);
+    }
+  }
+}));
 vi.mock("@/ui/map/zoom", () => ({ resetZoom: resetZoomMock }));
 vi.mock("@/model/options/options-model", () => ({
   DEFAULT_THEME_COLOR: "#997787",
@@ -119,16 +147,19 @@ describe("Floating Map HUD", () => {
     openEconomicLedger.mockReset();
     openPoliticalLedger.mockReset();
     openDiplomacyLedger.mockReset();
+    openGovernanceLedger.mockReset();
     resetZoomMock.mockReset();
     activeLayers.clear();
     activeLayers.add("states");
     activeLenses.clear();
     activePolLenses.clear();
     activeDipLenses.clear();
+    activeGovLenses.clear();
     listeners.clear();
     lensListeners.clear();
     polLensListeners.clear();
     dipLensListeners.clear();
+    govLensListeners.clear();
     localStorage.clear();
 
     document.body.innerHTML = `<div id="optionsContainer"></div>`;
@@ -244,5 +275,28 @@ describe("Floating Map HUD", () => {
 
     document.getElementById("mapHudDiplomacyLedger")!.click();
     expect(openDiplomacyLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches to Gov domain, toggles governance lenses, and opens Governance Ledger", () => {
+    const govBtn = document.querySelector<HTMLElement>('[data-hud-domain="gov"]')!;
+    const govPanel = document.querySelector<HTMLElement>('[data-hud-domain-panel="gov"]')!;
+
+    govBtn.click();
+    expect(govBtn.classList.contains("active")).toBe(true);
+    expect(govPanel.hidden).toBe(false);
+    expect(localStorage.getItem("ggmg-hud-domain")).toBe("gov");
+
+    const autoBtn = document.querySelector<HTMLElement>('[data-hud-gov-lens="autonomy"]')!;
+    const legalBtn = document.querySelector<HTMLElement>('[data-hud-gov-lens="legal"]')!;
+
+    autoBtn.click();
+    expect(autoBtn.classList.contains("active")).toBe(true);
+
+    legalBtn.click();
+    expect(legalBtn.classList.contains("active")).toBe(true);
+    expect(autoBtn.classList.contains("active")).toBe(false);
+
+    document.getElementById("mapHudGovernanceLedger")!.click();
+    expect(openGovernanceLedger).toHaveBeenCalledTimes(1);
   });
 });

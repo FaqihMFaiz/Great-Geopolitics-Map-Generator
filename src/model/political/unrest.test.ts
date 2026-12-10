@@ -306,4 +306,22 @@ describe("Provincial Unrest, Cultural Policy & Secessions (v0.3.2)", () => {
     const resolved = Politics.resolveCrisis(1)!;
     expect(resolved.activeCrisis).toBeNull();
   });
+
+  it("evaluates Food stress per province when province accounts are available", () => {
+    vi.spyOn(Accounts, "ofProvince").mockImplementation(provId =>
+      provId === 1
+        ? ({ prosperity: 0.55, strata: { stapleAffordability: 0.88 } } as any)
+        : provId === 2
+          ? ({ prosperity: 0.35, strata: { stapleAffordability: 0.42 } } as any)
+          : null
+    );
+    Politics.clearCache();
+
+    const snap = Politics.analyze(1)!;
+    const prov1 = snap.provinceUnrest.find(p => p.provinceId === 1)!;
+    const prov2 = snap.provinceUnrest.find(p => p.provinceId === 2)!;
+
+    expect(prov1.drivers).not.toContain("Food stress");
+    expect(prov2.drivers).toContain("Food stress");
+  });
 });

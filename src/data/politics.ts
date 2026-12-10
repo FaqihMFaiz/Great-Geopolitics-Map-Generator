@@ -7,12 +7,16 @@ import type {
   EstateId,
   ExecutiveType,
   FranchiseType,
+  InstitutionId,
   JudiciaryType,
   LegislatureType,
+  MartialDecreeId,
+  MinisterTraitId,
   PartyId,
   PoliticalCrisisType,
   PrivilegeId,
   RegimeFamily,
+  ReligiousDecreeId,
   RulerTraitId,
   StateStructureType,
   SuccessionLawId
@@ -375,29 +379,51 @@ export const ESTATE_CATALOG: Record<
   }
 };
 
+export const MAX_PRIVILEGES_PER_ESTATE = 2;
+export const MAX_TOTAL_PRIVILEGES = 6;
+
 export const PRIVILEGE_IDS: readonly PrivilegeId[] = [
   "noble_tax_exemption",
+  "noble_officer_commissions",
+  "noble_manorial_courts",
+  "noble_primacy_of_peers",
   "merchant_monopoly",
+  "merchant_free_ports",
+  "merchant_state_banking",
+  "merchant_commercial_assembly",
   "clerical_tithe",
+  "clerical_sanctuary_courts",
+  "clerical_monastic_schools",
+  "clerical_inquisitorial_mandate",
   "officer_land_grants",
+  "military_veteran_pensions",
+  "military_garrison_autonomy",
+  "military_war_council",
   "guild_charters",
-  "free_commons"
+  "artisan_apprentice_monopoly",
+  "artisan_municipal_franchise",
+  "artisan_price_controls",
+  "free_commons",
+  "peasant_corvee_abolition",
+  "peasant_granary_rights",
+  "peasant_yeoman_militia"
 ];
 
-export const PRIVILEGE_CATALOG: Record<
-  PrivilegeId,
-  {
-    id: PrivilegeId;
-    estate: EstateId;
-    label: () => string;
-    description: () => string;
-    cloutBonus: number;
-    approvalBonus: number;
-    taxMod: number;
-    corruptionMod: number;
-    legitimacyMod: number;
-  }
-> = {
+export type PrivilegeDef = {
+  id: PrivilegeId;
+  estate: EstateId;
+  label: () => string;
+  description: () => string;
+  cloutBonus: number;
+  approvalBonus: number;
+  taxMod: number;
+  corruptionMod: number;
+  legitimacyMod: number;
+  adminCapMod?: number;
+  unrestMod?: number;
+};
+
+export const PRIVILEGE_CATALOG: Record<PrivilegeId, PrivilegeDef> = {
   noble_tax_exemption: {
     id: "noble_tax_exemption",
     estate: "nobility",
@@ -409,16 +435,84 @@ export const PRIVILEGE_CATALOG: Record<
     corruptionMod: 2,
     legitimacyMod: 3
   },
+  noble_officer_commissions: {
+    id: "noble_officer_commissions",
+    estate: "nobility",
+    label: () => t("Hereditary Officer Commissions"),
+    description: () => t("+7 Nobility clout & +8 approval; +2 Legitimacy, slight graft (+1%)"),
+    cloutBonus: 7,
+    approvalBonus: 8,
+    taxMod: -0.02,
+    corruptionMod: 1,
+    legitimacyMod: 2
+  },
+  noble_manorial_courts: {
+    id: "noble_manorial_courts",
+    estate: "nobility",
+    label: () => t("Manorial Lordly Courts"),
+    description: () => t("+8 Nobility clout & +9 approval; +4 Admin Cap via rural lords, -2% tax yield"),
+    cloutBonus: 8,
+    approvalBonus: 9,
+    taxMod: -0.02,
+    corruptionMod: 1.5,
+    legitimacyMod: 2,
+    adminCapMod: 4
+  },
+  noble_primacy_of_peers: {
+    id: "noble_primacy_of_peers",
+    estate: "nobility",
+    label: () => t("Primacy of the Peers"),
+    description: () => t("+11 Nobility clout, +10 approval & +4 Legitimacy; concentrates elite voice"),
+    cloutBonus: 11,
+    approvalBonus: 10,
+    taxMod: -0.03,
+    corruptionMod: 1.5,
+    legitimacyMod: 4
+  },
   merchant_monopoly: {
     id: "merchant_monopoly",
     estate: "merchants",
     label: () => t("Merchant Monopoly Charter"),
-    description: () => t("+10 Merchants clout & +12 approval; adds +2% corruption tendency"),
+    description: () => t("+10 Merchants clout & +12 approval; +2% tax yield, +2% corruption tendency"),
     cloutBonus: 10,
     approvalBonus: 12,
     taxMod: 0.02,
     corruptionMod: 2,
     legitimacyMod: 1
+  },
+  merchant_free_ports: {
+    id: "merchant_free_ports",
+    estate: "merchants",
+    label: () => t("Free Port Guilds"),
+    description: () => t("+8 Merchants clout & +9 approval; +4% trade tax efficiency"),
+    cloutBonus: 8,
+    approvalBonus: 9,
+    taxMod: 0.04,
+    corruptionMod: 0.5,
+    legitimacyMod: 1
+  },
+  merchant_state_banking: {
+    id: "merchant_state_banking",
+    estate: "merchants",
+    label: () => t("State Banking Concession"),
+    description: () => t("+9 Merchants clout & +8 approval; +4 Admin Cap & -1% corruption"),
+    cloutBonus: 9,
+    approvalBonus: 8,
+    taxMod: 0.03,
+    corruptionMod: -1,
+    legitimacyMod: 2,
+    adminCapMod: 4
+  },
+  merchant_commercial_assembly: {
+    id: "merchant_commercial_assembly",
+    estate: "merchants",
+    label: () => t("Commercial Board Voice"),
+    description: () => t("+7 Merchants clout & +10 approval; +3 Legitimacy in trade policy"),
+    cloutBonus: 7,
+    approvalBonus: 10,
+    taxMod: 0.01,
+    corruptionMod: 0.5,
+    legitimacyMod: 3
   },
   clerical_tithe: {
     id: "clerical_tithe",
@@ -431,6 +525,42 @@ export const PRIVILEGE_CATALOG: Record<
     corruptionMod: 0,
     legitimacyMod: 4
   },
+  clerical_sanctuary_courts: {
+    id: "clerical_sanctuary_courts",
+    estate: "clergy",
+    label: () => t("Ecclesiastical Sanctuary"),
+    description: () => t("+8 Clergy clout & +9 approval; -3 provincial unrest, -2% tax yield"),
+    cloutBonus: 8,
+    approvalBonus: 9,
+    taxMod: -0.02,
+    corruptionMod: 1,
+    legitimacyMod: 2,
+    unrestMod: -3
+  },
+  clerical_monastic_schools: {
+    id: "clerical_monastic_schools",
+    estate: "clergy",
+    label: () => t("Monastic Chancery Schools"),
+    description: () => t("+7 Clergy clout & +8 approval; +5 Admin Cap from literate scribes"),
+    cloutBonus: 7,
+    approvalBonus: 8,
+    taxMod: -0.01,
+    corruptionMod: -1,
+    legitimacyMod: 2,
+    adminCapMod: 5
+  },
+  clerical_inquisitorial_mandate: {
+    id: "clerical_inquisitorial_mandate",
+    estate: "clergy",
+    label: () => t("Inquisitorial Mandate"),
+    description: () => t("+10 Clergy clout & +10 approval; -4 unrest & +3 Legitimacy, slight graft"),
+    cloutBonus: 10,
+    approvalBonus: 10,
+    taxMod: -0.02,
+    corruptionMod: 1.5,
+    legitimacyMod: 3,
+    unrestMod: -4
+  },
   officer_land_grants: {
     id: "officer_land_grants",
     estate: "military",
@@ -441,6 +571,42 @@ export const PRIVILEGE_CATALOG: Record<
     taxMod: -0.04,
     corruptionMod: 1.5,
     legitimacyMod: 2
+  },
+  military_veteran_pensions: {
+    id: "military_veteran_pensions",
+    estate: "military",
+    label: () => t("Veteran Land & Pensions"),
+    description: () => t("+7 Military clout & +10 approval; -2 unrest, -2% tax yield"),
+    cloutBonus: 7,
+    approvalBonus: 10,
+    taxMod: -0.02,
+    corruptionMod: 0,
+    legitimacyMod: 2,
+    unrestMod: -2
+  },
+  military_garrison_autonomy: {
+    id: "military_garrison_autonomy",
+    estate: "military",
+    label: () => t("Autonomous Garrison Commands"),
+    description: () => t("+9 Military clout & +11 approval; -4 unrest, +2% military graft"),
+    cloutBonus: 9,
+    approvalBonus: 11,
+    taxMod: -0.02,
+    corruptionMod: 2,
+    legitimacyMod: 1,
+    unrestMod: -4
+  },
+  military_war_council: {
+    id: "military_war_council",
+    estate: "military",
+    label: () => t("Permanent War Council"),
+    description: () => t("+8 Military clout & +9 approval; +4 Admin Cap for logistics"),
+    cloutBonus: 8,
+    approvalBonus: 9,
+    taxMod: -0.01,
+    corruptionMod: 0.5,
+    legitimacyMod: 3,
+    adminCapMod: 4
   },
   guild_charters: {
     id: "guild_charters",
@@ -453,6 +619,42 @@ export const PRIVILEGE_CATALOG: Record<
     corruptionMod: 1,
     legitimacyMod: 2
   },
+  artisan_apprentice_monopoly: {
+    id: "artisan_apprentice_monopoly",
+    estate: "artisans",
+    label: () => t("Master & Apprentice Courts"),
+    description: () => t("+7 Artisans clout & +9 approval; +3% craft tax, -2 urban unrest"),
+    cloutBonus: 7,
+    approvalBonus: 9,
+    taxMod: 0.03,
+    corruptionMod: 0.5,
+    legitimacyMod: 1,
+    unrestMod: -2
+  },
+  artisan_municipal_franchise: {
+    id: "artisan_municipal_franchise",
+    estate: "artisans",
+    label: () => t("Municipal Burgher Franchise"),
+    description: () => t("+8 Artisans clout & +10 approval; +3 Admin Cap & +2 Legitimacy"),
+    cloutBonus: 8,
+    approvalBonus: 10,
+    taxMod: 0.01,
+    corruptionMod: -1,
+    legitimacyMod: 2,
+    adminCapMod: 3
+  },
+  artisan_price_controls: {
+    id: "artisan_price_controls",
+    estate: "artisans",
+    label: () => t("Just Price & Wage Ordinances"),
+    description: () => t("+6 Artisans clout & +11 approval; -3 unrest, -1% tax yield"),
+    cloutBonus: 6,
+    approvalBonus: 11,
+    taxMod: -0.01,
+    corruptionMod: 0,
+    legitimacyMod: 2,
+    unrestMod: -3
+  },
   free_commons: {
     id: "free_commons",
     estate: "peasantry",
@@ -463,8 +665,48 @@ export const PRIVILEGE_CATALOG: Record<
     taxMod: -0.03,
     corruptionMod: -1.5,
     legitimacyMod: 3
+  },
+  peasant_corvee_abolition: {
+    id: "peasant_corvee_abolition",
+    estate: "peasantry",
+    label: () => t("Corvée Labor Exemption"),
+    description: () => t("+8 Peasantry clout & +11 approval; -4 rural unrest, -2% tax yield"),
+    cloutBonus: 8,
+    approvalBonus: 11,
+    taxMod: -0.02,
+    corruptionMod: -1,
+    legitimacyMod: 2,
+    unrestMod: -4
+  },
+  peasant_granary_rights: {
+    id: "peasant_granary_rights",
+    estate: "peasantry",
+    label: () => t("Village Granary Covenants"),
+    description: () => t("+7 Peasantry clout & +10 approval; -5 unrest & +2 Legitimacy"),
+    cloutBonus: 7,
+    approvalBonus: 10,
+    taxMod: -0.02,
+    corruptionMod: -0.5,
+    legitimacyMod: 2,
+    unrestMod: -5
+  },
+  peasant_yeoman_militia: {
+    id: "peasant_yeoman_militia",
+    estate: "peasantry",
+    label: () => t("Yeoman Parish Charters"),
+    description: () => t("+8 Peasantry clout & +9 approval; +3 Admin Cap & +2 Legitimacy"),
+    cloutBonus: 8,
+    approvalBonus: 9,
+    taxMod: -0.01,
+    corruptionMod: -1,
+    legitimacyMod: 2,
+    adminCapMod: 3
   }
 };
+
+export function getEstatePrivileges(estateId: EstateId): PrivilegeDef[] {
+  return PRIVILEGE_IDS.map(id => PRIVILEGE_CATALOG[id]).filter(p => p.estate === estateId);
+}
 
 export const PARTY_IDS: readonly PartyId[] = [
   "conservatives",
@@ -1019,5 +1261,272 @@ export const POLITICAL_CRISIS_CATALOG: Record<
     type: "constitutional_revolution",
     label: () => t("Constitutional Revolution"),
     description: () => t("Broad civic uprising forces an elected Parliament and property franchise")
+  }
+};
+
+export const MINISTER_TRAIT_IDS: readonly MinisterTraitId[] = [
+  "reformer",
+  "embezzler",
+  "master_diplomat",
+  "hardliner",
+  "master_treasurer",
+  "spymaster",
+  "populist_orator",
+  "court_intriguer"
+];
+
+export type MinisterTraitDef = {
+  id: MinisterTraitId;
+  label: () => string;
+  description: () => string;
+  tone: "pos" | "neg" | "mixed";
+  taxMod: number;
+  corruptionMod: number;
+  adminCapMod: number;
+  legitimacyMod: number;
+  billSpeedBonus: number;
+  loyaltyDrift: number;
+  scandalRisk: number;
+};
+
+export const MINISTER_TRAIT_CATALOG: Record<MinisterTraitId, MinisterTraitDef> = {
+  reformer: {
+    id: "reformer",
+    label: () => t("Reformer"),
+    description: () => t("+4 Admin Cap & faster law reforms; +1 Legitimacy"),
+    tone: "pos",
+    taxMod: 0.01,
+    corruptionMod: -1,
+    adminCapMod: 4,
+    legitimacyMod: 1,
+    billSpeedBonus: 4,
+    loyaltyDrift: 0,
+    scandalRisk: 0.04
+  },
+  embezzler: {
+    id: "embezzler",
+    label: () => t("Embezzler"),
+    description: () => t("+4% Corruption, -3% Tax Eff., and elevated scandal risk"),
+    tone: "neg",
+    taxMod: -0.03,
+    corruptionMod: 4,
+    adminCapMod: -2,
+    legitimacyMod: -2,
+    billSpeedBonus: 0,
+    loyaltyDrift: -1.2,
+    scandalRisk: 0.24
+  },
+  master_diplomat: {
+    id: "master_diplomat",
+    label: () => t("Master Diplomat"),
+    description: () => t("+3 Legitimacy & steady cabinet harmony"),
+    tone: "pos",
+    taxMod: 0,
+    corruptionMod: 0,
+    adminCapMod: 2,
+    legitimacyMod: 3,
+    billSpeedBonus: 2,
+    loyaltyDrift: 1.5,
+    scandalRisk: 0.03
+  },
+  hardliner: {
+    id: "hardliner",
+    label: () => t("Hardliner"),
+    description: () => t("+3 Admin Cap; pushes conservative decrees, polarizes bills"),
+    tone: "mixed",
+    taxMod: 0.01,
+    corruptionMod: 0,
+    adminCapMod: 3,
+    legitimacyMod: 0,
+    billSpeedBonus: -2,
+    loyaltyDrift: 0.5,
+    scandalRisk: 0.08
+  },
+  master_treasurer: {
+    id: "master_treasurer",
+    label: () => t("Master Auditor"),
+    description: () => t("+4% Tax Efficiency & -2.5% Corruption"),
+    tone: "pos",
+    taxMod: 0.04,
+    corruptionMod: -2.5,
+    adminCapMod: 2,
+    legitimacyMod: 1,
+    billSpeedBonus: 1,
+    loyaltyDrift: 0.5,
+    scandalRisk: 0.02
+  },
+  spymaster: {
+    id: "spymaster",
+    label: () => t("Spymaster"),
+    description: () => t("+5 Admin Cap & curbs scandals, but +1% court graft"),
+    tone: "mixed",
+    taxMod: 0,
+    corruptionMod: 1,
+    adminCapMod: 5,
+    legitimacyMod: 0,
+    billSpeedBonus: 1,
+    loyaltyDrift: -0.5,
+    scandalRisk: 0.12
+  },
+  populist_orator: {
+    id: "populist_orator",
+    label: () => t("Populist Orator"),
+    description: () => t("+3 Legitimacy & +3% progressive bill speed"),
+    tone: "pos",
+    taxMod: 0,
+    corruptionMod: 0,
+    adminCapMod: 1,
+    legitimacyMod: 3,
+    billSpeedBonus: 3,
+    loyaltyDrift: 1,
+    scandalRisk: 0.06
+  },
+  court_intriguer: {
+    id: "court_intriguer",
+    label: () => t("Court Intriguer"),
+    description: () => t("-1.5/mo Loyalty drift & higher scandal risk"),
+    tone: "neg",
+    taxMod: -0.01,
+    corruptionMod: 2,
+    adminCapMod: 1,
+    legitimacyMod: -1,
+    billSpeedBonus: 1,
+    loyaltyDrift: -1.5,
+    scandalRisk: 0.2
+  }
+};
+
+export const INSTITUTION_IDS: readonly InstitutionId[] = [
+  "chancery",
+  "courts",
+  "intelligence",
+  "provincial_office",
+  "public_assembly"
+];
+
+export const MAX_INSTITUTION_TIER = 3;
+export const INSTITUTION_TIER_COSTS = [0, 220, 520, 960] as const;
+
+export type InstitutionDef = {
+  id: InstitutionId;
+  label: () => string;
+  shortLabel: () => string;
+  description: () => string;
+  effectPerTier: () => string;
+  courtCostAddPerTier: number;
+};
+
+export const INSTITUTION_CATALOG: Record<InstitutionId, InstitutionDef> = {
+  chancery: {
+    id: "chancery",
+    label: () => t("Central Chancery"),
+    shortLabel: () => t("Chancery"),
+    description: () => t("Professional clerk corps scaling administrative reach and bill drafting speed."),
+    effectPerTier: () => t("+6 Admin Cap · -5% Sprawl · +2.5% Bill Speed / tier"),
+    courtCostAddPerTier: 0.04
+  },
+  courts: {
+    id: "courts",
+    label: () => t("Independent Courts"),
+    shortLabel: () => t("Courts"),
+    description: () => t("Salaried magistrates auditing corruption, upholding rule of law, and calming provinces."),
+    effectPerTier: () => t("-2.5% Corruption · +2 Legitimacy · -2 Unrest / tier"),
+    courtCostAddPerTier: 0.03
+  },
+  intelligence: {
+    id: "intelligence",
+    label: () => t("Intelligence & Constabulary"),
+    shortLabel: () => t("Intelligence"),
+    description: () => t("Internal security network detecting cabinet scandals early and curbing separatism."),
+    effectPerTier: () => t("-15% Separatism · -28% Scandal Risk · -1.5 Unrest / tier"),
+    courtCostAddPerTier: 0.04
+  },
+  provincial_office: {
+    id: "provincial_office",
+    label: () => t("Provincial Bureaucracy"),
+    shortLabel: () => t("Provincial Office"),
+    description: () => t("Regional intendants extending direct crown taxation and trimming remote sprawl."),
+    effectPerTier: () => t("+2.5% Tax Eff. · -4 Autonomy Target · -6% Sprawl / tier"),
+    courtCostAddPerTier: 0.03
+  },
+  public_assembly: {
+    id: "public_assembly",
+    label: () => t("Public Assembly Halls"),
+    shortLabel: () => t("Public Assembly"),
+    description: () => t("Civic chambers mediating estate demands and smoothing constitutional reforms."),
+    effectPerTier: () => t("+2.5 Approval · +2 Legitimacy · +2% Bill Speed / tier"),
+    courtCostAddPerTier: 0.03
+  }
+};
+
+export const RELIGIOUS_DECREE_IDS: readonly ReligiousDecreeId[] = [
+  "none",
+  "inquisition",
+  "charitable_tithes",
+  "crusade_zeal",
+  "ecumenical_council"
+];
+
+export const RELIGIOUS_DECREE_CATALOG: Record<
+  ReligiousDecreeId,
+  { id: ReligiousDecreeId; label: () => string; description: () => string }
+> = {
+  none: {
+    id: "none",
+    label: () => t("No Active Decree"),
+    description: () => t("Standard temple liturgy without special extraordinary edicts.")
+  },
+  inquisition: {
+    id: "inquisition",
+    label: () => t("Holy Inquisition"),
+    description: () => t("-6 Unrest & +Fervor; dampens Merchant & Artisan approval, sharpens sectarian divide")
+  },
+  charitable_tithes: {
+    id: "charitable_tithes",
+    label: () => t("Alms & Temple Granaries"),
+    description: () => t("-4 Unrest & +6 Peasantry approval; costs 3% tax efficiency")
+  },
+  crusade_zeal: {
+    id: "crusade_zeal",
+    label: () => t("Sacred Militancy"),
+    description: () => t("+4 Legitimacy & +6 Clergy/Military approval; +4 Unrest & stronger foreign zeal")
+  },
+  ecumenical_council: {
+    id: "ecumenical_council",
+    label: () => t("Ecumenical Synod"),
+    description: () => t("+5 Legitimacy, -3 Unrest & +4 Clergy/Merchants approval")
+  }
+};
+
+export const MARTIAL_DECREE_IDS: readonly MartialDecreeId[] = [
+  "none",
+  "curfew",
+  "conscription_drive",
+  "junta_requisition"
+];
+
+export const MARTIAL_DECREE_CATALOG: Record<
+  MartialDecreeId,
+  { id: MartialDecreeId; label: () => string; description: () => string }
+> = {
+  none: {
+    id: "none",
+    label: () => t("Garrison Routine"),
+    description: () => t("Peacetime military command without emergency martial decrees.")
+  },
+  curfew: {
+    id: "curfew",
+    label: () => t("Provincial Curfew"),
+    description: () => t("-7 Unrest & curbs separatism; -3% Tax Eff. & -5 Artisans approval")
+  },
+  conscription_drive: {
+    id: "conscription_drive",
+    label: () => t("Emergency Conscription"),
+    description: () => t("+6 Officer Corps approval & +3 Legitimacy; +4 Unrest")
+  },
+  junta_requisition: {
+    id: "junta_requisition",
+    label: () => t("War Requisitions"),
+    description: () => t("+6% Tax Efficiency; +5 Unrest & -6 Merchants/Peasantry approval")
   }
 };

@@ -7,7 +7,10 @@ import {
   synthesizeRegime
 } from "@/data/politics";
 import { Autonomy } from "@/model/political/autonomy";
+import { computeInstitutionModifiers } from "@/model/political/institutions";
 import { computeLawModifiers, getLawDoctrineSynergy } from "@/model/political/law-modifiers";
+import { computeRegimeMechanicsEffects } from "@/model/political/regime-mechanics";
+import { Regions } from "@/model/political/regions";
 import type { State } from "@/model/political/states-generator";
 import type { Constitution, PrivilegeId } from "@/types/politics";
 import { minmax, rn } from "@/utils/number-utils";
@@ -31,8 +34,21 @@ export function computePoliticalTaxEfficiency(
   if (autoSummary.totalProvinces > 0 && autoSummary.taxRetentionMult < 1) {
     eff -= (1 - autoSummary.taxRetentionMult) * 0.45;
   }
+  const regionCount = state.politics?.macroRegions?.length ?? 0;
+  if (regionCount > 0 && typeof pack !== "undefined") {
+    let sumTaxMod = 0;
+    let provsCounted = 0;
+    for (const p of pack.provinces ?? []) {
+      if (!p?.i || p.removed || p.state !== state.i) continue;
+      sumTaxMod += Regions.getProvinceModifiers(p, state).taxMod;
+      provsCounted++;
+    }
+    if (provsCounted > 0) eff += sumTaxMod / provsCounted;
+  }
   eff += computeLawModifiers(state).taxEfficiencyMod;
   eff += getLawDoctrineSynergy(state.economy?.doctrine, state.politics?.laws).efficiencyMod;
+  eff += computeInstitutionModifiers(state).taxMod;
+  eff += computeRegimeMechanicsEffects(state, constitution).taxMod;
   eff -= (state.politics?.activeCrisis?.outputPenalty || 0) * 0.5;
   return rn(minmax(eff, 0.6, 1.3), 3);
 }
@@ -55,7 +71,11 @@ export function getPoliticalTaxEfficiency(state: State | undefined): number {
 
 export function getPoliticalCourtCostMultiplier(state: State | undefined): number {
   if (!state?.i || state.removed || !state.politics?.constitution) return 1;
-  let mult = 1 + computeLawModifiers(state).courtCostMod;
+  let mult =
+    1 +
+    computeLawModifiers(state).courtCostMod +
+    computeInstitutionModifiers(state).courtCostAdd +
+    computeRegimeMechanicsEffects(state).courtCostMod;
   for (const pillar of CONSTITUTION_PILLARS) {
     mult += getPillarOption(pillar.key, state.politics.constitution[pillar.key]).courtCostMod;
   }

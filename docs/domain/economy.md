@@ -120,7 +120,8 @@ Each market expects to sell a day's demand of each good, its **depth** (`initial
 1. **Rural supply** (`collectRuralProduction`). Every cell delivers to its market: population × biome output × multipliers × `RURAL_OUTPUT_FACTOR`, plus its deposit (`Output.getDeposit`: population up to `DEPOSIT_MAX_POPULATION` × `DEPOSIT_RICHNESS` × the map's cells ÷ `DEPOSIT_MAP_CELLS` × multipliers). A water cell counts its land neighbours' population.
 2. **Opening prices and depth**, as above.
 3. **Routes.** One route search from every market center prices carriage for the run.
-4. **Burg turns.** Burgs go by √population × development, the most first (`getTurnOrder`). Round after round, each burg:
+4. **Wholesale food redistribution** (`Trade.redistributeFoodSurpluses`). Surplus markets holding above-depth food stocks ship staples to higher-priced deficit markets (subject to bulk transport efficiency, tariffs, and embargoes) before urban turns start.
+5. **Burg turns.** Burgs go by √population × development, the most first (`getTurnOrder`). Round after round, each burg:
    - puts up to `WORKERS_PER_TURN` workers to work, out of `WORKFORCE_SHARE` of its population, selling each finished good at once, so the next worker sees the moved price;
    - sells what is left where it fetches most at its door (`getOutlet`, `Trade.sell`), keeping the inputs of a chain under way. What no market wants by the day's end stays unsold;
    - buys the share of its needs matching the work done so far (`fillDemand`);
@@ -144,11 +145,11 @@ Inputs are bought without a budget: a treasury can dip below zero mid-run and re
 
 ### Where a burg buys
 
-1. Its **own market**, while it stocks at least `MIN_LOCAL_STOCK`, even if another would be cheaper.
+1. Its **own market**, while it stocks at least `MIN_LOCAL_STOCK` — except food staples above `1.25×` base value, which check cheaper stocked sources if delivered cost beats local price by `> 8%`.
 2. Otherwise the market that delivers cheapest to its door (`quoteSource`), counting price, margin, sales tax, tariff and carriage. Quotes are cached per good for the burg's turn and dropped when it trades the good.
 3. With no other market stocking it, what its own market has left.
 
-A burg's own output in its own market is taken back for its people when that is cheaper than buying (`Trade.keep`): the sale and its tax shrink and a **kept** deal records the units at price 0. Markets never trade with each other.
+A burg's own output in its own market is taken back for its people when that is cheaper than buying (`Trade.keep`): the sale and its tax shrink and a **kept** deal records the units at price 0. Rural buyers (`spendRural`) also import food from reachable neighbor markets when local food stock runs out.
 
 ## Carriage and routes
 
@@ -210,7 +211,7 @@ purchase: price = market price × (1 + margin rate) + tax + tariff + carriage
 
 **State orders** (`StateOrders`) spend the budget during the run, so state demand pulls production. Court and military buy at the capital, administration and infrastructure at each province's capital, or at the state's where the province's has no market. After each round, each buyer spends its share of what the state has collected so far (`Trade.getTaxesSoFar`), less what officials pocket, once it has gathered `MIN_ORDER`. It buys like a burg, spreading money over goods as rural people do, and the deal is the state's (kind `order`): it pays margin and carriage, but no tax to itself. The day's last orders spend the rest of each expense. What each expense spent is kept in `state.economy.spent`.
 
-**Collection** (`Taxes.collect`) adds up each deal's tax and tariff (`Taxes.getTaxStates`), land tax (`Taxes.getLandTax`), export duties (`Taxes.getExportDuties`), third-party transit tolls (`Taxes.getTransitTolls`), the poll tax paid and the license fees, plus the adjustments (`state.economy.collected`). Officials pocket their share (`state.economy.pocketed`), `subsidySpent` pays sector subsidies, and the treasury is collected − pocketed − spent − subsidySpent.
+**Collection** (`Taxes.collect`) adds up each deal's tax and tariff (`Taxes.getTaxStates`), land tax (`Taxes.getLandTax`), export duties (`Taxes.getExportDuties`), third-party transit tolls (`Taxes.getTransitTolls`), the poll tax paid and the license fees (scaled by `getTaxLawChannelMultipliers` and `getPoliticalTaxEfficiency`), plus fixed adjustments (`state.economy.collected`), alongside single-counted minting **Seigniorage** (`state.economy.seigniorage`). Deductions include official `pocketed` corruption, `spent` state orders, `subsidySpent`, `welfareSpent`, `institutionSpent` (tiered institutional maintenance), and `armyPayroll` (regiment upkeep scaled by `military_service` law and `+40%` wartime mobilization). Reconciled `state.economy.treasury = collected + seigniorage − pocketed − spent − subsidySpent − welfareSpent − institutionSpent − armyPayroll`.
 
 ### Economic doctrines, fiscal policy & trade diplomacy
 
@@ -257,8 +258,8 @@ Living = needs met × (`NEEDS_SHARE` + `COMFORT_SHARE` × comfort score + `VARIE
 
 - **Weighted inequality**: combines analytical class Gini (`70%`) and spatial burg-wealth Gini (`30%`), plus `eliteToPeasantRatio` and `bankingLiquidity`.
 - **Actual rural fiscal drag**: deducts land rent and actual rural poll tax paid (`market.rural.pollTax` / `Taxes.getPollTax()`) from peasant cash income without artificial percentage caps.
-- **Market-door staple pricing (`getStateStapleCosts`)**: averages `DEMAND_TARGET_FACTORS.food` × cheapest available food cost across the state's markets at door prices (`price × (1 + marketMargin) × (1 + salesTax)`), preferring stocked food (`stock > 0.01`) so unstocked cheap goods cannot mask shortages.
-- **Staple affordability (`0–1`)**: scores rural peasants on cash wage + post-tax retained field subsistence (`baseCost × 1.5 × ruralRetention`) and urban artisans on cash wage alone (`100%` when food takes ≤ 25% of real wage, falling linearly to `0%` at ≥ 100%), blended with ≥ 25% urban weight when burgs exist.
+- **Market-door staple pricing (`getStapleCosts`)**: averages `DEMAND_TARGET_FACTORS.food` × cheapest available food cost across the province's (in `summarizeProvince`) or state's (in `summarizeState`) markets at door prices (`price × (1 + marketMargin) × (1 + salesTax)`), preferring stocked food (`stock > 0.01`) and tracking `stockedRatio`.
+- **Staple affordability (`0–1`)**: scores rural peasants on cash wage + retained field subsistence (scaled with stocked food coverage and partial price pass-through) and urban artisans on cash wage alone (`100%` when food takes ≤ 25% of real wage, falling linearly to `0%` at ≥ 100%), blended with ≥ 15% urban weight when burgs exist. Provincial unrest (`computeProvinceUnrestList`) evaluates `"Food stress"` per province from `Accounts.ofProvince(prov.i)?.strata?.stapleAffordability`.
 
 ## What state spending does
 
@@ -298,9 +299,10 @@ Rebel zones rise in a state and province by the square of their instability, as 
 
 ## Multi-cycle simulation, debt, inflation & world shocks
 
-- **Time-stepped execution** (`EconomySimulation`, [simulation.ts](../../src/model/economy/simulation.ts)): alongside instant single-day recalculation, optional cycles advance 1 month (`simulateMonth`, 1 step), 1 year (`simulateYear`, 4 quarterly steps), or 5 years (`simulateFiveYears`, 20 steps), accumulating `simCycle` and `simMonths` on neutral state `0`.
-- **Carryover & price momentum** (`trade.ts`): between cycles, markets retain damped unsold stock (`STOCK_CARRYOVER_DAMPING = 0.25`) and blend inflation-and-shock-adjusted prices via exponential moving average momentum (`PRICE_EMA_ALPHA = 0.55`). Carried stock enters `day.supply` without double-counting or re-crediting rural producers.
-- **Treasury reserves, debt, sticky creditors & restructuring**: surpluses accumulate into `treasuryReserve`, while deficits draw down reserves and borrow at annualized interest (`interestRate`, scaled by stability, corruption, debt/GDP, and `creditPenalty`) from domestic **Merchant Guilds** or sticky foreign **Banking Hubs** (earning `interestEarned`). Declaring war (`Enemy`) on a creditor repudiates debt service and breaks credit ties; crossing `300%` Debt/GDP triggers `fiscalCrisis` (`−0.20` stability, halved upkeep, forced austerity, and a `0.75×` emergency `StateOrders` spending cap), while prolonged distress (`≥ 420%` Debt/GDP or 3+ unpayable default cycles) triggers a **45% Debt Restructuring** haircut with a post-default credit spread penalty (`+8%` decaying over time).
+- **Time-stepped execution & coherent calendar units** (`EconomySimulation`, [simulation.ts](../../src/model/economy/simulation.ts)): alongside instant single-day recalculation, optional cycles advance 1 month (`simulateMonth`, `DAYS_PER_MONTH = 30`), 1 year (`simulateYear`, `ANNUAL_GDP_DAYS = 360`), or 5 years (`simulateFiveYears`), scaling daily treasury flows (`× 30 × monthsPerStep`) and annual GDP (`× 360`) into one consistent reserve/debt scale.
+- **Cash-backed markets, durability carryover & multi-commodity arbitrage** (`trade.ts`, `production-generator.ts`): each market tracks working-capital `liquidity`, bounds excess supply absorption (`GLUT_DEPTH_CAP = 2.2 × depth`) and liquidity outlay, softens price elasticity (`PRICE_CURVE = 1.4`, bounds `0.15×–3.5×`), splits stock carryover damping by durability (`0.35` perishables vs `0.70` durables/strategic goods), and redistributes surpluses across food, raw materials, and key manufactures (`redistributeCommoditySurpluses`).
+- **Burg working capital, smooth workforce scaling & wage-driven urbanization**: burgs retain `35%` of positive net daily cash surplus into persistent `burg.workingCapital` (up to `+45%` craft output bonus and downturn poll-tax buffer, with gentle war/inflation depreciation), workforce scales smoothly past `MAX_WORKERS = 600`, and `applyInternalUrbanization` shifts internal population between countryside and burgs from real artisan-vs-peasant wage gaps (`serfdom` vs `wage_factory_act`).
+- **Treasury reserves, debt, sticky creditors, restructuring & AI fiscal autopilot**: surpluses accumulate into `treasuryReserve`, while deficits draw down reserves and borrow at annualized interest (`interestRate`) from domestic **Merchant Guilds** or sticky foreign **Banking Hubs**. Proactive AI fiscal management (`adjustAiFiscalPolicy`, skipping locked states) trims subsidies/non-essential shares and raises taxes under high debt, prioritizes military spending in wartime, and eases taxes on sustained surpluses; crossing `300%` Debt/GDP triggers `fiscalCrisis` (`−0.20` stability, halved upkeep, forced austerity), while `≥ 420%` Debt/GDP or unpayable distress triggers **45% Debt Restructuring**.
 - **Minting & inflation**: `States.setMintingRate` (`0%..50%`, player-pinned via `manualMinting`) and organic AI emergency minting (`3%–25%`, plus `+10%` in crisis) cover deficits (available immediately in `StateOrders` alongside Land Tax and Transit Tolls) at the cost of domestic **Inflation** (further nudged by sustained high debt-to-GDP and shock scarcity), eroding real wages, prosperity, and export competitiveness.
 - **Demographics, development drift & history sparklines**: multi-month/year steps evolve urban and rural population gently from state prosperity, staple affordability, and shocks, while infrastructure-funded solvent states steadily advance cell `development` (unlocking dormant deposits dynamically). The last 24 cycles of `{ cycle, gdp, treasuryReserve, debt, tradeBalance, inflation, prosperity }` are stored in `state.economy.history`.
 - **Economic shocks** (`EconomicShocks`, [economic-shocks.ts](../../src/model/economy/economic-shocks.ts)): supports 6 timed shock types (`harvestBlight`, `bumperHarvest`, `mineralRush`, `maritimePiracy` suppressed by patrolling naval regiments, `tradeFair`, `plagueStrike`), manual triggers/clear controls, event logging for shocks/defaults/restructuring/repudiation, and automatic procedural rolling (`autoShocks` enabled by default).
@@ -355,12 +357,12 @@ The catalogue as it should be, the source the tuner (`scripts/economy-tuner/cata
 | Tin            | Raw  | 3          | 4.5   |      |           |              |          |        |
 | Silver         | Raw  | 2          | 7     |      |           |              |          |        |
 | Gold           | Raw  | 1          | 13    |      |           |              |          |        |
-| Grain          | Raw  | 65         | 1.5   | 0.4  |           |              |          |        |
+| Grain          | Raw  | 65         | 1.5   | 0.75 |           |              |          |        |
 | Cattle         | Raw  | 20         | 2     | 1    |           |              |          |        |
 | Fish           | Raw  | 10         | 1.5   | 0.75 |           |              |          |        |
 | Game           | Raw  | 20         | 2     | 1    |           |              |          |        |
 | Wine           | Raw  | 12         | 8     | 1    |           |              |          | 0.5    |
-| Olives         | Raw  | 12         | 1.5   | 0.4  |           |              |          |        |
+| Olives         | Raw  | 12         | 1.5   | 0.5  |           |              |          |        |
 | Honey          | Raw  | 10         | 2     | 0.6  |           |              |          |        |
 | Salt           | Raw  | 10         | 2     |      | 1         |              |          |        |
 | Dates          | Raw  | 5          | 2     | 1    |           |              |          |        |

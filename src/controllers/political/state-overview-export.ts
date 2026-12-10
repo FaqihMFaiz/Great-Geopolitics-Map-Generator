@@ -25,6 +25,7 @@ import {
   PRIVILEGE_CATALOG,
   RULER_TRAIT_CATALOG
 } from "@/data/politics";
+import { GOVERNOR_TRAIT_CATALOG, REGION_DIRECTIVE_CATALOG, STRUCTURE_CENTRALIZATION_MODS } from "@/data/regions";
 import { Accounts } from "@/model/economy/accounts";
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { SOCIAL_STRATA_IDS } from "@/model/economy/demand";
@@ -33,6 +34,7 @@ import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
 import { Prosperity } from "@/model/economy/prosperity";
+import { ANNUAL_GDP_DAYS } from "@/model/economy/simulation";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
@@ -41,6 +43,7 @@ import { computeLawModifiers, getLawDoctrineSynergy } from "@/model/political/la
 import { Laws } from "@/model/political/laws";
 import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
+import { Regions } from "@/model/political/regions";
 import { Stability } from "@/model/political/stability";
 import { formatUnitCasualtiesBreakdown, formatWarCasualties, getWarCasualtyTotals } from "@/model/political/warfare";
 import {
@@ -62,6 +65,7 @@ import {
   type PdfReportSparkline
 } from "@/services/io/pdf";
 import type { SocialStratumId } from "@/types/economy";
+import type { StateStructureType } from "@/types/politics";
 import { tip } from "@/ui/tooltips";
 import { t } from "@/utils/i18n";
 import { rn, si } from "@/utils/number-utils";
@@ -69,6 +73,7 @@ import type { ProvinceGoodSummary, RegionsSubtab, StateDossier, StateOverviewTab
 
 export const REGIONS_SUBTABS: { id: RegionsSubtab; label: () => string }[] = [
   { id: "general", label: () => t("General") },
+  { id: "macroRegions", label: () => t("Macro-Regions") },
   { id: "autonomy", label: () => t("Autonomy & Charters") },
   { id: "economy", label: () => t("Economics") },
   { id: "goods", label: () => t("Goods") },
@@ -1181,7 +1186,7 @@ function exportEconomicPdf(d: StateDossier): void {
   ) {
     const reserve = economy?.treasuryReserve || 0;
     const debt = economy?.debt || 0;
-    const annualGdp = Math.max(gdp * 12, 10);
+    const annualGdp = Math.max(gdp * ANNUAL_GDP_DAYS, 10);
     const lender =
       debt > 0
         ? economy?.lenderStateId
@@ -2568,6 +2573,52 @@ export function exportRegionsCsv(d: StateDossier, subtab: RegionsSubtab): void {
     return;
   }
 
+  if (subtab === "macroRegions") {
+    if (!d.state.politics) Politics.backfillDefaults();
+    Regions.backfillState(d.state);
+    const regions = d.state.politics?.macroRegions ?? [];
+    const headers = [
+      "Region Id",
+      "Macro-Region",
+      "Crown Region",
+      "Seat Province",
+      "Provinces",
+      "Governor",
+      "Title",
+      "Estate",
+      "Skill",
+      "Loyalty %",
+      "Trait",
+      "Directive",
+      "Sprawl Relief %",
+      "Tax Mod %",
+      "Unrest Mod"
+    ];
+    const rows = regions.map(r => {
+      const seat = pack.provinces?.[r.seatProvinceId];
+      const mods = Regions.getProvinceModifiers(seat, d.state);
+      return [
+        r.id,
+        r.name,
+        r.isCapitalRegion ? "Yes" : "No",
+        seat?.name || "",
+        r.provinceIds.map(pid => pack.provinces?.[pid]?.name || `#${pid}`).join("; "),
+        r.governor.name,
+        r.governor.title,
+        ESTATE_CATALOG[r.governor.estate]?.shortLabel() || r.governor.estate,
+        r.governor.skill,
+        r.governor.loyalty,
+        GOVERNOR_TRAIT_CATALOG[r.governor.trait]?.label() || r.governor.trait,
+        REGION_DIRECTIVE_CATALOG[r.directive]?.label() || r.directive,
+        rn(mods.sprawlDiscount * 100, 1),
+        rn(mods.taxMod * 100, 1),
+        mods.unrestMod
+      ];
+    });
+    Csv.download(`Provinces ${stateName} Macro-Regions`, headers, rows);
+    return;
+  }
+
   const areaUnit = getAreaUnit();
   const headers = [
     "Id",
@@ -2962,6 +3013,67 @@ export function exportRegionsPdf(d: StateDossier, mode: RegionsSubtab): void {
       `${mods.unrestMod >= 0 ? "+" : ""}${mods.unrestMod}`,
       `${rn(mods.defenseMod * 100)}%`
     ]);
+  } else if (mode === "macroRegions") {
+    if (!d.state.politics) Politics.backfillDefaults();
+    Regions.backfillState(d.state);
+    const regions = d.state.politics?.macroRegions ?? [];
+    const summary = Regions.getStateSummary(d.state);
+    const structure = (d.state.politics?.constitution?.structure ?? "unitary") as StateStructureType;
+
+    blocks.push({
+      type: "narrative",
+      title: t("Macro-Regions & Governors Summary"),
+      text: t(
+        "{{- state}} governs {{count}} contiguous Macro-Region(s) under {{structure}}, averaging {{loyalty}}% governor loyalty and {{sprawl}}% provincial sprawl relief.",
+        {
+          state: fullName,
+          count: summary.regionCount,
+          structure: STRUCTURE_CENTRALIZATION_MODS[structure]?.label() || structure,
+          loyalty: summary.avgLoyalty,
+          sprawl: rn(summary.sprawlSaved * 100, 1)
+        }
+      )
+    });
+    blocks.push({
+      type: "kpis",
+      items: [
+        { label: t("Macro-Regions"), value: String(summary.regionCount), tone: "accent" },
+        {
+          label: t("Avg Loyalty"),
+          value: `${summary.avgLoyalty}%`,
+          tone: summary.disloyalCount > 0 ? "negative" : "positive"
+        },
+        { label: t("Sprawl Relief"), value: `${rn(summary.sprawlSaved * 100, 1)}%`, tone: "positive" },
+        {
+          label: t("Disloyal"),
+          value: String(summary.disloyalCount),
+          tone: summary.disloyalCount > 0 ? "negative" : "neutral"
+        }
+      ]
+    });
+
+    columns = [
+      { label: t("Macro-Region"), weight: 1.8 },
+      { label: t("Governor"), weight: 1.8 },
+      { label: t("Loyalty"), weight: 0.8, align: "right" },
+      { label: t("Directive"), weight: 1.4 },
+      { label: t("Provinces"), weight: 2.2 },
+      { label: t("Tax"), weight: 0.7, align: "right" },
+      { label: t("Unrest"), weight: 0.7, align: "right" }
+    ];
+    rows = regions.map(r => {
+      const seat = pack.provinces?.[r.seatProvinceId];
+      const mods = Regions.getProvinceModifiers(seat, d.state);
+      return [
+        `${r.name}${r.isCapitalRegion ? ` (${t("Crown")})` : ""}`,
+        `${r.governor.title} ${r.governor.name} (Lv.${r.governor.skill})`,
+        `${r.governor.loyalty}%`,
+        REGION_DIRECTIVE_CATALOG[r.directive]?.shortLabel() || r.directive,
+        r.provinceIds.map(pid => pack.provinces?.[pid]?.name || `#${pid}`).join(", "),
+        `${mods.taxMod >= 0 ? "+" : ""}${rn(mods.taxMod * 100)}%`,
+        `${mods.unrestMod >= 0 ? "+" : ""}${mods.unrestMod}`
+      ];
+    });
   } else {
     const provMetrics = d.provinces.map(p => ({
       p,

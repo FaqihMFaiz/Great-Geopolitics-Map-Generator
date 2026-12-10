@@ -4,8 +4,11 @@ import {
   PROVINCE_CHARTER_CATALOG,
   PROVINCE_STATUS_CATALOG
 } from "@/data/autonomy";
+import { GOVERNOR_TRAIT_CATALOG, REGION_DIRECTIVE_CATALOG } from "@/data/regions";
 import { Pack } from "@/model/graph/pack-generator";
+import { computeInstitutionModifiers } from "@/model/political/institutions";
 import type { Province } from "@/model/political/provinces-generator";
+import { computeRegimeMechanicsEffects } from "@/model/political/regime-mechanics";
 import type { State } from "@/model/political/states-generator";
 import type {
   ProvinceAutonomyModifiers,
@@ -109,6 +112,19 @@ class AutonomyModule {
     for (const cid of getValidCharters(prov)) {
       target += PROVINCE_CHARTER_CATALOG[cid].autonomyTargetShift;
     }
+
+    const region = owner?.politics?.macroRegions?.find(r => r.provinceIds.includes(prov?.i ?? 0));
+    if (region) {
+      const dir = REGION_DIRECTIVE_CATALOG[region.directive];
+      const trait = GOVERNOR_TRAIT_CATALOG[region.governor.trait];
+      if (dir) target += dir.autonomyTargetShift;
+      if (trait) target += trait.autonomyTargetShift;
+      if ((region.governor.loyalty ?? 60) < 35) target += 14;
+    }
+
+    target += computeInstitutionModifiers(owner).autonomyTargetShift;
+    target += computeRegimeMechanicsEffects(owner).autonomyTargetShift;
+
     return Math.round(minmax(target, floor, cap));
   }
 

@@ -506,4 +506,200 @@ describe("Diplomacy model (v0.4.0)", () => {
     expect(Diplomacy.evaluateTreatyProposal(2, 3, "offensive_alliance").blockedReason).toContain("Loyal subjects");
     expect(Diplomacy.joinPowerBloc(2, Diplomacy.getStateBloc(3)!.id).ok).toBe(false);
   });
+
+  it("groups connected Enemy components in backfillDefaults into one multi-side war instead of M*N pairwise wars", () => {
+    pack.states[0].worldDiplomacy = undefined;
+    pack.states.push({
+      i: 4,
+      name: "Ironmere",
+      form: "Monarchy",
+      culture: 2,
+      rural: 40,
+      urban: 10,
+      cells: 10,
+      neighbors: [1, 2],
+      diplomacy: ["", "Enemy", "Enemy", "Ally", "x"],
+      military: [{ a: 7 }],
+      economy: { ...noFinance(), treasuryReserve: 150 }
+    } as any);
+    // Side A: [1, 2] vs Side B: [3, 4] -> 2x2 = 4 Enemy pairs, plus an attributed campaign
+    pack.states[1].diplomacy = ["", "x", "Ally", "Enemy", "Enemy"];
+    pack.states[2].diplomacy = ["", "Ally", "x", "Enemy", "Enemy"];
+    pack.states[3].diplomacy = ["", "Enemy", "Enemy", "x", "Ally"];
+    pack.states[1].campaigns = [{ name: "War of the Four Crowns", start: 95, attacker: 1, defender: 3 }];
+
+    Diplomacy.backfillDefaults();
+    const wars = Diplomacy.getActiveWars();
+    expect(wars).toHaveLength(1);
+    expect(wars[0].name).toBe("War of the Four Crowns");
+    expect(wars[0].attackerLeaderId).toBe(1);
+    expect(wars[0].defenderLeaderId).toBe(3);
+    expect(wars[0].attackers.toSorted((a, b) => a - b)).toEqual([1, 2]);
+    expect(wars[0].defenders.toSorted((a, b) => a - b)).toEqual([3, 4]);
+  });
+
+  it("bounds coalitions by discovery, regional reach, threat strength, and distance-decayed infamy", () => {
+    // 10 ruled states: 1 is high-infamy aggressor, 2 & 3 are neighbors, 4 is Unknown, 5..10 are distant weak minors
+    pack.states = [
+      pack.states[0],
+      {
+        ...pack.states[1],
+        neighbors: [2, 3],
+        pole: [100, 100],
+        military: [{ a: 12 }],
+        diplomacy: [
+          "",
+          "x",
+          "Rival",
+          "Rival",
+          "Unknown",
+          "Neutral",
+          "Neutral",
+          "Neutral",
+          "Neutral",
+          "Neutral",
+          "Neutral"
+        ]
+      },
+      {
+        ...pack.states[2],
+        neighbors: [1],
+        pole: [140, 100],
+        military: [{ a: 10 }],
+        diplomacy: ["", "Rival", "x", "Neutral"]
+      },
+      {
+        ...pack.states[3],
+        neighbors: [1],
+        pole: [140, 140],
+        military: [{ a: 10 }],
+        diplomacy: ["", "Rival", "Neutral", "x"]
+      },
+      {
+        i: 4,
+        name: "Fogland",
+        form: "Republic",
+        culture: 2,
+        rural: 10,
+        urban: 5,
+        cells: 5,
+        neighbors: [],
+        pole: [150, 120],
+        military: [{ a: 6 }],
+        diplomacy: ["", "Unknown"],
+        economy: { ...noFinance() }
+      },
+      {
+        i: 5,
+        name: "FarA",
+        form: "Republic",
+        culture: 2,
+        rural: 10,
+        urban: 2,
+        cells: 5,
+        neighbors: [],
+        pole: [900, 550],
+        military: [{ a: 3 }],
+        diplomacy: ["", "Neutral"],
+        economy: { ...noFinance() }
+      },
+      {
+        i: 6,
+        name: "FarB",
+        form: "Republic",
+        culture: 2,
+        rural: 10,
+        urban: 2,
+        cells: 5,
+        neighbors: [],
+        pole: [910, 560],
+        military: [{ a: 3 }],
+        diplomacy: ["", "Neutral"],
+        economy: { ...noFinance() }
+      },
+      {
+        i: 7,
+        name: "FarC",
+        form: "Republic",
+        culture: 2,
+        rural: 10,
+        urban: 2,
+        cells: 5,
+        neighbors: [],
+        pole: [920, 540],
+        military: [{ a: 3 }],
+        diplomacy: ["", "Neutral"],
+        economy: { ...noFinance() }
+      },
+      {
+        i: 8,
+        name: "FarD",
+        form: "Republic",
+        culture: 2,
+        rural: 10,
+        urban: 2,
+        cells: 5,
+        neighbors: [],
+        pole: [930, 530],
+        military: [{ a: 3 }],
+        diplomacy: ["", "Neutral"],
+        economy: { ...noFinance() }
+      }
+    ] as any;
+    Diplomacy.backfillDefaults();
+    pack.states[1].diplomacyMeta!.infamy = 70;
+
+    // Distance-scaled infamy: neighbor 2 feels strong infamy penalty, distant minor 5 feels mild penalty, Unknown 4 feels 0
+    const opNeib = Diplomacy.getBilateralOpinion(2, 1).drivers.find(d => d.key === "infamy")?.value ?? 0;
+    const opFar = Diplomacy.getBilateralOpinion(5, 1).drivers.find(d => d.key === "infamy")?.value ?? 0;
+    const opUnk = Diplomacy.getBilateralOpinion(4, 1).drivers.find(d => d.key === "infamy")?.value ?? 0;
+    expect(Math.abs(opNeib)).toBeGreaterThan(Math.abs(opFar));
+    expect(opUnk).toBe(0);
+
+    const res = Diplomacy.evaluateCoalitions();
+    expect(res.formed).toBe(1);
+    const coal = Diplomacy.getCoalitionsTargeting(1)[0];
+    expect(coal.memberIds.toSorted((a, b) => a - b)).toEqual([2, 3]);
+    expect(coal.memberIds).not.toContain(4);
+    expect(coal.memberIds).not.toContain(5);
+    expect(coal.memberIds).not.toContain(8);
+  });
+
+  it("applies selective call-to-arms and blocks suicidal or busy AI war declarations", () => {
+    // Give state 2 & 3 a Trade Confederation bloc; confederation members must NOT auto-join wars
+    pack.states.push({
+      i: 4,
+      name: "DistantConfed",
+      form: "Republic",
+      culture: 1,
+      rural: 20,
+      urban: 10,
+      cells: 8,
+      neighbors: [],
+      pole: [950, 550],
+      diplomacy: ["", "Neutral", "Friendly", "Friendly", "x"],
+      military: [{ a: 5 }],
+      economy: { ...noFinance() }
+    } as any);
+    Diplomacy.backfillDefaults();
+    Diplomacy.setEditMode("sandbox");
+    const confed = Diplomacy.createPowerBloc(3, "Hanseatic Pact", "trade_confederation", [4]);
+    expect(confed.ok).toBe(true);
+    pack.states[3].diplomacy![4] = "Friendly";
+    pack.states[4].diplomacy![3] = "Friendly";
+    Diplomacy.setEditMode("simulation");
+
+    // Trade confederation members do NOT auto-join defensive wars
+    const preview = Diplomacy.previewWarSides(1, 3, "conquest");
+    expect(preview.defenders).toEqual([3]);
+
+    // Weak rival AI (state 3: str 2) must NOT declare suicide war against strong state 1 (str 30)
+    pack.states[1].military = [{ a: 30 }] as any;
+    pack.states[1].diplomacyMeta!.warExhaustion = 40;
+    pack.states[3].military = [{ a: 2 }] as any;
+    pack.states[3].diplomacy![1] = "Rival";
+    Diplomacy.setAllowAiWars(true);
+    Diplomacy.advanceCycle(3, 1, () => 0.01);
+    expect(Diplomacy.getActiveWars()).toHaveLength(0);
+  });
 });

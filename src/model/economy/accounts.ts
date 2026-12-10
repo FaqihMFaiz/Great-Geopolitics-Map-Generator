@@ -329,7 +329,7 @@ class AccountsModule {
     if (!this.isStale("provinces", pack.provinces)) return;
     this.provinces.clear();
     this.provinceGoods.clear();
-    if (!pack.deals?.length || !pack.provinces?.length) return;
+    if (!pack.deals?.length || !pack.provinces?.length || !pack.cells?.market || !pack.markets?.length) return;
     const { cells, burgs, provinces } = pack;
     for (const province of provinces)
       if (province?.i && !province.removed) this.provinces.set(province.i, emptyProvince());
@@ -492,7 +492,8 @@ class AccountsModule {
           stateId,
           { ...accounts, burgWealth: [] },
           accounts.pocketed,
-          accounts.taxes.pollTax
+          accounts.taxes.pollTax,
+          provinceId
         );
       }
     }

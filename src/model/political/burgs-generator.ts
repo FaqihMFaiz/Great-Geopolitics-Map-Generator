@@ -68,6 +68,7 @@ export interface Burg {
   methods?: Record<number, string>; // active production method name per good id
   product?: number; // gross product from the last production run
   treasury?: number; // cash balance from the last economy run
+  workingCapital?: number; // persistent urban craft/trade working capital
   adjustments?: { name: string; value: number }[]; // income a day besides trade; negative for debts or upkeep. The user's, kept on regeneration
   pollTaxPaid?: number; // poll tax paid to its state in the last economy run
   label?: Label;

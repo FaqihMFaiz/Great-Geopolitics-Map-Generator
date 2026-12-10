@@ -1,5 +1,6 @@
 import type { ProvinceCharterId, ProvinceStatusId } from "@/types/autonomy";
 import type { ActiveLegislativeBill, LawReformDemand, StateLawCode } from "@/types/laws";
+import type { MacroRegion } from "@/types/regions";
 
 export type ExecutiveType =
   | "hereditary_monarch"
@@ -34,11 +35,78 @@ export type PartyId = "conservatives" | "liberals" | "mercantilists" | "militari
 
 export type PrivilegeId =
   | "noble_tax_exemption"
+  | "noble_officer_commissions"
+  | "noble_manorial_courts"
+  | "noble_primacy_of_peers"
   | "merchant_monopoly"
+  | "merchant_free_ports"
+  | "merchant_state_banking"
+  | "merchant_commercial_assembly"
   | "clerical_tithe"
+  | "clerical_sanctuary_courts"
+  | "clerical_monastic_schools"
+  | "clerical_inquisitorial_mandate"
   | "officer_land_grants"
+  | "military_veteran_pensions"
+  | "military_garrison_autonomy"
+  | "military_war_council"
   | "guild_charters"
-  | "free_commons";
+  | "artisan_apprentice_monopoly"
+  | "artisan_municipal_franchise"
+  | "artisan_price_controls"
+  | "free_commons"
+  | "peasant_corvee_abolition"
+  | "peasant_granary_rights"
+  | "peasant_yeoman_militia";
+
+export type MinisterTraitId =
+  | "reformer"
+  | "embezzler"
+  | "master_diplomat"
+  | "hardliner"
+  | "master_treasurer"
+  | "spymaster"
+  | "populist_orator"
+  | "court_intriguer";
+
+export type InstitutionId = "chancery" | "courts" | "intelligence" | "provincial_office" | "public_assembly";
+
+export type StateInstitutions = Record<InstitutionId, number>;
+
+export type InstitutionModifiers = {
+  adminCapMod: number;
+  corruptionMod: number;
+  legitimacyMod: number;
+  taxMod: number;
+  unrestMod: number;
+  separatismMult: number;
+  sprawlMult: number;
+  autonomyTargetShift: number;
+  billSpeedBonus: number;
+  courtCostAdd: number;
+  approvalBonus: number;
+  scandalRiskMult: number;
+  frictionReduction: number;
+};
+
+export type ReligiousDecreeId = "none" | "inquisition" | "charitable_tithes" | "crusade_zeal" | "ecumenical_council";
+
+export type MartialDecreeId = "none" | "curfew" | "conscription_drive" | "junta_requisition";
+
+export type RegimeMechanicsState = {
+  crownAuthority?: number; // 0..100 (monarchy)
+  regencyLawPushCycle?: number;
+  emergencyPowers?: number; // 0..100 (republic / constitutional monarchy)
+  electionSeatSwings?: Partial<Record<PartyId, number>>;
+  coalitionParties?: PartyId[];
+  religiousFervor?: number; // 0..100 (theocracy)
+  activeReligiousDecree?: ReligiousDecreeId;
+  officerCohesion?: number; // 0..100 (military)
+  civilianTransitionPressure?: number; // 0..100 (military)
+  activeMartialDecree?: MartialDecreeId;
+  clanLoyalty?: number; // 0..100 (tribal)
+  sedentarization?: number; // 0..100 (tribal)
+};
 
 export type PoliticalEditMode = "reform" | "instant";
 
@@ -93,6 +161,42 @@ export type CabinetMinister = {
   estate: EstateId;
   skill: number; // 1..5
   age: number;
+  trait?: MinisterTraitId;
+  loyalty?: number; // 0..100
+  scandalActive?: boolean;
+  tenureMonths?: number;
+};
+
+export type HeadOfGovernment = {
+  name: string;
+  title: string;
+  partyId: PartyId;
+  estate: EstateId;
+  age: number;
+  traits: RulerTraitId[];
+  tenureMonths: number;
+  confidence: number; // 0..100
+};
+
+export type RulerEndCause =
+  | "natural"
+  | "assassinated"
+  | "deposed"
+  | "voted_out"
+  | "abdicated"
+  | "term_ended"
+  | "lost_confidence";
+
+export type RulerChronicleEntry = {
+  name: string;
+  title: string;
+  dynasty: string;
+  role: "ruler" | "head_of_government";
+  startedCycle: number;
+  endedCycle: number;
+  reignYears: number;
+  causeOfEnd: RulerEndCause;
+  partyLabel?: string;
 };
 
 export type SuccessionCrisisState = {
@@ -159,7 +263,22 @@ export type PoliticalEventKind =
   | "assimilation"
   | "law_proposed"
   | "law_enacted"
-  | "law_failed";
+  | "law_failed"
+  | "region_devolved"
+  | "subject_integrated"
+  | "governor_crisis"
+  | "minister_scandal"
+  | "minister_resigned"
+  | "minister_purged"
+  | "no_confidence"
+  | "emergency_decree"
+  | "religious_decree"
+  | "martial_decree"
+  | "kurultai"
+  | "sedentarization"
+  | "royal_marriage"
+  | "abdication"
+  | "institution_upgrade";
 
 export type PoliticalEventEntry = {
   cycle: number;
@@ -191,8 +310,13 @@ export type StatePolitics = {
   nextElectionMonths?: number;
   successionCrisis?: SuccessionCrisisState | null;
   cabinet?: CabinetMinister[];
+  headOfGovernment?: HeadOfGovernment | null;
+  rulerChronicle?: RulerChronicleEntry[];
+  institutions?: Partial<StateInstitutions>;
+  regimeState?: RegimeMechanicsState;
   culturalPolicy?: CulturalPolicyId;
   autonomousProvinces?: number[];
+  macroRegions?: MacroRegion[];
   provinceSeparatism?: Record<number, number>;
   activeCrisis?: ActivePoliticalCrisis | null;
   laws?: StateLawCode;
@@ -223,6 +347,7 @@ export type EstateMetrics = {
   approval: number; // 0..100
   privilegeId: PrivilegeId;
   privilegeActive: boolean;
+  activePrivileges: PrivilegeId[];
   drivers: string[];
 };
 
@@ -253,6 +378,8 @@ export type LegitimacyBreakdown = {
   privilegeBonus: number;
   leadershipBonus: number;
   lawBonus: number;
+  institutionBonus: number;
+  regimeMechanicsBonus: number;
   crisisPenalty: number;
   reformPenalty: number;
 };
@@ -288,6 +415,11 @@ export type PoliticsSnapshot = {
   nextElectionMonths: number | null;
   successionCrisis: SuccessionCrisisState | null;
   cabinet: CabinetMinister[];
+  headOfGovernment: HeadOfGovernment | null;
+  rulerChronicle: RulerChronicleEntry[];
+  institutions: StateInstitutions;
+  institutionMods: InstitutionModifiers;
+  regimeState: RegimeMechanicsState;
   sharedDynastyStates: SharedDynastyLink[];
   recentEvents: PoliticalEventEntry[];
   culturalPolicy: CulturalPolicyId;

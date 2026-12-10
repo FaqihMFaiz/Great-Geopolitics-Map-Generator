@@ -10,13 +10,14 @@ import { ECONOMIC_SHOCK_TYPES, EconomicShocks, SHOCK_CATALOG } from "@/model/eco
 import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
 import { Prosperity } from "@/model/economy/prosperity";
-import { EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
+import { ANNUAL_GDP_DAYS, EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { Politics } from "@/model/political/politics";
 import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { getFileName } from "@/services/io/file-name";
 import { downloadReportPdf, type PdfReportBlock, type PdfReportDocument } from "@/services/io/pdf";
@@ -69,6 +70,7 @@ export type LedgerBurgRow = {
   gdpPerCapita: number;
   prosperityPct: number;
   treasury: number;
+  workingCapital: number;
   topGood: string;
 };
 
@@ -83,6 +85,7 @@ export type LedgerMarketRow = {
   imports: number;
   tradeBalance: number;
   margin: number;
+  liquidity: number;
   stressPct: number;
   tierLabel: string;
 };
@@ -219,7 +222,7 @@ export function buildEconomicLedgerData(): EconomicLedgerData {
     const acc = Accounts.ofState(state.i);
     const trade = Accounts.getTrade(state.i);
     const gdp = Math.max(0, acc?.product ?? 0);
-    const annualGdp = Math.max(gdp * 12, 10);
+    const annualGdp = Math.max(gdp * ANNUAL_GDP_DAYS, 10);
     const pop = Math.max(0, acc?.people ?? (state.rural || 0) + (state.urban || 0));
     const industrialSharePct = gdp > 0 ? rn(((acc?.manufacturing ?? 0) / gdp) * 100, 1) : 0;
     const reserve = rn(state.economy?.treasuryReserve ?? 0, 2);
@@ -300,6 +303,7 @@ export function buildEconomicLedgerData(): EconomicLedgerData {
       gdpPerCapita: pop > 0 ? rn(gdp / pop, 3) : 0,
       prosperityPct: rn(pros * 100, 1),
       treasury: rn(burg.treasury || 0, 2),
+      workingCapital: rn(burg.workingCapital || 0, 2),
       topGood
     });
   }
@@ -351,6 +355,7 @@ export function buildEconomicLedgerData(): EconomicLedgerData {
       imports: rn(stats.imports, 2),
       tradeBalance: rn(stats.exports - stats.imports, 2),
       margin: rn(stats.margin, 2),
+      liquidity: rn(market.liquidity || 0, 2),
       stressPct: Math.round((stress?.stress ?? 0) * 100),
       tierLabel: tierLabelOf(stress)
     });
@@ -513,9 +518,31 @@ export function formatLedgerCsv(
   }
   if (tab === "burgs") {
     const list = (rows as LedgerBurgRow[] | undefined) ?? data.burgs.slice(0, 20);
-    const header = ["Rank", "Burg", "State", "Population", "GDP", "GDP/Capita", "Prosperity %", "Treasury", "Top Good"];
+    const header = [
+      "Rank",
+      "Burg",
+      "State",
+      "Population",
+      "GDP",
+      "GDP/Capita",
+      "Prosperity %",
+      "Treasury",
+      "Working Capital",
+      "Top Good"
+    ];
     const lines = list.map((b, idx) =>
-      [idx + 1, b.name, b.stateName, b.population, b.gdp, b.gdpPerCapita, b.prosperityPct, b.treasury, b.topGood]
+      [
+        idx + 1,
+        b.name,
+        b.stateName,
+        b.population,
+        b.gdp,
+        b.gdpPerCapita,
+        b.prosperityPct,
+        b.treasury,
+        b.workingCapital,
+        b.topGood
+      ]
         .map(csvEscape)
         .join(",")
     );
@@ -532,11 +559,24 @@ export function formatLedgerCsv(
       "Imports",
       "Trade Balance",
       "Margin",
+      "Liquidity",
       "Price Stress %",
       "Status"
     ];
     const lines = list.map((m, idx) =>
-      [idx + 1, m.name, m.stateName, m.volume, m.exports, m.imports, m.tradeBalance, m.margin, m.stressPct, m.tierLabel]
+      [
+        idx + 1,
+        m.name,
+        m.stateName,
+        m.volume,
+        m.exports,
+        m.imports,
+        m.tradeBalance,
+        m.margin,
+        m.liquidity,
+        m.stressPct,
+        m.tierLabel
+      ]
         .map(csvEscape)
         .join(",")
     );
@@ -767,14 +807,15 @@ export function buildLedgerPdfDocument(data: EconomicLedgerData): PdfReportDocum
       title: t("All Burgs by Daily GDP"),
       columns: [
         { label: "#", weight: 0.45, align: "right" },
-        { label: t("Burg"), weight: 1.55 },
-        { label: t("State"), weight: 1.4 },
-        { label: t("Pop"), weight: 0.8, align: "right" },
-        { label: t("GDP"), weight: 0.9, align: "right" },
-        { label: t("GDP/Cap"), weight: 0.8, align: "right" },
-        { label: t("Prosperity"), weight: 0.8, align: "right" },
-        { label: t("Treasury"), weight: 0.85, align: "right" },
-        { label: t("Top Good"), weight: 1.2 }
+        { label: t("Burg"), weight: 1.5 },
+        { label: t("State"), weight: 1.35 },
+        { label: t("Pop"), weight: 0.75, align: "right" },
+        { label: t("GDP"), weight: 0.85, align: "right" },
+        { label: t("GDP/Cap"), weight: 0.75, align: "right" },
+        { label: t("Prosperity"), weight: 0.75, align: "right" },
+        { label: t("Treasury"), weight: 0.8, align: "right" },
+        { label: t("Capital"), weight: 0.8, align: "right" },
+        { label: t("Top Good"), weight: 1.15 }
       ],
       rows: data.burgs.map((b, idx) => [
         String(idx + 1),
@@ -785,6 +826,7 @@ export function buildLedgerPdfDocument(data: EconomicLedgerData): PdfReportDocum
         formatPrice(b.gdpPerCapita),
         `${b.prosperityPct}%`,
         formatPrice(b.treasury),
+        formatPrice(b.workingCapital),
         b.topGood
       ])
     },
@@ -793,14 +835,15 @@ export function buildLedgerPdfDocument(data: EconomicLedgerData): PdfReportDocum
       title: t("All Markets by Trade Volume"),
       columns: [
         { label: "#", weight: 0.45, align: "right" },
-        { label: t("Market"), weight: 1.55 },
-        { label: t("State"), weight: 1.35 },
-        { label: t("Volume"), weight: 0.9, align: "right" },
-        { label: t("Exports"), weight: 0.85, align: "right" },
-        { label: t("Imports"), weight: 0.85, align: "right" },
-        { label: t("Trade Bal."), weight: 0.85, align: "right" },
-        { label: t("Margin"), weight: 0.8, align: "right" },
-        { label: t("Price Stress"), weight: 1.05, align: "right" }
+        { label: t("Market"), weight: 1.5 },
+        { label: t("State"), weight: 1.3 },
+        { label: t("Volume"), weight: 0.85, align: "right" },
+        { label: t("Exports"), weight: 0.8, align: "right" },
+        { label: t("Imports"), weight: 0.8, align: "right" },
+        { label: t("Trade Bal."), weight: 0.8, align: "right" },
+        { label: t("Margin"), weight: 0.75, align: "right" },
+        { label: t("Liquidity"), weight: 0.85, align: "right" },
+        { label: t("Price Stress"), weight: 1.0, align: "right" }
       ],
       rows: data.markets.map((m, idx) => [
         String(idx + 1),
@@ -811,6 +854,7 @@ export function buildLedgerPdfDocument(data: EconomicLedgerData): PdfReportDocum
         formatPrice(m.imports),
         formatPrice(m.tradeBalance),
         formatPrice(m.margin),
+        formatPrice(m.liquidity),
         `${m.stressPct}% (${m.tierLabel})`
       ])
     }
@@ -905,7 +949,8 @@ const sortState: Record<"states" | "burgs" | "markets" | "spheres", { key: strin
 function afterSimStep(res: SimulationStepResult): void {
   const econLayers = (["goods", "trade", "routes", "markets"] as const).filter(id => Layers.isOn(id));
   const extraIds: ("states" | "borders" | "provinces" | "labels" | "burgIcons" | "emblems" | "military")[] = [];
-  if (res.secessions?.length) extraIds.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+  if (res.secessions?.length || res.integratedSubjects)
+    extraIds.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
   if (res.recruitedTroops) extraIds.push("military");
   const polLayers = extraIds.filter(id => Layers.isOn(id));
   const toRedraw = [...econLayers, ...polLayers];
@@ -919,6 +964,7 @@ function afterSimStep(res: SimulationStepResult): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
   refreshEditors();
 
   const msg = t("Simulated {{cycles}} cycles ({{months}} mo)", {
@@ -934,6 +980,7 @@ function afterSimStep(res: SimulationStepResult): void {
     res.prospectedDeposits ? t("{{n}} deposit(s) prospected", { n: res.prospectedDeposits }) : "",
     res.expandedProvinces ? t("{{n}} province(s) expanded", { n: res.expandedProvinces }) : "",
     res.recruitedTroops ? t("{{n}} troops recruited", { n: si(res.recruitedTroops) }) : "",
+    res.integratedSubjects ? t("{{n}} subject(s) integrated", { n: res.integratedSubjects }) : "",
     res.politicalCrises?.length ? t("{{n}} political crisis", { n: res.politicalCrises.length }) : "",
     res.secessions?.length ? t("{{n}} breakaway secession", { n: res.secessions.length }) : ""
   ]
@@ -1021,6 +1068,7 @@ function triggerShock(): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
   refreshEditors();
   render();
 }
@@ -1404,6 +1452,7 @@ function renderBody(precomputed?: EconomicLedgerData): void {
           <td class="right">${formatPrice(b.gdpPerCapita)}</td>
           <td class="right">${b.prosperityPct}%</td>
           <td class="right">${formatPrice(b.treasury)}</td>
+          <td class="right">${formatPrice(b.workingCapital)}</td>
           <td>${escapeHtml(b.topGood)}</td>
         </tr>`
       )
@@ -1417,8 +1466,9 @@ function renderBody(precomputed?: EconomicLedgerData): void {
       ${th("gdpPerCapita", t("GDP/Cap"))}
       ${th("prosperityPct", t("Prosperity"))}
       ${th("treasury", t("Treasury"))}
+      ${th("workingCapital", t("Capital"))}
       ${th("topGood", t("Top Good"), false)}
-    </tr></thead><tbody>${rowsHtml || `<tr><td colspan="9" class="el-muted">${t("No matching burgs")}</td></tr>`}</tbody></table></div></div>`;
+    </tr></thead><tbody>${rowsHtml || `<tr><td colspan="10" class="el-muted">${t("No matching burgs")}</td></tr>`}</tbody></table></div></div>`;
     return;
   }
 
@@ -1436,6 +1486,7 @@ function renderBody(precomputed?: EconomicLedgerData): void {
           <td class="right">${formatPrice(m.imports)}</td>
           <td class="right ${tbTone}">${m.tradeBalance > 0 ? "+" : ""}${formatPrice(m.tradeBalance)}</td>
           <td class="right">${formatPrice(m.margin)}</td>
+          <td class="right">${formatPrice(m.liquidity)}</td>
           <td class="right ${stressTone}">${m.stressPct}% (${escapeHtml(m.tierLabel)})</td>
         </tr>`;
       })
@@ -1449,8 +1500,9 @@ function renderBody(precomputed?: EconomicLedgerData): void {
       ${th("imports", t("Imports"))}
       ${th("tradeBalance", t("Trade Bal."))}
       ${th("margin", t("Margin"))}
+      ${th("liquidity", t("Liquidity"))}
       ${th("stressPct", t("Price Stress"))}
-    </tr></thead><tbody>${rowsHtml || `<tr><td colspan="9" class="el-muted">${t("No matching markets")}</td></tr>`}</tbody></table></div></div>`;
+    </tr></thead><tbody>${rowsHtml || `<tr><td colspan="10" class="el-muted">${t("No matching markets")}</td></tr>`}</tbody></table></div></div>`;
     return;
   }
 

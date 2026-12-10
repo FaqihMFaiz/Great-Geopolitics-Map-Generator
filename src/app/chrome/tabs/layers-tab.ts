@@ -1,14 +1,17 @@
 // Layers tab: a projection of the Layers registry. Renders the layer buttons and wires them up.
 
 import { Controllers } from "@/controllers";
+import { LAW_CATEGORIES, LAW_CATEGORY_IDS } from "@/data/laws";
 import { LAYER_TOGGLES, underlineHotkey } from "@/data/layer-labels";
 import type { GdpGranularity, StressCategory } from "@/model/economy/economic-lenses-data";
 import { Options } from "@/model/options/options-model";
+import type { AdminReachGranularity, LegalLensFocus } from "@/model/political/governance-lenses-data";
 import type { FactionLensMode, LegitimacyGranularity } from "@/model/political/political-lenses-data";
 import type { LayerId } from "@/renderers/layers";
 import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses, type DiplomaticLensId } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses, type EconomicLensId } from "@/renderers/overlays/economic-lenses";
+import { GovernanceLenses, type GovernanceLensId } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses, type PoliticalLensId } from "@/renderers/overlays/political-lenses";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { isCtrlClick } from "@/utils/common-utils";
@@ -80,6 +83,11 @@ const TEMPLATE = /* html */ `
     <div style="font-size: 0.92em; font-weight: 600; opacity: 0.85;">${t("Diplomatic Lenses")}</div>
     <div id="diplomaticLensesGrid" class="layers-econ-lenses"></div>
     <div id="diplomaticLensesSub" class="layers-econ-sub" style="display: none;"></div>
+  </div>
+  <div id="governanceLensesSection" style="margin: 0.35em 0 0.4em;">
+    <div style="font-size: 0.92em; font-weight: 600; opacity: 0.85;">${t("Governance Lenses")}</div>
+    <div id="governanceLensesGrid" class="layers-econ-lenses"></div>
+    <div id="governanceLensesSub" class="layers-econ-sub" style="display: none;"></div>
   </div>
   <div class="tip">${t("Click to toggle the layer")}. ${t("Ctrl + click to edit layer style")}</div>
   <div id="viewMode" data-tip="${t("Set view mode")}">
@@ -233,6 +241,48 @@ function render(): void {
     dipSubRow.style.display = "none";
     dipSubRow.innerHTML = "";
   }
+
+  const govLenses: { id: GovernanceLensId; label: string; tip: string }[] = [
+    {
+      id: "autonomy",
+      label: t("Local Autonomy"),
+      tip: t("Provincial autonomy (0–100%), statuses, and special charters")
+    },
+    { id: "macroRegions", label: t("Macro-Regions"), tip: t("Contiguous Macro-Regions, viceroyalties, and governors") },
+    { id: "legal", label: t("Legal Landscape"), tip: t("World statutory law codes and legal ideology alignment") },
+    {
+      id: "adminReach",
+      label: t("Admin Reach"),
+      tip: t("Administrative capacity ratio, sprawl relief, and overextension")
+    }
+  ];
+  ensureEl("governanceLensesGrid").innerHTML = govLenses
+    .map(
+      ({ id, label, tip }) =>
+        `<button type="button" data-gov-lens="${id}" data-tip="${tip}" class="${GovernanceLenses.isOn(id) ? "" : "buttonoff"}">${label}</button>`
+    )
+    .join("");
+
+  const govSubRow = ensureEl("governanceLensesSub");
+  if (GovernanceLenses.isOn("legal")) {
+    const focus = GovernanceLenses.getLegalFocus();
+    govSubRow.style.display = "flex";
+    govSubRow.innerHTML = `<select data-gov-legal-focus style="width:100%"><option value="ideology"${focus === "ideology" ? " selected" : ""}>${t("All: Legal Ideology Spectrum")}</option>${LAW_CATEGORY_IDS.map(
+      id => `<option value="${id}"${focus === id ? " selected" : ""}>${LAW_CATEGORIES[id].label}</option>`
+    ).join("")}</select>`;
+  } else if (GovernanceLenses.isOn("adminReach")) {
+    const mode = GovernanceLenses.getAdminReachGranularity();
+    govSubRow.style.display = "flex";
+    govSubRow.innerHTML = (["state", "province"] as AdminReachGranularity[])
+      .map(
+        m =>
+          `<button type="button" data-gov-admin-gran="${m}" class="${mode === m ? "pressed" : "buttonoff"}">${m === "province" ? t("By Province") : t("By State")}</button>`
+      )
+      .join("");
+  } else {
+    govSubRow.style.display = "none";
+    govSubRow.innerHTML = "";
+  }
 }
 
 ensureEl("economicLensesSection").addEventListener("click", event => {
@@ -261,6 +311,22 @@ ensureEl("diplomaticLensesSection").addEventListener("change", event => {
   if (sel?.hasAttribute("data-dip-focus")) DiplomaticLenses.setFocusStateId(Number(sel.value) || 0);
 });
 
+ensureEl("governanceLensesSection").addEventListener("click", event => {
+  const btn = (event.target as HTMLElement | null)?.closest<HTMLElement>("button");
+  if (!btn) return;
+  if (btn.dataset.govLens) GovernanceLenses.toggle(btn.dataset.govLens as GovernanceLensId);
+  else if (btn.dataset.govAdminGran) {
+    GovernanceLenses.setAdminReachGranularity(btn.dataset.govAdminGran as AdminReachGranularity);
+  }
+});
+
+ensureEl("governanceLensesSection").addEventListener("change", event => {
+  const sel = event.target as HTMLSelectElement | null;
+  if (sel?.hasAttribute("data-gov-legal-focus")) {
+    GovernanceLenses.setLegalFocus((sel.value as LegalLensFocus) || "ideology");
+  }
+});
+
 ensureEl("culturesCladeMode").addEventListener("click", () => {
   options.app.cultures ??= { groupByClade: false };
   options.app.cultures.groupByClade = !options.app.cultures.groupByClade;
@@ -283,6 +349,7 @@ Layers.subscribe(render);
 EconomicLenses.subscribe(render);
 PoliticalLenses.subscribe(render);
 DiplomaticLenses.subscribe(render);
+GovernanceLenses.subscribe(render);
 Layers.subscribe(() => ViewportLayers.renderNow());
 
 // the 3d view renders the map as a texture: refresh it on any layer change, once the batch has settled

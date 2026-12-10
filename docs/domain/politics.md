@@ -115,3 +115,16 @@ States whose **Legislature** is `Parliamentary Chamber`, `Oligarchic Senate`, or
 | **`v0.3.1`** | Head of State, Heir/Term Counter, shared cross-state Dynasties, Ruler Traits, 4-slot Cabinet Ministers, Succession Rules, Term Elections, Regencies, and Succession Crises wired into the unified simulation clock |
 | **`v0.3.2`** | Provincial Unrest & Separatism, Cultural Integration Policy (`Pluralist` / `Kin-Preference` / `Assimilationist`) + `Core`/`Autonomous` province toggle, Multi-Cycle Political Crises (riots, coups, revolutions), and opt-in Breakaway States / Secessions on the map |
 | **`v0.3.3`** | 4 Political Map Lenses in Floating HUD & `Layers` tab (legend, tooltips, save stripping) + `Global Political Ledger` dialog (sortable tables, Dynasties, Crises, Trends, unified sim controls, CSV & Landscape PDF exports) |
+
+---
+
+## Deep Politics & Government Extensions
+
+- **Regime-Specific Governance Mechanics ([regime-mechanics.ts](../../src/model/political/regime-mechanics.ts)):**
+  - **Monarchies:** Continuous `Crown Authority` (`0–100%`) trading noble privilege/unrest against central taxes & admin reach, **Abdication**, **Heir Designation**, active **Regency Councils** pushing estate-backed laws, and **Dynastic Marriages** (`Diplomacy.arrangeDynasticMarriage`).
+  - **Republics & Constitutional Monarchies:** Split **Head of State** from **Head of Government** (Prime Minister / Chancellor), parliamentary **Election Seat Swings**, **Snap Elections**, **Votes of No Confidence**, and **Emergency Powers** (which can slide into an Emergency Dictatorship during prolonged crises/wars).
+  - **Theocracies:** `Religious Fervor`, selectable **Religious Decrees** (*Inquisition*, *Alms & Temple Granaries*, *Sacred Militancy*, *Ecumenical Synod*), **Clerical Conclaves**, and cross-border sectarian opinion drivers (`Sacred Solidarity` / `Sectarian Zeal`).
+  - **Military Juntas:** `Officer Corps Cohesion`, `Civilian Transition Pressure`, selectable **Martial Decrees** (*Provincial Curfew*, *Emergency Conscription*, *War Requisitions*), **Rally Officers**, and **Transition to Civilian Rule**.
+  - **Tribal / Nomadic Realms:** `Clan Confederation Loyalty`, **Grand Kurultai** assemblies, and a `0–100%` **Sedentarization** reform track culminating in settled Monarchy or Republic institutions.
+- **Living Cabinet Cast, Lineage Chronicle & Character Actions ([leadership.ts](../../src/model/political/leadership.ts)):** Ministers carry `8` distinct traits, loyalty (`0–100%`), scandal risk, and resignations; states record `RulerChronicleEntry` histories with end causes (`natural`, `abdicated`, `voted_out`, `term_ended`, `deposed`, `lost_confidence`) and support **Dismiss**, **Purge**, **Disinherit Heir**, and **Promote Loyal Governor to Cabinet**.
+- **24 Estate Privileges & Fundable State Institutions ([institutions.ts](../../src/model/political/institutions.ts)):** Expands Estate Privileges to `24` (`4` per estate, capped at `2` per estate and `6` realm-wide) and adds `5` treasury-fundable **State Institutions** (`Central Chancery`, `Independent Courts`, `Intelligence & Constabulary`, `Provincial Bureaucracy`, `Public Assembly Halls`) upgradable through Tiers `0–3`.

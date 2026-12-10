@@ -6,8 +6,9 @@ import {
   LAW_CATEGORIES,
   LAW_CATEGORY_IDS
 } from "@/data/laws";
-import { ESTATE_IDS, synthesizeRegime } from "@/data/politics";
+import { ESTATE_IDS, MINISTER_TRAIT_CATALOG, synthesizeRegime } from "@/data/politics";
 import { Pack } from "@/model/graph/pack-generator";
+import { computeInstitutionModifiers } from "@/model/political/institutions";
 import { getLawConstitutionalFriction } from "@/model/political/law-modifiers";
 import type { State } from "@/model/political/states-generator";
 import type {
@@ -56,6 +57,7 @@ const FALLBACK_ESTATES: EstateMetrics[] = ESTATE_IDS.map(id => ({
   approval: 55,
   privilegeId: "noble_tax_exemption",
   privilegeActive: false,
+  activePrivileges: [],
   drivers: []
 }));
 
@@ -334,23 +336,29 @@ class LawsModule {
 
     // Constitutional guardrails & friction
     const friction = getLawConstitutionalFriction(constitution, category, opt.id);
-    if (friction.opposeMod > 0) {
-      opposePct = Math.min(98, opposePct + friction.opposeMod);
+    const instMods = state ? computeInstitutionModifiers(state) : null;
+    const rawOpposeMod =
+      friction.opposeMod > 0 && instMods
+        ? Math.max(0, friction.opposeMod - instMods.frictionReduction)
+        : friction.opposeMod;
+    if (rawOpposeMod > 0) {
+      opposePct = Math.min(98, opposePct + rawOpposeMod);
       supportPct = Math.max(2, Math.min(supportPct, 100 - opposePct));
-    } else if (friction.opposeMod < 0) {
-      const gain = Math.abs(friction.opposeMod);
+    } else if (rawOpposeMod < 0) {
+      const gain = Math.abs(rawOpposeMod);
       supportPct = Math.min(98, supportPct + gain);
       opposePct = Math.max(2, opposePct - Math.round(gain * 0.6));
     }
 
-    // Cabinet minister competence synergy
+    // Cabinet minister competence & trait synergy
     const ministerRole = CATEGORY_MINISTER_ROLE[category];
     const minister = pol?.cabinet?.find(m => m.role === ministerRole);
     let ministerBonus = 0;
     if (minister) {
       const skill = minmax(minister.skill || 1, 1, 5);
       const stance = opt.estateStances[minister.estate] ?? "neutral";
-      ministerBonus = stance === "oppose" ? -rn(skill * 1.2, 1) : rn(skill * 2, 1);
+      const traitMod = minister.trait ? (MINISTER_TRAIT_CATALOG[minister.trait]?.billSpeedBonus ?? 0) : 0;
+      ministerBonus = (stance === "oppose" ? -rn(skill * 1.2, 1) : rn(skill * 2, 1)) + traitMod;
     }
 
     // Ruler traits synergy & soft blocks
@@ -394,8 +402,9 @@ class LawsModule {
     const pushMinProgress =
       constitution?.legislature === "none" ? 0 : traits.has("ambitious") ? 20 : traits.has("martial") ? 25 : 35;
 
+    const instBillBonus = instMods?.billSpeedBonus ?? 0;
     const progressPerCycle = rn(
-      minmax(supportPct * 0.45 - opposePct * 0.16 + 10 + ministerBonus + rulerTraitBonus, 3, 42),
+      minmax(supportPct * 0.45 - opposePct * 0.16 + 10 + ministerBonus + rulerTraitBonus + instBillBonus, 3, 45),
       1
     );
 

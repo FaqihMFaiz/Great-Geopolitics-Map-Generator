@@ -1,13 +1,20 @@
+import Alea from "alea";
 import {
   CABINET_ROLE_CATALOG,
   CABINET_ROLE_IDS,
+  ESTATE_CATALOG,
   ESTATE_IDS,
+  MINISTER_TRAIT_CATALOG,
+  MINISTER_TRAIT_IDS,
+  PARTY_CATALOG,
   pickDefaultSuccessionLaw,
   pickRulerTitle,
   RULER_TRAIT_CATALOG,
   RULER_TRAIT_IDS,
   SUCCESSION_LAW_CATALOG
 } from "@/data/politics";
+import { Pack } from "@/model/graph/pack-generator";
+import { computeInstitutionModifiers } from "@/model/political/institutions";
 import type { State } from "@/model/political/states-generator";
 import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
@@ -16,9 +23,15 @@ import type {
   CabinetRoleId,
   Constitution,
   EstateId,
+  HeadOfGovernment,
   Heir,
+  MinisterTraitId,
+  PartyId,
+  PoliticalEditMode,
   PoliticalEventEntry,
   Ruler,
+  RulerChronicleEntry,
+  RulerEndCause,
   RulerTraitId,
   StatePolitics,
   SuccessionCrisisState,
@@ -63,6 +76,11 @@ function emptyEstateRecord(): Record<EstateId, number> {
   return { nobility: 0, merchants: 0, clergy: 0, military: 0, artisans: 0, peasantry: 0 };
 }
 
+function getCurrentCycle(): number {
+  if (typeof pack === "undefined") return 0;
+  return pack.states?.[0]?.economy?.simCycle ?? pack.states?.[0]?.worldDiplomacy?.cycle ?? 0;
+}
+
 function fallbackName(rng: () => number, suffix = false): string {
   const a = FIRST_SYLLABLES[Math.floor(rng() * FIRST_SYLLABLES.length)];
   const b = SECOND_SYLLABLES[Math.floor(rng() * SECOND_SYLLABLES.length)];
@@ -76,7 +94,7 @@ export function generatePersonName(cultureId: number, rng: () => number): string
     const culture = pack?.cultures?.[cultureId];
     if (culture && typeof Names?.getCultureShort === "function") {
       const candidate = Names.getCultureShort(cultureId)?.trim();
-      if (candidate && candidate.length >= 2) return candidate;
+      if (candidate && candidate.length >= 2 && candidate.toUpperCase() !== "ERROR") return candidate;
     }
   } catch {
     // fallback in minimal headless test fixtures without nameBases
@@ -89,7 +107,7 @@ export function generateDynastyName(cultureId: number, rng: () => number): strin
     const culture = pack?.cultures?.[cultureId];
     if (culture && typeof Names?.getCultureShort === "function") {
       const candidate = Names.getCultureShort(cultureId)?.trim();
-      if (candidate && candidate.length >= 2) return candidate;
+      if (candidate && candidate.length >= 2 && candidate.toUpperCase() !== "ERROR") return candidate;
     }
   } catch {
     // fallback in minimal headless test fixtures
@@ -107,28 +125,109 @@ export function pickDistinctTraits(rng: () => number, count: number): RulerTrait
   return chosen;
 }
 
+export function pickMinisterTrait(role: CabinetRoleId, rng: () => number): MinisterTraitId {
+  const r = rng();
+  if (role === "treasurer" && r < 0.35) return "master_treasurer";
+  if (role === "envoy" && r < 0.35) return "master_diplomat";
+  if (role === "marshal" && r < 0.35) return "hardliner";
+  return MINISTER_TRAIT_IDS[Math.floor(rng() * MINISTER_TRAIT_IDS.length)];
+}
+
 export function createMinister(
   state: State,
   role: CabinetRoleId,
   estate: EstateId,
   rng: () => number,
-  skillOverride?: number
+  skillOverride?: number,
+  traitOverride?: MinisterTraitId,
+  loyaltyOverride?: number
 ): CabinetMinister {
   const skill = skillOverride ?? 1 + Math.floor(rng() * 5);
+  const trait = traitOverride ?? pickMinisterTrait(role, rng);
+  const loyalty = loyaltyOverride ?? Math.round(52 + rng() * 34);
   return {
     role,
     name: generatePersonName(state.culture || 0, rng),
     estate,
     skill: minmax(skill, 1, 5),
-    age: 29 + Math.floor(rng() * 26)
+    age: 29 + Math.floor(rng() * 26),
+    trait,
+    loyalty: minmax(loyalty, 0, 100),
+    scandalActive: false,
+    tenureMonths: 0
   };
+}
+
+export function backfillMinister(minister: CabinetMinister, _state: State, rng: () => number): CabinetMinister {
+  if (minister.trait && MINISTER_TRAIT_CATALOG[minister.trait] && typeof minister.loyalty === "number") {
+    return minister;
+  }
+  return {
+    ...minister,
+    trait:
+      minister.trait && MINISTER_TRAIT_CATALOG[minister.trait] ? minister.trait : pickMinisterTrait(minister.role, rng),
+    loyalty: typeof minister.loyalty === "number" ? minmax(minister.loyalty, 0, 100) : 65,
+    scandalActive: Boolean(minister.scandalActive),
+    tenureMonths: minister.tenureMonths ?? 0
+  };
+}
+
+export function hasParliamentaryExecutive(constitution: Constitution): boolean {
+  return constitution.legislature === "parliamentary" || constitution.legislature === "oligarchic_senate";
+}
+
+export function createHeadOfGovernment(
+  state: State,
+  constitution: Constitution,
+  rng: () => number,
+  partyIdOverride?: PartyId,
+  estateOverride?: EstateId
+): HeadOfGovernment {
+  const defaultParty: PartyId =
+    partyIdOverride ??
+    (constitution.franchise === "universal"
+      ? "populists"
+      : constitution.franchise === "wealth"
+        ? "liberals"
+        : constitution.executive === "supreme_cleric"
+          ? "clericalists"
+          : constitution.executive === "military_dictator"
+            ? "militarists"
+            : "conservatives");
+  const partyDef = PARTY_CATALOG[defaultParty];
+  const estate = estateOverride ?? partyDef.estates[0];
+  const title =
+    constitution.legislature === "oligarchic_senate"
+      ? t("First Senator")
+      : constitution.executive === "hereditary_monarch" || constitution.executive === "elective_monarch"
+        ? t("Prime Minister")
+        : t("Chancellor of the Diet");
+  return {
+    name: generatePersonName(state.culture || 0, rng),
+    title,
+    partyId: defaultParty,
+    estate,
+    age: 35 + Math.floor(rng() * 22),
+    traits: pickDistinctTraits(rng, 1),
+    tenureMonths: 0,
+    confidence: Math.round(58 + rng() * 22)
+  };
+}
+
+export function recordRulerChronicle(pol: StatePolitics, entry: RulerChronicleEntry): void {
+  pol.rulerChronicle ??= [];
+  pol.rulerChronicle.unshift(entry);
+  if (pol.rulerChronicle.length > 24) pol.rulerChronicle.length = 24;
 }
 
 export function generateLeadership(
   state: State,
   constitution: Constitution,
   rng: () => number
-): Pick<StatePolitics, "ruler" | "heir" | "successionLaw" | "termMonths" | "nextElectionMonths" | "cabinet"> {
+): Pick<
+  StatePolitics,
+  "ruler" | "heir" | "successionLaw" | "termMonths" | "nextElectionMonths" | "cabinet" | "headOfGovernment"
+> {
   const successionLaw = pickDefaultSuccessionLaw(constitution);
   const lawDef = SUCCESSION_LAW_CATALOG[successionLaw];
   const age = 26 + Math.floor(rng() * 32);
@@ -152,8 +251,10 @@ export function generateLeadership(
       }
     : null;
 
-  const termMonths = lawDef.usesElections ? lawDef.defaultTermMonths || 48 : undefined;
-  const nextElectionMonths = lawDef.usesElections ? 12 + Math.floor(rng() * (termMonths || 48)) : undefined;
+  const isElectedChamber = hasParliamentaryExecutive(constitution);
+  const usesElectoralClock = lawDef.usesElections || isElectedChamber;
+  const termMonths = usesElectoralClock ? lawDef.defaultTermMonths || 48 : undefined;
+  const nextElectionMonths = usesElectoralClock ? 12 + Math.floor(rng() * (termMonths || 48)) : undefined;
 
   const cabinet: CabinetMinister[] = CABINET_ROLE_IDS.map(role => {
     let estate = CABINET_ROLE_CATALOG[role].defaultEstate;
@@ -170,7 +271,9 @@ export function generateLeadership(
     return createMinister(state, role, estate, rng);
   });
 
-  return { ruler, heir, successionLaw, termMonths, nextElectionMonths, cabinet };
+  const headOfGovernment = isElectedChamber ? createHeadOfGovernment(state, constitution, rng) : null;
+
+  return { ruler, heir, successionLaw, termMonths, nextElectionMonths, cabinet, headOfGovernment };
 }
 
 export function seedSharedDynasties(): void {
@@ -200,7 +303,6 @@ export function seedSharedDynasties(): void {
       }
       if (!sameKin && !friendlyRel) continue;
 
-      // Deterministic ~32% pairing without mutating Math.random
       const pairHash = ((senior.i * 37 + junior.i * 17) % 100) / 100;
       if (pairHash < 0.32) {
         juniorPol.ruler.dynasty = seniorRuler.dynasty;
@@ -214,7 +316,8 @@ export function computeLeadershipEffects(
   ruler: Ruler | undefined,
   cabinet: CabinetMinister[] | undefined,
   successionLaw: SuccessionLawId | undefined,
-  crisis: SuccessionCrisisState | null | undefined
+  crisis: SuccessionCrisisState | null | undefined,
+  headOfGovernment?: HeadOfGovernment | null
 ): LeadershipEffects {
   const estateCloutBonus = emptyEstateRecord();
   const estateApprovalBonus = emptyEstateRecord();
@@ -246,6 +349,18 @@ export function computeLeadershipEffects(
     }
   }
 
+  if (headOfGovernment) {
+    for (const traitId of headOfGovernment.traits ?? []) {
+      const trait = RULER_TRAIT_CATALOG[traitId];
+      if (!trait) continue;
+      legitimacyBonus += trait.legitimacyMod * 0.6;
+      corruptionMod += trait.corruptionMod * 0.6;
+      taxMod += trait.taxMod * 0.6;
+      adminCapMod += trait.adminCapMod * 0.6;
+    }
+    if (headOfGovernment.confidence < 35) crisisPenalty += 3;
+  }
+
   for (const minister of cabinet ?? []) {
     const skill = minmax(minister.skill || 1, 1, 5);
     estateCloutBonus[minister.estate] += 4;
@@ -263,6 +378,22 @@ export function computeLeadershipEffects(
     } else if (minister.role === "envoy") {
       remotenessMod -= skill * 0.03;
       estateApprovalBonus[minister.estate] += skill;
+    }
+
+    const mTrait = minister.trait ? MINISTER_TRAIT_CATALOG[minister.trait] : undefined;
+    if (mTrait) {
+      taxMod += mTrait.taxMod;
+      corruptionMod += mTrait.corruptionMod;
+      adminCapMod += mTrait.adminCapMod;
+      legitimacyBonus += mTrait.legitimacyMod;
+    }
+    if ((minister.loyalty ?? 65) < 30) {
+      corruptionMod += 2;
+      legitimacyBonus -= 2;
+    }
+    if (minister.scandalActive) {
+      corruptionMod += 3;
+      crisisPenalty += 4;
     }
   }
 
@@ -283,8 +414,8 @@ export function computeLeadershipEffects(
   };
 }
 
-function appendLogEntries(entries: PoliticalEventEntry[]): void {
-  const root = pack.states?.[0]?.politics;
+export function appendLeadershipLog(entries: PoliticalEventEntry[]): void {
+  const root = typeof pack !== "undefined" ? pack.states?.[0]?.politics : undefined;
   if (!root || !entries.length) return;
   root.politicalLog ??= [];
   root.politicalLog.unshift(...entries);
@@ -293,12 +424,170 @@ function appendLogEntries(entries: PoliticalEventEntry[]): void {
   }
 }
 
+export function dismissMinister(
+  stateId: number,
+  role: CabinetRoleId,
+  purge = false,
+  mode: PoliticalEditMode = "reform"
+): { ok: boolean; newMinister?: CabinetMinister; reason?: string } {
+  const state = typeof pack !== "undefined" ? pack.states?.[stateId] : undefined;
+  const pol = state?.politics;
+  if (!state?.i || state.removed || !pol?.constitution) {
+    return { ok: false, reason: t("Invalid state.") };
+  }
+  const existing = pol.cabinet?.find(m => m.role === role);
+  if (!existing) return { ok: false, reason: t("Cabinet post not found.") };
+
+  const cycle = getCurrentCycle();
+  const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
+  const rng = Alea(`${mapSeed}-dismiss-${stateId}-${role}-${cycle}-${existing.name}`);
+  const replacement = createMinister(state, role, existing.estate, rng, undefined, undefined, purge ? 74 : 62);
+  pol.cabinet = (pol.cabinet ?? []).map(m => (m.role === role ? replacement : m));
+
+  if (purge) {
+    if (mode !== "instant") {
+      pol.reformPenalty = Math.min(30, (pol.reformPenalty || 0) + (existing.scandalActive ? 2 : 5));
+    }
+    appendLeadershipLog([
+      {
+        cycle,
+        stateId,
+        kind: "minister_purged",
+        headline: t("{{state}}: {{name}} purged from Cabinet", { state: state.name, name: existing.name }),
+        detail: existing.scandalActive
+          ? t("Scandal ended; {{next}} appointed to clean house.", { next: replacement.name })
+          : t("Replaced by {{next}} ({{estate}}).", {
+              next: replacement.name,
+              estate: ESTATE_CATALOG[replacement.estate]?.shortLabel() || replacement.estate
+            })
+      }
+    ]);
+  }
+
+  Pack.markChanged();
+  return { ok: true, newMinister: replacement };
+}
+
+export function disinheritHeir(
+  stateId: number,
+  mode: PoliticalEditMode = "reform"
+): { ok: boolean; heir?: Heir; reason?: string } {
+  const state = typeof pack !== "undefined" ? pack.states?.[stateId] : undefined;
+  const pol = state?.politics;
+  if (!state?.i || state.removed || !pol?.constitution) return { ok: false, reason: t("Invalid state.") };
+  const lawDef = pol.successionLaw ? SUCCESSION_LAW_CATALOG[pol.successionLaw] : undefined;
+  if (!lawDef?.usesHeir) return { ok: false, reason: t("Current succession law does not use a hereditary heir.") };
+
+  const cycle = getCurrentCycle();
+  const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
+  const rng = Alea(`${mapSeed}-disinherit-${stateId}-${cycle}-${pol.heir?.name || "none"}`);
+  const nextHeir: Heir = {
+    name: generatePersonName(state.culture || 0, rng),
+    dynasty: pol.ruler?.dynasty || generateDynastyName(state.culture || 0, rng),
+    age: Math.max(6, Math.floor((pol.ruler?.age || 38) - (16 + rng() * 8))),
+    traits: pickDistinctTraits(rng, 1),
+    claimStrength: Math.round(52 + rng() * 34)
+  };
+  pol.heir = nextHeir;
+  if (mode !== "instant") pol.reformPenalty = Math.min(30, (pol.reformPenalty || 0) + 4);
+
+  appendLeadershipLog([
+    {
+      cycle,
+      stateId,
+      kind: "succession",
+      headline: t("{{state}}: Heir disinherited", { state: state.name }),
+      detail: t("{{heir}} named new heir apparent (Claim {{claim}}%).", {
+        heir: nextHeir.name,
+        claim: nextHeir.claimStrength
+      })
+    }
+  ]);
+
+  Pack.markChanged();
+  return { ok: true, heir: nextHeir };
+}
+
+export function promoteGovernorToCabinet(
+  stateId: number,
+  regionId: string,
+  role: CabinetRoleId,
+  mode: PoliticalEditMode = "reform"
+): { ok: boolean; minister?: CabinetMinister; reason?: string } {
+  const state = typeof pack !== "undefined" ? pack.states?.[stateId] : undefined;
+  const pol = state?.politics;
+  if (!state?.i || state.removed || !pol?.constitution) return { ok: false, reason: t("Invalid state.") };
+  const region = pol.macroRegions?.find(r => r.id === regionId);
+  if (!region) return { ok: false, reason: t("Macro-Region not found.") };
+  if (mode !== "instant" && (region.governor.loyalty ?? 60) < 45) {
+    return { ok: false, reason: t("Governor must have at least 45% loyalty to join the Cabinet.") };
+  }
+
+  const traitByGov: Record<string, MinisterTraitId> = {
+    administrator: "reformer",
+    tax_farmer: "master_treasurer",
+    builder: "reformer",
+    iron_fisted: "hardliner",
+    conciliator: "master_diplomat",
+    warden: "hardliner",
+    corrupt_satrap: "embezzler",
+    ambitious_viceroy: "court_intriguer"
+  };
+
+  const gov = region.governor;
+  const promoted: CabinetMinister = {
+    role,
+    name: gov.name,
+    estate: gov.estate,
+    skill: minmax(gov.skill, 1, 5),
+    age: gov.age,
+    trait: traitByGov[gov.trait] ?? "reformer",
+    loyalty: minmax(Math.round((gov.loyalty ?? 65) + 15), 40, 100),
+    scandalActive: false,
+    tenureMonths: 0
+  };
+
+  const exists = pol.cabinet?.some(m => m.role === role);
+  pol.cabinet = exists
+    ? (pol.cabinet ?? []).map(m => (m.role === role ? promoted : m))
+    : [...(pol.cabinet ?? []), promoted];
+
+  const cycle = getCurrentCycle();
+  const mapSeed = (globalThis as { seed?: string }).seed || "ggmg";
+  const rng = Alea(`${mapSeed}-gov-promote-${stateId}-${regionId}-${cycle}`);
+  region.governor = {
+    ...gov,
+    name: generatePersonName(state.culture || 0, rng),
+    age: 30 + Math.floor(rng() * 22),
+    skill: Math.max(2, Math.min(5, Math.round(2 + rng() * 3))),
+    loyalty: 62,
+    tenureMonths: 0
+  };
+
+  appendLeadershipLog([
+    {
+      cycle,
+      stateId,
+      kind: "succession",
+      headline: t("{{state}}: {{name}} promoted to Cabinet", { state: state.name, name: promoted.name }),
+      detail: t("Elevated from {{region}} to {{role}}.", {
+        region: region.name,
+        role: CABINET_ROLE_CATALOG[role].label()
+      })
+    }
+  ]);
+
+  Pack.markChanged();
+  return { ok: true, minister: promoted };
+}
+
 export function advancePoliticalCycle(
   months: number,
   nextCycle: number,
   rng: () => number,
   getStateLegitimacy: (stateId: number) => number,
-  getLowestApprovalEstate: (stateId: number) => EstateId
+  getLowestApprovalEstate: (stateId: number) => EstateId,
+  getEstateApproval?: (stateId: number, estateId: EstateId) => number
 ): PoliticalEventEntry[] {
   if (months <= 0) return [];
   const states = pack.states ?? [];
@@ -319,8 +608,10 @@ export function advancePoliticalCycle(
     const ruler = pol.ruler!;
     const lawId = pol.successionLaw!;
     const lawDef = SUCCESSION_LAW_CATALOG[lawId];
+    const instMods = computeInstitutionModifiers(state);
+    const legit = getStateLegitimacy(state.i);
+    const hasDisloyalGov = (pol.macroRegions ?? []).some(r => (r.governor.loyalty ?? 60) < 35);
 
-    // Active succession crisis countdown
     if (pol.successionCrisis?.active) {
       pol.successionCrisis.monthsRemaining -= months;
       if (pol.successionCrisis.monthsRemaining <= 0) {
@@ -338,17 +629,70 @@ export function advancePoliticalCycle(
       }
     }
 
-    // Age ruler, heir, and cabinet ministers; retire elders in cabinet
     ruler.age = rn(ruler.age + years, 2);
     ruler.tenureMonths += months;
     if (pol.heir) pol.heir.age = rn(pol.heir.age + years, 2);
-    pol.cabinet = (pol.cabinet ?? []).map(m => {
-      const nextAge = rn(m.age + years, 2);
-      if (nextAge >= 72) return createMinister(state, m.role, m.estate, rng);
-      return { ...m, age: nextAge };
-    });
 
-    // End child regency at age 16
+    // Update cabinet cast: traits backfill, aging, loyalty drift, scandals, resignations
+    const nextCabinet: CabinetMinister[] = [];
+    for (const rawMinister of pol.cabinet ?? []) {
+      const m = backfillMinister(rawMinister, state, rng);
+      const nextAge = rn(m.age + years, 2);
+      if (nextAge >= 72) {
+        nextCabinet.push(createMinister(state, m.role, m.estate, rng));
+        continue;
+      }
+
+      const traitDef = m.trait ? MINISTER_TRAIT_CATALOG[m.trait] : undefined;
+      const estateApp = getEstateApproval ? getEstateApproval(state.i, m.estate) : 55;
+      const loyaltyDrift =
+        ((estateApp - 50) * 0.08 + (legit - 50) * 0.06 + (traitDef?.loyaltyDrift ?? 0) - (hasDisloyalGov ? 0.6 : 0)) *
+        months;
+      const nextLoyalty = Math.round(minmax((m.loyalty ?? 65) + loyaltyDrift, 0, 100));
+      let scandalActive = Boolean(m.scandalActive);
+
+      if (!scandalActive && traitDef) {
+        const risk = Math.min(0.4, traitDef.scandalRisk * 0.14 * months * instMods.scandalRiskMult);
+        if (rng() < risk) {
+          scandalActive = true;
+          events.push({
+            cycle: nextCycle,
+            stateId: state.i,
+            kind: "minister_scandal",
+            headline: t("{{state}}: {{name}} implicated in scandal", { state: state.name, name: m.name }),
+            detail: t("{{role}} accused of malpractice (-4 Legitimacy, +3% Graft until purged).", {
+              role: CABINET_ROLE_CATALOG[m.role].label()
+            })
+          });
+        }
+      }
+
+      if (nextLoyalty <= 12) {
+        const replacement = createMinister(state, m.role, m.estate, rng, undefined, undefined, 62);
+        events.push({
+          cycle: nextCycle,
+          stateId: state.i,
+          kind: "minister_resigned",
+          headline: t("{{state}}: {{name}} resigned from Cabinet", { state: state.name, name: m.name }),
+          detail: t("{{role}} stepped down amid low loyalty; replaced by {{next}}.", {
+            role: CABINET_ROLE_CATALOG[m.role].label(),
+            next: replacement.name
+          })
+        });
+        nextCabinet.push(replacement);
+        continue;
+      }
+
+      nextCabinet.push({
+        ...m,
+        age: nextAge,
+        loyalty: nextLoyalty,
+        scandalActive,
+        tenureMonths: (m.tenureMonths ?? 0) + months
+      });
+    }
+    pol.cabinet = nextCabinet;
+
     if (ruler.inRegency && ruler.age >= 16) {
       ruler.inRegency = false;
       delete ruler.regentName;
@@ -366,13 +710,12 @@ export function advancePoliticalCycle(
       });
     }
 
-    // Electoral cycle for republics / elected leadership
+    // Presidential / Non-hereditary Electoral Cycle (Republics without monarch Head of State)
     if (lawDef.usesElections) {
       const term = pol.termMonths || lawDef.defaultTermMonths || 48;
       pol.nextElectionMonths = (pol.nextElectionMonths ?? term) - months;
       if (pol.nextElectionMonths <= 0) {
         pol.nextElectionMonths = term;
-        const legit = getStateLegitimacy(state.i);
         const keepIncumbent = legit >= 58 && ruler.tenureMonths < term * 2 && rng() < 0.55;
         if (keepIncumbent) {
           events.push({
@@ -387,6 +730,19 @@ export function advancePoliticalCycle(
             detail: t("Incumbent mandate renewed for another {{yrs}}-year term.", { yrs: rn(term / 12, 1) })
           });
         } else {
+          const reignYears = rn(ruler.tenureMonths / 12, 1);
+          const cause: RulerEndCause = legit < 50 ? "voted_out" : "term_ended";
+          recordRulerChronicle(pol, {
+            name: ruler.name,
+            title: ruler.title,
+            dynasty: ruler.dynasty,
+            role: "ruler",
+            startedCycle: Math.max(0, nextCycle - Math.max(1, Math.round(ruler.tenureMonths))),
+            endedCycle: nextCycle,
+            reignYears,
+            causeOfEnd: cause
+          });
+
           const nextName = generatePersonName(state.culture || 0, rng);
           pol.ruler = {
             name: nextName,
@@ -396,7 +752,6 @@ export function advancePoliticalCycle(
             traits: pickDistinctTraits(rng, 2),
             tenureMonths: 0
           };
-          // Rotate Treasurer on administration handover
           if (pol.cabinet?.length) {
             const dominant = ESTATE_IDS[Math.floor(rng() * ESTATE_IDS.length)];
             pol.cabinet = pol.cabinet.map(m =>
@@ -419,11 +774,20 @@ export function advancePoliticalCycle(
       continue;
     }
 
-    // Lifetime ruler mortality check
     const annualMortality = ruler.age >= 75 ? 0.16 : ruler.age >= 65 ? 0.065 : ruler.age >= 50 ? 0.02 : 0.004;
     const deathChance = 1 - (1 - annualMortality) ** years;
     if (rng() < deathChance) {
-      const legit = getStateLegitimacy(state.i);
+      recordRulerChronicle(pol, {
+        name: ruler.name,
+        title: ruler.title,
+        dynasty: ruler.dynasty,
+        role: "ruler",
+        startedCycle: Math.max(0, nextCycle - Math.max(1, Math.round(ruler.tenureMonths))),
+        endedCycle: nextCycle,
+        reignYears: rn(ruler.tenureMonths / 12, 1),
+        causeOfEnd: "natural"
+      });
+
       const title = pickRulerTitle(pol.constitution, state.formName);
       const oldHeir = pol.heir;
 
@@ -502,7 +866,6 @@ export function advancePoliticalCycle(
           });
         }
       } else {
-        // Non-hereditary lifelong executive (Elective Crown, Conclave, Marshal Appointment)
         const nextName = generatePersonName(state.culture || 0, rng);
         pol.ruler = {
           name: nextName,
@@ -527,6 +890,6 @@ export function advancePoliticalCycle(
     }
   }
 
-  appendLogEntries(events);
+  appendLeadershipLog(events);
   return events;
 }

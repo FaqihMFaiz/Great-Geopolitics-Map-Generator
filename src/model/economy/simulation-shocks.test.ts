@@ -6,7 +6,7 @@ import { Markets } from "@/model/economy/markets-generator";
 import { Output } from "@/model/economy/output";
 import { Production } from "@/model/economy/production-generator";
 import { Prosperity } from "@/model/economy/prosperity";
-import { DEBT_CEILING_RATIO, EconomySimulation, MAX_HISTORY_POINTS } from "@/model/economy/simulation";
+import { ANNUAL_GDP_DAYS, DEBT_CEILING_RATIO, EconomySimulation, MAX_HISTORY_POINTS } from "@/model/economy/simulation";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { Trade } from "@/model/economy/trade";
 import { TradeRoutes } from "@/model/economy/trade-routes";
@@ -184,7 +184,7 @@ describe("Pillar 6 & 7: Multi-Cycle Simulation, Debt, Inflation & Economic Shock
 
     // Push Debtorland past DEBT_CEILING_RATIO via heavy existing debt + deficits
     const debtorGdp = Accounts.ofState(2)?.product || 10;
-    pack.states[2].economy.debt = debtorGdp * 12 * (DEBT_CEILING_RATIO + 0.5);
+    pack.states[2].economy.debt = debtorGdp * ANNUAL_GDP_DAYS * (DEBT_CEILING_RATIO + 0.8);
     pack.states[2].economy.treasuryReserve = 0;
 
     const crisisStep = EconomySimulation.simulateMonth({ rollShocks: false });
@@ -395,13 +395,13 @@ describe("Pillar 6 & 7: Multi-Cycle Simulation, Debt, Inflation & Economic Shock
 
     // 1. Sovereign debt restructuring haircut when exceeding DEBT_RESTRUCTURE_RATIO (4.2x)
     const debGdp = Math.max(10, Accounts.ofState(2)?.product || 10);
-    pack.states[2].economy.debt = debGdp * 12 * 6.0;
+    pack.states[2].economy.debt = debGdp * ANNUAL_GDP_DAYS * 6.0;
     pack.states[2].economy.lenderStateId = 1;
     pack.states[2].economy.treasuryReserve = 0;
 
     const restRes = EconomySimulation.simulateMonth({ rollShocks: false });
     expect(restRes.restructurings).toContain(2);
-    expect(pack.states[2].economy.debt).toBeLessThan(debGdp * 12 * 4.0);
+    expect(pack.states[2].economy.debt).toBeLessThan(debGdp * ANNUAL_GDP_DAYS * 4.0);
     expect(pack.states[2].economy.creditPenalty || 0).toBeGreaterThan(0);
     expect(pack.states[2].economy.lenderStateId).toBe(1); // sticky creditor preserved
 

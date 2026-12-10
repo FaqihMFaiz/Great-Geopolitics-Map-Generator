@@ -8,6 +8,7 @@ import { Stability } from "@/model/political/stability";
 import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { getFileName } from "@/services/io/file-name";
 import { downloadReportPdf, type PdfReportBlock, type PdfReportDocument } from "@/services/io/pdf";
@@ -736,6 +737,7 @@ function afterSimStep(res: SimulationStepResult): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
   refreshEditors();
 
   const msg = t("Simulated {{cycles}} cycles ({{months}} mo)", {
@@ -872,6 +874,7 @@ function wireEvents(host: HTMLElement): void {
       EconomicLenses.redraw();
       PoliticalLenses.redraw();
       DiplomaticLenses.redraw();
+      GovernanceLenses.redraw();
       refreshEditors();
       tip(t("Simulation history reset"), false, "success", 2000);
       return;
@@ -906,6 +909,7 @@ function wireEvents(host: HTMLElement): void {
       Politics.resolveCrisis(+act.dataset.state);
       PoliticalLenses.redraw();
       DiplomaticLenses.redraw();
+      GovernanceLenses.redraw();
       refreshEditors();
       render();
       tip(t("Concessions ended active crisis"), false, "success", 2000);
@@ -915,6 +919,7 @@ function wireEvents(host: HTMLElement): void {
       Politics.suppressUnrest(+act.dataset.state, +act.dataset.prov);
       PoliticalLenses.redraw();
       DiplomaticLenses.redraw();
+      GovernanceLenses.redraw();
       refreshEditors();
       render();
       tip(t("Suppressed provincial unrest (-25% separatism)"), false, "success", 2000);

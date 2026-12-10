@@ -36,6 +36,7 @@ import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { unfog } from "@/renderers/overlays/fogging";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { Services } from "@/services";
 import { toggleSaveReminder } from "@/services/autosave";
@@ -363,6 +364,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     link: true,
     aliases: "diplomacy wars peace treaties blocs subjects infamy crises congresses csv pdf",
     run: () => Controllers.DiplomacyLedger.open()
+  },
+  {
+    id: "openGovernanceLedger",
+    name: t("Global Laws & Governance Ledger"),
+    link: true,
+    aliases: "laws autonomy charters macro regions governors viceroyalties admin reach integration csv pdf",
+    run: () => Controllers.GovernanceLedger.open()
   },
   {
     id: "editTradeAnimationButton",
@@ -1020,6 +1028,7 @@ function regenerateStates(): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
 }
 
 function regenerateBurgs(): void {
@@ -1031,6 +1040,7 @@ function regenerateBurgs(): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
 }
 
 function regenerateEconomy(parts: Set<EconomyPart>): void {
@@ -1068,6 +1078,7 @@ function regenerateEconomy(parts: Set<EconomyPart>): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
 }
 
 function regenerateEmblems(): void {

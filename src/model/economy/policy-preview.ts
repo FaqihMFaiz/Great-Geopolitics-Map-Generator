@@ -14,6 +14,7 @@ import { Markets } from "@/model/economy/markets-generator";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { TradeDiplomacy } from "@/model/economy/trade-diplomacy";
+import { getWelfareLawEffects } from "@/model/political/law-modifiers";
 import { Military } from "@/model/political/military-generator";
 import { Politics } from "@/model/political/politics";
 import { Stability } from "@/model/political/stability";
@@ -46,6 +47,9 @@ export type PolicySnapshot = {
   spent: number;
   subsidies: number;
   seigniorage: number;
+  welfare?: number;
+  institutionUpkeep?: number;
+  armyPayroll?: number;
 };
 
 export type PolicyProjection = {
@@ -202,7 +206,12 @@ export function projectStatePolicy(stateId: number, draft: PolicyDraft): PolicyP
       budgetAcc.pollTax +
       budgetAcc.marketFees +
       budgetAcc.adjustments;
-  const currentSeigniorage = Math.max(0, currentCollected) * currentMint * 0.6;
+  const currentSeigniorage = state.economy.seigniorage ?? rn(Math.max(0, currentCollected) * currentMint * 0.6, 2);
+  const currentWelfare =
+    state.economy.welfareSpent ?? rn(Math.max(0, currentCollected) * getWelfareLawEffects(state).upkeepShare, 2);
+  const currentInstitutionUpkeep =
+    state.economy.institutionSpent ?? (Taxes.getInstitutionDailyUpkeep?.(state, currentCollected) || 0);
+  const currentArmyPayroll = state.economy.armyPayroll ?? (Taxes.getArmyDailyPayroll?.(state) || 0);
   const baseProsperityPct = rn((accounts?.prosperity ?? 0) * 100, 2);
   const baseTradeBal = rn(tradeAcc.exports - tradeAcc.imports, 2);
   const baseInflationPct = rn((state.economy.inflation || 0) * 100, 2);
@@ -217,7 +226,10 @@ export function projectStatePolicy(stateId: number, draft: PolicyDraft): PolicyP
     collected: rn(currentCollected, 2),
     spent: rn(currentSpent, 2),
     subsidies: rn(state.economy.subsidySpent || budgetAcc.subsidies || 0, 2),
-    seigniorage: rn(currentSeigniorage, 2)
+    seigniorage: rn(currentSeigniorage, 2),
+    welfare: rn(currentWelfare, 2),
+    institutionUpkeep: rn(currentInstitutionUpkeep, 2),
+    armyPayroll: rn(currentArmyPayroll, 2)
   };
 
   if (sameDraft(state, draft)) {
@@ -333,8 +345,29 @@ export function projectStatePolicy(stateId: number, draft: PolicyDraft): PolicyP
       : newAllocated * (1 - projCurbedCorr / 100);
 
   const projSeigniorage = positiveCollected * draft.mintingRate * 0.6;
-  const seigniorageDelta = projSeigniorage - currentSeigniorage;
-  const projTreasury = projCollected - projPocketed - projSpent - projSubsidies + seigniorageDelta;
+  const projWelfare = rn(positiveCollected * getWelfareLawEffects(state).upkeepShare, 2);
+  const projInstitutionUpkeep = Taxes.getInstitutionDailyUpkeep?.(state, projCollected) || 0;
+  const projArmyPayroll = Taxes.getArmyDailyPayroll?.(state) || 0;
+  const curLedgerBal =
+    currentCollected +
+    currentSeigniorage -
+    (state.economy.pocketed ?? budgetAcc.corruption ?? 0) -
+    currentSpent -
+    (state.economy.subsidySpent ?? budgetAcc.subsidies ?? 0) -
+    currentWelfare -
+    currentInstitutionUpkeep -
+    currentArmyPayroll;
+  const baselineOffset = (state.economy.treasury || 0) - curLedgerBal;
+  const projTreasury =
+    projCollected +
+    projSeigniorage -
+    projPocketed -
+    projSpent -
+    projSubsidies -
+    projWelfare -
+    projInstitutionUpkeep -
+    projArmyPayroll +
+    baselineOffset;
 
   // Inflation delta mirrors simulation target: 0.85 * mint + scarcity push from embargoes/tariffs
   let curTradeBlockShare = 0;
@@ -458,7 +491,10 @@ export function projectStatePolicy(stateId: number, draft: PolicyDraft): PolicyP
     collected: rn(projCollected, 2),
     spent: rn(projSpent, 2),
     subsidies: rn(projSubsidies, 2),
-    seigniorage: rn(projSeigniorage, 2)
+    seigniorage: rn(projSeigniorage, 2),
+    welfare: rn(projWelfare, 2),
+    institutionUpkeep: rn(projInstitutionUpkeep, 2),
+    armyPayroll: rn(projArmyPayroll, 2)
   };
 
   const politics = Politics.previewFiscalImpact(stateId, draft) ?? undefined;

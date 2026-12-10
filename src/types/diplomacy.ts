@@ -1,3 +1,5 @@
+import type { SubjectIntegrationState } from "@/types/regions";
+
 export type DiplomacyEditMode = "simulation" | "sandbox";
 
 export type TreatyKind =
@@ -133,7 +135,10 @@ export type DiplomacyEventKind =
   | "crisis_resolved"
   | "province_ceded"
   | "province_occupied"
-  | "battle_fought";
+  | "battle_fought"
+  | "subject_integration_started"
+  | "subject_integrated"
+  | "region_devolved";
 
 export type DiplomacyLogEntry = {
   id: string;
@@ -159,6 +164,7 @@ export type StateDiplomacyMeta = {
   claimedSuccessionTargets?: number[];
   diplomaticCapacityBonus?: number;
   aiPersonality?: AiPersonalityId;
+  integration?: SubjectIntegrationState;
 };
 
 export type DiplomacyWorldHistoryEntry = {
@@ -286,6 +292,7 @@ export type SubjectSummary = {
   libertyDesire: number;
   rebellious: boolean;
   supporters: number[];
+  integration?: SubjectIntegrationState;
 };
 
 export type GreatPowerEntry = {
@@ -324,6 +331,7 @@ export type StateDiplomacySnapshot = {
   overlordId: number | null;
   subjectTier: SubjectTier | null;
   libertyDesire: LibertyDesireBreakdown | null;
+  overlordIntegration?: SubjectIntegrationState | null;
   subjects: SubjectSummary[];
   bloc: PowerBloc | null;
   coalitionsAgainstMe: PowerBloc[];

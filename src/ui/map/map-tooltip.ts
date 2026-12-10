@@ -16,6 +16,7 @@ import { Layers } from "@/renderers/layers";
 import { isDevelopmentOverlayShown } from "@/renderers/overlays/development-overlay";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { Good } from "@/types/economy";
 import type { Point } from "@/types/global";
@@ -394,6 +395,10 @@ function showLayerTip(point: Point, cellId: number, gridCellId: number, isLand: 
   if (DiplomaticLenses.isAnyActive() && isLand) {
     const dipLensTip = DiplomaticLenses.getCellTip(cellId);
     if (dipLensTip) return void tip(dipLensTip);
+  }
+  if (GovernanceLenses.isAnyActive() && isLand) {
+    const govLensTip = GovernanceLenses.getCellTip(cellId);
+    if (govLensTip) return void tip(govLensTip);
   }
   if (Layers.isOn("biomes") && cells.biome[cellId]) {
     const biomeId = cells.biome[cellId];

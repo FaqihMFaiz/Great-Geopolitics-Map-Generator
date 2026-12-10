@@ -42,7 +42,8 @@ const REFRESHABLE_EDITORS = [
   "economySimulationRefresh",
   "economicLedgerRefresh",
   "politicalLedgerRefresh",
-  "diplomacyLedgerRefresh"
+  "diplomacyLedgerRefresh",
+  "governanceLedgerRefresh"
 ];
 
 /** Close dialogs about one entity: after a regeneration their ids may name another */

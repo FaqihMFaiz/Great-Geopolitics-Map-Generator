@@ -4,6 +4,7 @@ import { DEAL_KINDS, Deals } from "@/model/economy/deals";
 import { EconomicShocks } from "@/model/economy/economic-shocks";
 import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
+import { ANNUAL_GDP_DAYS } from "@/model/economy/simulation";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
@@ -397,7 +398,7 @@ export function computeTradeSphereLens(): TradeSphereLensData {
     const debt = ownerState.economy?.debt || 0;
     const lenderId = ownerState.economy?.lenderStateId || 0;
     const lenderState = lenderId && lenderId !== ownerStateId ? states[lenderId] : undefined;
-    const debtToGdp = debt > 0 ? debt / Math.max(ownerGdp * 12, 10) : 0;
+    const debtToGdp = debt > 0 ? debt / Math.max(ownerGdp * ANNUAL_GDP_DAYS, 10) : 0;
     const lenderStrong = Boolean(lenderState && !lenderState.removed && debtToGdp >= 0.45);
 
     // A region falls into a Great Power sphere when a larger/high-leverage trade partner or foreign creditor dominates

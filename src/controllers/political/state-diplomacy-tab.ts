@@ -313,6 +313,11 @@ function renderSubjectsAndClaimsSection(d: StateDossier): string {
           · ${t("Tribute")}: <b>${rn((d.state.diplomacyMeta?.tributeRate ?? def.tributeShare) * 100)}%</b>
         </span>
         <span class="so-export-group">
+          ${
+            snap.overlordIntegration
+              ? `<span class="so-badge warn" data-tip="${escapeHtml(snap.overlordIntegration.pauseReason || t("Integration advances monthly until 100%, absorbing this realm into its overlord"))}">${t("Being Integrated")}: ${rn(snap.overlordIntegration.progress)}%</span>`
+              : ""
+          }
           <span class="so-badge ${lib.rebellious ? "warn" : ""}" data-tip="${escapeHtml(tipText)}">${t("Liberty Desire")}: ${lib.total}%</span>
           <button type="button" class="so-mini-btn" data-action="declareIndependence" data-id="${snap.overlordId}">${t("Declare Independence")}</button>
         </span>
@@ -340,6 +345,11 @@ function renderSubjectsAndClaimsSection(d: StateDossier): string {
             `<option value="${tid}"${tid === sub.tier ? " selected" : ""}>${escapeHtml(SUBJECT_TIERS[tid].label)}</option>`
         ).join("");
         const supportersText = sub.supporters.length ? sub.supporters.map(getStateDisplayName).join(", ") : "—";
+        const integ = sub.integration;
+        const integHtml = integ
+          ? `<span class="so-badge ${integ.paused ? "warn" : "accent"}" data-tip="${escapeHtml(integ.pauseReason || t("+{{rate}}%/mo toward full annexation into a new Macro-Region", { rate: integ.monthlyRate }))}">${integ.paused ? t("Paused") : t("Integrating")} ${rn(integ.progress)}%</span>
+             <button type="button" class="so-mini-btn" data-action="cancelSubjectIntegration" data-id="${sub.stateId}">${t("Cancel")}</button>`
+          : `<button type="button" class="so-mini-btn" data-action="startSubjectIntegration" data-id="${sub.stateId}" data-tip="${t("Begin multi-cycle annexation into your realm (requires Liberty Desire < 50% and Opinion >= +15 in Simulation Mode)")}">${t("Integrate")}</button>`;
         return `<tr>
           <td><button type="button" class="so-link-btn" data-action="inspectState" data-id="${sub.stateId}">${escapeHtml(sub.name)}</button></td>
           <td><select class="so-pol-cabinet-select" data-subject-tier data-subject-id="${sub.stateId}">${tierSelect}</select></td>
@@ -348,6 +358,7 @@ function renderSubjectsAndClaimsSection(d: StateDossier): string {
           <td>${escapeHtml(supportersText)}</td>
           <td class="right">
             <span class="so-export-group">
+              ${integHtml}
               <select class="so-pol-cabinet-select" data-press-law-category data-subject-id="${sub.stateId}" aria-label="${t("Harmonize Statute")}">${pressCatOpts}</select>
               <button type="button" class="so-mini-btn" data-action="pressSubjectLaw" data-id="${sub.stateId}" data-tip="${t("Impose your state's statute onto this subject (-12 trust, +10 turmoil)")}">${t("Press Law")}</button>
               <button type="button" class="so-mini-btn" data-action="releaseSubject" data-id="${sub.stateId}">${t("Release")}</button>

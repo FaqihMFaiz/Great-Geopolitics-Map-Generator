@@ -50,13 +50,14 @@ class SocialStrataModule {
     foodGoods: Good[];
     baseCost: number;
     marketsByState: Map<number, Market[]>;
+    marketsByProvince: Map<number, Market[]>;
   } | null = null;
 
   private ensureIndex() {
     const goodsList = options?.map?.goods ?? [];
     const rev = typeof Pack?.revision === "number" ? Pack.revision : 0;
     const mRev = typeof Markets?.revision === "number" ? Markets.revision : 0;
-    const sources = [pack?.deals, rev, mRev, goodsList, pack?.markets];
+    const sources = [pack?.deals, rev, mRev, goodsList, pack?.markets, pack?.cells?.province, pack?.cells?.market];
     if (this.indexData && sources.every((v, i) => v === this.indexSources[i])) return this.indexData;
 
     const foodGoods = goodsList.filter(g => (g.demandCoverage?.food || 0) > 0);
@@ -70,8 +71,10 @@ class SocialStrataModule {
       : getNeedsCost(goodsList) * 0.4;
 
     const marketsByState = new Map<number, Market[]>();
+    const marketById = new Map<number, Market>();
     for (const market of pack?.markets ?? []) {
       if (!market?.i) continue;
+      marketById.set(market.i, market);
       const sId = Markets.getState(market);
       let arr = marketsByState.get(sId);
       if (!arr) {
@@ -81,8 +84,38 @@ class SocialStrataModule {
       arr.push(market);
     }
 
+    const marketsByProvince = new Map<number, Market[]>();
+    const cells = pack?.cells;
+    if (cells?.i && cells.province && cells.market) {
+      const provMarketIds = new Map<number, Set<number>>();
+      const addCell = (pid: number, mid: number) => {
+        let set = provMarketIds.get(pid);
+        if (!set) {
+          set = new Set();
+          provMarketIds.set(pid, set);
+        }
+        set.add(mid);
+      };
+      for (const cid of cells.i) {
+        const pid = cells.province[cid];
+        const mid = cells.market[cid];
+        if (!pid || !mid || !marketById.has(mid)) continue;
+        if (cells.pop && (cells.pop[cid] || 0) <= 0) continue;
+        addCell(pid, mid);
+      }
+      for (const cid of cells.i) {
+        const pid = cells.province[cid];
+        const mid = cells.market[cid];
+        if (!pid || !mid || !marketById.has(mid) || provMarketIds.has(pid)) continue;
+        addCell(pid, mid);
+      }
+      for (const [pid, mids] of provMarketIds) {
+        marketsByProvince.set(pid, Array.from(mids, mid => marketById.get(mid)!).filter(Boolean));
+      }
+    }
+
     this.indexSources = sources;
-    this.indexData = { foodGoods, baseCost, marketsByState };
+    this.indexData = { foodGoods, baseCost, marketsByState, marketsByProvince };
     return this.indexData;
   }
 
@@ -125,15 +158,21 @@ class SocialStrataModule {
     return this.summarizeEntity(stateId, accounts);
   }
 
-  /** Province-level 4-stratum breakdown using province pocketed/poll-tax overrides */
-  summarizeProvince(stateId: number, accounts: StrataAccountInputs, pocketed = 0, pollTaxPaid = 0): StrataSummary {
-    return this.summarizeEntity(stateId, accounts, { pocketed, pollTaxPaid });
+  /** Province-level 4-stratum breakdown using province pocketed/poll-tax overrides and local markets */
+  summarizeProvince(
+    stateId: number,
+    accounts: StrataAccountInputs,
+    pocketed = 0,
+    pollTaxPaid = 0,
+    provinceId?: number
+  ): StrataSummary {
+    return this.summarizeEntity(stateId, accounts, { pocketed, pollTaxPaid, provinceId });
   }
 
   private summarizeEntity(
     stateId: number,
     accounts: StrataAccountInputs,
-    overrides?: { pocketed?: number; pollTaxPaid?: number }
+    overrides?: { pocketed?: number; pollTaxPaid?: number; provinceId?: number }
   ): StrataSummary {
     const ruralPopRaw = Math.max(0, accounts.people - accounts.urbanPeople);
     const urbanPop = Math.max(0, accounts.urbanPeople);
@@ -195,11 +234,13 @@ class SocialStrataModule {
     const livingFor = (wage: number) =>
       avgWage > 0 ? minmax(baseProsperity * (0.45 + 0.55 * Math.min(2.2, wage / avgWage)), 0, 1) : baseProsperity;
 
-    const { marketCost, baseCost } = this.getStateStapleCosts(stateId);
+    const { marketCost, baseCost, stockedRatio } = this.getStapleCosts(stateId, overrides?.provinceId);
     const inflation = state?.economy?.inflation || 0;
     const realDiv = 1 + inflation * 0.6;
     const ruralRetention = accounts.rural > 0 ? minmax(peasantIncome / accounts.rural, 0.15, 1) : 0.75;
-    const peasantEffectiveWage = (peasantWage + baseCost * 1.5 * ruralRetention) / realDiv;
+    const subsistenceBase = baseCost + Math.max(0, marketCost - baseCost) * 0.4 * stockedRatio;
+    const subsistenceMult = 2.2 * (0.5 + 0.5 * stockedRatio);
+    const peasantEffectiveWage = (peasantWage + subsistenceBase * subsistenceMult * ruralRetention) / realDiv;
     const realArtisanWage = artisanWage / realDiv;
     const foodBurdenOf = (wage: number) => (wage > 0 ? rn(marketCost / wage, 2) : marketCost > 0 ? 1 : 0);
     const peasantFoodBurden = foodBurdenOf(peasantEffectiveWage);
@@ -272,7 +313,7 @@ class SocialStrataModule {
     const urbanAfford = artisanPeople > 0 ? affordOf(foodBurdenOf(realArtisanWage)) : ruralAfford;
     let stapleAffordability = 1;
     if (peasantPeople > 0 && artisanPeople > 0) {
-      const urbanWeight = minmax(artisanPeople / (peasantPeople + artisanPeople), 0.25, 0.75);
+      const urbanWeight = minmax(artisanPeople / (peasantPeople + artisanPeople), 0.15, 0.75);
       stapleAffordability = rn(ruralAfford * (1 - urbanWeight) + urbanAfford * urbanWeight, 3);
     } else if (peasantPeople > 0) {
       stapleAffordability = rn(ruralAfford, 3);
@@ -305,17 +346,22 @@ class SocialStrataModule {
     return paid;
   }
 
-  /** Market-door and base daily food cost per population point across markets in this state */
-  private getStateStapleCosts(stateId: number): { marketCost: number; baseCost: number } {
+  /** Market-door and base daily food cost per population point across province or state markets */
+  private getStapleCosts(
+    stateId: number,
+    provinceId?: number
+  ): { marketCost: number; baseCost: number; stockedRatio: number } {
     const idx = this.ensureIndex();
-    const { foodGoods, baseCost, marketsByState } = idx;
-    if (!foodGoods.length) return { marketCost: 0, baseCost: 0 };
+    const { foodGoods, baseCost, marketsByState, marketsByProvince } = idx;
+    if (!foodGoods.length) return { marketCost: 0, baseCost: 0, stockedRatio: 1 };
 
     const salesTaxRate = stateId ? pack.states?.[stateId]?.economy?.salesTax || 0 : 0;
-    const stateMarkets = marketsByState.get(stateId) ?? [];
+    const provMarkets = provinceId ? marketsByProvince.get(provinceId) : undefined;
+    const scopedMarkets = provMarkets?.length ? provMarkets : (marketsByState.get(stateId) ?? []);
     let marketCostSum = 0;
     let marketCount = 0;
-    for (const market of stateMarkets) {
+    let stockedCount = 0;
+    for (const market of scopedMarkets) {
       const priceMult = (1 + Markets.getMarginRate(market)) * (1 + salesTaxRate);
       let cheapestStocked = Infinity;
       let cheapestListed = Infinity;
@@ -327,16 +373,19 @@ class SocialStrataModule {
         if (row.stock > 0.01) cheapestStocked = Math.min(cheapestStocked, doorPerCov);
         else cheapestListed = Math.min(cheapestListed, doorPerCov);
       }
-      const chosen = Number.isFinite(cheapestStocked) ? cheapestStocked : cheapestListed;
+      const hasStock = Number.isFinite(cheapestStocked);
+      const chosen = hasStock ? cheapestStocked : cheapestListed;
       if (Number.isFinite(chosen)) {
         marketCostSum += chosen;
         marketCount++;
+        if (hasStock) stockedCount++;
       }
     }
 
     const marketCost =
       marketCount > 0 ? DEMAND_TARGET_FACTORS.food * (marketCostSum / marketCount) : baseCost * (1 + salesTaxRate);
-    return { marketCost, baseCost };
+    const stockedRatio = marketCount > 0 ? stockedCount / marketCount : 1;
+    return { marketCost, baseCost, stockedRatio };
   }
 }
 

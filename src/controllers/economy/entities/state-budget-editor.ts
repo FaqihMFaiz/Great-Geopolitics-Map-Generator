@@ -23,7 +23,9 @@ import { Corruption } from "@/model/economy/corruption";
 import { Goods } from "@/model/economy/goods-generator";
 import { Infrastructure } from "@/model/economy/infrastructure";
 import { type PolicyDraft, type PolicyProjection, projectStatePolicy } from "@/model/economy/policy-preview";
+import { ANNUAL_GDP_DAYS, DAYS_PER_MONTH } from "@/model/economy/simulation";
 import { StateOrders } from "@/model/economy/state-orders";
+import { Taxes } from "@/model/economy/taxes";
 import { MAX_TRANSIT_TOLL, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Military } from "@/model/political/military-generator";
 import {
@@ -309,11 +311,16 @@ function renderForm(state: State): string {
   const inflPct = rn((state.economy.inflation || 0) * 100, 1);
   const mintPct = Math.round((state.economy.mintingRate || 0) * 100);
   const seigniorage = rn(
-    Math.max(0, state.economy.collected || totalCollected) * (state.economy.mintingRate || 0) * 0.6,
+    state.economy.seigniorage ??
+      Math.max(0, state.economy.collected || totalCollected) * (state.economy.mintingRate || 0) * 0.6,
     2
   );
+  const welfareSpent = state.economy.welfareSpent || 0;
+  const institutionSpent = state.economy.institutionSpent ?? Taxes.getInstitutionDailyUpkeep(state);
+  const armyPayroll = state.economy.armyPayroll ?? Taxes.getArmyDailyPayroll(state);
+  const monthlyReserveFlow = rn((state.economy.treasury || 0) * DAYS_PER_MONTH, 2);
   const accGdp = Accounts.ofState(state.i)?.product || 0;
-  const debtRatioPct = accGdp > 0 ? rn((debt / Math.max(accGdp * 12, 10)) * 100, 1) : 0;
+  const debtRatioPct = accGdp > 0 ? rn((debt / Math.max(accGdp * ANNUAL_GDP_DAYS, 10)) * 100, 1) : 0;
   const lenderLabel =
     debt > 0
       ? state.economy.lenderStateId
@@ -344,7 +351,11 @@ function renderForm(state: State): string {
         <tr><th colspan="3" data-tip="${EconomyTerms.budget()}">${t("Expenses & Subsidies")}</th><th class="actions"><button id="stateBudgetReset" type="button" class="icon-arrows-cw" data-tip="${t("Reset the budget and subsidies to defaults")}">${t("Reset")}</button></th></tr>
         ${EXPENSES.map(expense => shareRow(expense, EXPENSE_LABELS[expense], EconomyTerms.expenseTip(expense), budget[expense], amount(-state.economy.spent[expense], "negative"))).join("")}
         ${SUBSIDY_SECTORS.map(subsidyRow).join("")}
+        ${welfareSpent > 0 ? `<tr><td colspan="3" data-tip="${t("Statutory poor relief funded by current welfare law")}">${t("Statutory Poor Relief")}</td>${amount(-welfareSpent, "negative")}</tr>` : ""}
+        ${institutionSpent > 0 ? `<tr><td colspan="3" data-tip="${t("Daily maintenance for upgraded State Institutions")}">${t("Institution Upkeep")}</td>${amount(-institutionSpent, "negative")}</tr>` : ""}
+        ${armyPayroll > 0 ? `<tr><td colspan="3" data-tip="${t("Standing army & wartime mobilization payroll")}">${t("Army Payroll")}</td>${amount(-armyPayroll, "negative")}</tr>` : ""}
         <tr class="total"><td data-tip="${EconomyTerms.stateTreasury()}">${t("Day Balance")}</td><td></td><td id="stateBudgetBalance"></td>${amount(state.economy.treasury, tone(state.economy.treasury), EconomyTerms.stateTreasury())}</tr>
+        <tr><td colspan="3" class="muted" data-tip="${t("Net daily fiscal flow scaled by 30 days/month before debt interest")}">${t("Est. Monthly Flow (×30d)")}</td>${amount(monthlyReserveFlow, tone(monthlyReserveFlow))}</tr>
         ${shareRow("corruption", t("Corruption"), EconomyTerms.corruption(), budget.corruption, amount(-corruption, "negative"))}
       </tbody>
       <tbody>
@@ -361,7 +372,7 @@ function renderForm(state: State): string {
           <td data-tip="${t("Coin debasement raises short-term seigniorage while driving up domestic inflation and eroding real wages")}">${t("Minting / Debasement")}</td>
           <td><input class="minting" type="range" min="0" max="${MAX_MINTING_RATE * 100}" step="1" value="${mintPct}"/></td>
           <td><input class="minting" type="number" min="0" max="${MAX_MINTING_RATE * 100}" step="1" value="${mintPct}"/> %</td>
-          ${amount(seigniorage, seigniorage > 0 ? "positive" : "", t("Estimated monthly seigniorage revenue"), "stateSeigniorage")}
+          ${amount(seigniorage, seigniorage > 0 ? "positive" : "", t("Estimated daily seigniorage revenue"), "stateSeigniorage")}
         </tr>
         ${effect(t("Treasury Reserve"), formatPrice(reserve), t("Accumulated sovereign surplus across simulated months"))}
         <tr><td colspan="2" data-tip="${t("Cumulative sovereign debt and interest rate")}">${t("Sovereign Debt")}</td><td class="muted">${escapeHtml(lenderLabel)}${debt > 0 ? ` · ${debtRatioPct}% GDP` : ""}</td>${amount(debt > 0 ? -debt : 0, debt > 0 ? "negative" : "")}</tr>

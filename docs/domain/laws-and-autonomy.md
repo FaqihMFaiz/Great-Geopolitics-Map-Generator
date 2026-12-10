@@ -54,3 +54,28 @@ Each `Province` (`src/model/political/provinces-generator.ts`, `src/data/autonom
 ### Equilibrium Drift & Cross-System Integration
 - **Equilibrium Target & Drift (`Autonomy.advanceCycle`)**: Non-core autonomy drifts monthly toward an equilibrium set by Constitution `structure`, Bureaucracy law (`merit_civil_service` vs. `hereditary_offices` vs. `local_self_gov`), province remoteness, active charters, and war/crisis pressure.
 - **Cross-System Hooks**: Feeds into Admin Sprawl (`politics.ts`), tax efficiency (`political-modifiers.ts`), unrest & separatism (`unrest.ts`), rural output (`output.ts`), craft output (`production-generator.ts`), cell development drift (`simulation.ts`), industrial upgrade cost (`state-overview.ts`), and frontier war occupation resistance (`warfare.ts`).
+
+## v0.5.2: Macro-Regions, Governors, Devolution & Subject Integration
+
+### Contiguous Macro-Regions & Governors (`src/data/regions.ts`, `src/model/political/regions.ts`)
+- **Automated Contiguous Partitioning:** `Regions.autoPartitionState()` seeds the Crown Capital Region first and uses multi-source BFS over in-state province adjacency (`getProvinceAdjacency()`) to group contiguous provinces into `MacroRegion` viceroyalties/marches sized by Constitution `structure` (`unitary`, `federal`, `feudal`, `confederation`).
+- **Editable Region Controls:** Reassigning provinces checks in-state contiguity and protects the Crown Capital province; states can also **Split** provinces into new governorships (`createRegion`), **Dissolve** non-capital regions (`dissolveRegion`), switch **Regional Directives** (`balanced`, `fiscal_extraction`, `economic_development`, `pacification`, `frontier_defense`), and **Appoint** new estate governors (`appointGovernor`, 8 governor traits, `1–5` skill, `0–100%` loyalty).
+- **Simulation & Cross-System Hooks:** Governors age, drift in loyalty over `Regions.advanceCycle()`, spark `governor_crisis` separatism if disloyal (`loyalty < 25`), and feed into Admin Sprawl relief (`politics.ts`), tax efficiency (`political-modifiers.ts`), unrest (`unrest.ts`), rural/craft/dev rates (`output.ts`, `production-generator.ts`, `simulation.ts`), provincial autonomy targets (`autonomy.ts`), and occupation defense (`warfare.ts`).
+
+### Devolution & Multi-Cycle Subject Integration (`src/model/political/devolution.ts`)
+- **Devolve Macro-Region (`devolveMacroRegion`):** Spins off a non-capital Macro-Region into a sovereign v0.4 Subject (`Vassal`, `March`, `Protectorate`, `Tributary`, or `Personal Union`) via `States.found()`, preserving existing `Province` boundaries, inheriting statutory laws, installing the regional Governor as ruler, and registering `Diplomacy.setSubjectRelation()`.
+- **Integrate Subject (`startSubjectIntegration`, `advanceSubjectIntegrations`, `completeSubjectIntegration`):** Multi-cycle subject annexation unlocked from **Diplomacy → Subjects & Vassals** (gating `tributary` tiers, `Liberty Desire >= 50%`, `Opinion < +15`, and concurrent cap `2` in Simulation Mode), adding `+15` Liberty Desire during integration, pausing on war or rebellion (`Liberty Desire >= 65%`), and merging provinces back into the overlord as a new integrated Macro-Region at `100%`.
+
+## v0.5.3: Governance Lenses, Global Ledger & Reports
+
+### 4 Interactive Governance Map Lenses (`src/model/political/governance-lenses-data.ts`, `src/renderers/overlays/governance-lenses.ts`)
+1. **Local Autonomy (`autonomy`):** Province-level `0–100%` choropleth showing current autonomy, equilibrium target, status tier, active charters, direct tax retention, and unrest modifiers on hover.
+2. **Macro-Regions & Viceroyalties (`macroRegions`):** Contiguous regional choropleth highlighting Macro-Region boundaries, crown seats, governors (title, estate, trait, skill, loyalty), active directives, disloyal governorships (`loyalty < 35%`), and sprawl relief.
+3. **World Legal Landscape (`legal`):** State-level choropleth defaulting to a composite **Legal Ideology Spectrum** (`Traditionalist` to `Progressive`, `-100..+100`) with a category selector allowing focus on any of the `12` statutory `LawCategoryId` categories plus active legislative bills and reform demands.
+4. **Administrative Reach (`adminReach`):** Supports both **By State** (`admin.capacity / admin.sprawl` ratio, overextension, sprawl saved by Macro-Regions, and corruption penalty) and **By Province** (`(100 - autonomy) × capacity ratio` effective central control).
+- **4-Way Mutual Choropleth Exclusion & Persistence Hygiene:** Switching on any Governance lens clears active Economic (`EconomicLenses`), Political (`PoliticalLenses`), and Diplomatic (`DiplomaticLenses`) choropleths cleanly, integrates into **Layers** and the **Floating Map HUD** (`Gov` domain), renders hover cell tooltips (`map-tooltip.ts`), and strips transient `#governanceLensFill` groups from exported `.map` files (`save.ts`).
+
+### Global Laws & Governance Ledger & Exports (`src/controllers/political/governance-ledger.ts`)
+- Accessible from **Tools → Governance Ledger**, **Floating Map HUD → Governance**, or global **Search** (`openGovernanceLedger`).
+- **4 Multi-Faceted Tabs:** *Legal Codes & Bills* (inline Compromise / Push / Abandon actions + global `Allow AI Law Reforms` toggle), *Autonomy & Charters* (sortable provinces with High-Autonomy filter & map zoom links), *Macro-Regions & Governors* (disloyal governor filter & quick zoom), and *Admin Reach & Integration* (capacity/sprawl ratios & active Subject Integrations with inline cancellation).
+- **Simulation & Export Controls:** Synchronized `+1 Mo`, `+1 Yr`, `+5 Yr`, and `Reset` controls plus per-tab **CSV** downloads and unified Landscape **PDF Report** generation.

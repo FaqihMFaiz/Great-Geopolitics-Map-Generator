@@ -7,6 +7,7 @@ import { legendPositions } from "@/renderers/legend-positions";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
 import { unfog } from "@/renderers/overlays/fogging";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { ensureEl } from "@/utils/node-utils";
 
@@ -16,6 +17,7 @@ export function undraw(): void {
   EconomicLenses.clearDom();
   PoliticalLenses.clearDom();
   DiplomaticLenses.clearDom();
+  GovernanceLenses.clearDom();
   for (const el of ensureEl("deftemp").querySelectorAll("path, clipPath, svg")) el.remove();
   removeLakeEmbellishments();
   ensureEl("coas").innerHTML = ""; // auto-generated emblems are re-created on demand

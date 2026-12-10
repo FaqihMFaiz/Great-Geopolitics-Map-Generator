@@ -818,4 +818,68 @@ describe("Regeneration invalidation & military variation", () => {
     expect(Goods.get(armsDef.i)?.productionMethods?.[0]?.name).toBe("Custom Forge");
     expect(Goods.get(99)?.discoveryThreshold).toBeUndefined();
   });
+
+  it("scopes summarizeProvince staple costs to the province's own markets and tracks empty-market vs normal-market affordability", () => {
+    const grain = makeGood({
+      i: 1,
+      name: "Grain",
+      value: 1.5,
+      tags: ["food"],
+      demandCoverage: { food: 0.75 }
+    });
+    options.map.goods = [grain];
+    Goods.sync();
+
+    globalThis.pack = {
+      biomes: [{ i: 0, habitability: 50 }],
+      burgs: [
+        { i: 0 },
+        { i: 1, cell: 0, state: 1, population: 100 } as Burg,
+        { i: 2, cell: 1, state: 1, population: 100 } as Burg
+      ],
+      cells: {
+        i: [0, 1],
+        state: [1, 1],
+        province: [1, 2],
+        burg: [1, 2],
+        market: [1, 2],
+        biome: [0, 0],
+        culture: [1, 1],
+        religion: [0, 0],
+        pop: [900, 900],
+        f: [1, 1]
+      },
+      provinces: [{ i: 0 }, { i: 1, state: 1, burg: 1 }, { i: 2, state: 1, burg: 2 }],
+      markets: [
+        { i: 1, centerBurgId: 1, color: "#fff", goods: { 1: { stock: 500, price: 1.4 } } } as unknown as Market,
+        { i: 2, centerBurgId: 2, color: "#eee", goods: { 1: { stock: 0, price: 7.5 } } } as unknown as Market
+      ],
+      states: [
+        { i: 0, economy: noFinance() },
+        { i: 1, culture: 1, economy: { ...noFinance(), landTax: 0.04, salesTax: 0.05, pollTax: 0.02 } }
+      ],
+      deals: [[1, 1, 1, 0, 10, 1.4]],
+      cultures: [{ i: 0 }, { i: 1, type: "Generic" }],
+      religions: [{ i: 0 }],
+      zones: []
+    } as unknown as typeof pack;
+    Markets.sync();
+
+    const input = {
+      people: 1000,
+      urbanPeople: 100,
+      rural: 250,
+      manufacturing: 150,
+      trade: 30,
+      prosperity: 0.5,
+      burgWealth: [1.5]
+    };
+
+    const breadbasket = SocialStrata.summarizeProvince(1, input, 0, 0, 1);
+    const starving = SocialStrata.summarizeProvince(1, input, 0, 0, 2);
+
+    expect(breadbasket.stapleAffordability).toBeGreaterThanOrEqual(0.7);
+    expect(starving.stapleAffordability).toBeLessThan(0.7);
+    expect(breadbasket.stapleAffordability).toBeGreaterThan(starving.stapleAffordability);
+  });
 });

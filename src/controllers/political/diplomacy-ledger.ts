@@ -13,6 +13,7 @@ import { formatUnitCasualtiesBreakdown, formatWarCasualties, getWarCasualtyTotal
 import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import { getFileName } from "@/services/io/file-name";
 import { downloadReportPdf, type PdfReportBlock, type PdfReportDocument } from "@/services/io/pdf";
@@ -870,7 +871,7 @@ function afterSimStep(res: SimulationStepResult): void {
   const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems", "military"] as const).filter(
     id => Layers.isOn(id)
   );
-  if (polLayers.length && (res.secessions?.length || res.recruitedTroops)) {
+  if (polLayers.length && (res.secessions?.length || res.recruitedTroops || res.integratedSubjects)) {
     try {
       Layers.draw(...polLayers);
     } catch {
@@ -880,14 +881,20 @@ function afterSimStep(res: SimulationStepResult): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
   refreshEditors();
 
   const msg = t("Simulated {{cycles}} cycles ({{months}} mo)", {
     cycles: res.cyclesRun,
     months: res.monthsAdvanced
   });
-  const extras = res.recruitedTroops ? ` · ${t("{{n}} troops recruited", { n: si(res.recruitedTroops) })}` : "";
-  tip(`${msg}${extras}`, false, "success", 2800);
+  const extras = [
+    res.recruitedTroops ? t("{{n}} troops recruited", { n: si(res.recruitedTroops) }) : "",
+    res.integratedSubjects ? t("{{n}} subject(s) integrated", { n: res.integratedSubjects }) : ""
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  tip(extras ? `${msg} · ${extras}` : msg, false, "success", 2800);
 }
 
 function redrawMapOnBorderChange(): void {
@@ -1024,6 +1031,7 @@ function wireEvents(host: HTMLElement): void {
     if (action === "dissolveBloc" && act.dataset.blocId) {
       if (Diplomacy.dissolvePowerBloc(act.dataset.blocId)) {
         DiplomaticLenses.redraw();
+        GovernanceLenses.redraw();
         refreshEditors();
         render();
         tip(t("Power Bloc dissolved"), false, "warn");
@@ -1080,6 +1088,7 @@ function wireEvents(host: HTMLElement): void {
         if (res.cededProvinces > 0) redrawMapOnBorderChange();
         PoliticalLenses.redraw();
         DiplomaticLenses.redraw();
+        GovernanceLenses.redraw();
         refreshEditors();
         render();
         tip(t("Peace treaty signed"), false, "success");
@@ -1093,6 +1102,7 @@ function wireEvents(host: HTMLElement): void {
         redrawMapOnBorderChange();
         PoliticalLenses.redraw();
         DiplomaticLenses.redraw();
+        GovernanceLenses.redraw();
         refreshEditors();
         render();
         tip(

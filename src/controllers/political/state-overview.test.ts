@@ -184,7 +184,9 @@ import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
 import { Diplomacy } from "@/model/political/diplomacy";
 import { Laws } from "@/model/political/laws";
-import { noFinance } from "@/model/political/states-generator";
+import { Politics } from "@/model/political/politics";
+import { Provinces } from "@/model/political/provinces-generator";
+import { noFinance, States } from "@/model/political/states-generator";
 import { tip } from "@/ui/tooltips";
 import { rn } from "@/utils/number-utils";
 import { StateOverview, type StateOverviewTab } from "./state-overview";
@@ -1391,5 +1393,101 @@ describe("StateOverview", () => {
     expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[2])).toContain("Frontier March");
     document.querySelector<HTMLElement>('[data-action="exportRegionsPdf"]')!.click();
     expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Provincial Autonomy & Charters Summary");
+  });
+
+  it("renders v0.5.2 Regions -> Macro-Regions subtab, split/directive/governor/devolve/export, and Diplomacy Subject Integration", () => {
+    (options.map as any).burgs = { groups: [{ name: "town", isDefault: true, active: true }] };
+    (pack as any).features = [
+      { i: 0, type: "ocean", cells: 1 },
+      { i: 1, type: "land", cells: 4 }
+    ];
+    pack.states[0].diplomacy = [];
+    vi.spyOn(States, "getPoles").mockImplementation(() => {});
+    vi.spyOn(Provinces, "getPoles").mockImplementation(() => {});
+
+    StateOverview.open(1, "regions");
+    const body = document.getElementById("stateOverviewBody")!;
+    body.querySelector<HTMLElement>('[data-subtab="macroRegions"]')!.click();
+    expect(body.textContent).toContain("Contiguous Macro-Regions, Governors & Devolution");
+
+    // Split non-capital province 2 (Northreach) into its own Macro-Region
+    const splitBtn = body.querySelector<HTMLElement>('[data-action="createRegion"][data-id="2"]')!;
+    expect(splitBtn).toBeTruthy();
+    splitBtn.click();
+    expect(pack.states[1].politics!.macroRegions!).toHaveLength(2);
+
+    const outerId = pack.states[1].politics!.macroRegions![1].id;
+    const dirSel = body.querySelector<HTMLSelectElement>(`select[data-region-directive][data-region-id="${outerId}"]`)!;
+    dirSel.value = "fiscal_extraction";
+    dirSel.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(pack.states[1].politics!.macroRegions!.find(r => r.id === outerId)!.directive).toBe("fiscal_extraction");
+
+    const estSel = body.querySelector<HTMLSelectElement>(`select[data-gov-estate][data-region-id="${outerId}"]`)!;
+    estSel.value = "merchants";
+    body.querySelector<HTMLElement>(`[data-action="appointGovernor"][data-region="${outerId}"]`)!.click();
+    expect(pack.states[1].politics!.macroRegions!.find(r => r.id === outerId)!.governor.estate).toBe("merchants");
+
+    // Export Macro-Regions CSV & PDF
+    csvDownloadMock.mockClear();
+    pdfDownloadMock.mockClear();
+    document.querySelector<HTMLElement>('[data-action="exportRegionsCsv"]')!.click();
+    expect(JSON.stringify(csvDownloadMock.mock.calls[0]?.[2])).toContain("Fiscal Extraction");
+    document.querySelector<HTMLElement>('[data-action="exportRegionsPdf"]')!.click();
+    expect(JSON.stringify(pdfDownloadMock.mock.calls[0]?.[1])).toContain("Macro-Regions & Governors Summary");
+
+    // Devolve outer region into a v0.4 Subject (Northreach has burg 2)
+    const tierSel = body.querySelector<HTMLSelectElement>(`select[data-devolve-tier][data-region-id="${outerId}"]`)!;
+    tierSel.value = "march";
+    body.querySelector<HTMLElement>(`[data-action="devolveRegion"][data-region="${outerId}"]`)!.click();
+    expect(pack.states[1].politics!.macroRegions!).toHaveLength(1);
+    const devolved = pack.states.find(s => s?.i > 2 && !s.removed);
+    expect(devolved).toBeTruthy();
+    expect(Diplomacy.getOverlordId(devolved!.i)).toBe(1);
+
+    // Diplomacy tab renders Integrate / Cancel for non-tributary subjects
+    Diplomacy.setEditMode("sandbox");
+    StateOverview.open(1, "diplomacy");
+    const dipBody = document.getElementById("stateOverviewBody")!;
+    dipBody.querySelector<HTMLElement>(`[data-action="startSubjectIntegration"][data-id="${devolved!.i}"]`)!.click();
+    expect(devolved!.diplomacyMeta?.integration?.overlordId).toBe(1);
+    expect(dipBody.textContent).toContain("Integrating");
+
+    dipBody.querySelector<HTMLElement>(`[data-action="cancelSubjectIntegration"][data-id="${devolved!.i}"]`)!.click();
+    expect(devolved!.diplomacyMeta?.integration).toBeUndefined();
+  });
+
+  it("renders Politics tab regime mechanics, institutions, living cabinet, chronicle, and multi-privilege estates", () => {
+    pack.states[1].economy.treasuryReserve = 400;
+    pack.states[1].form = "Monarchy";
+    pack.states[1].politics = {
+      constitution: {
+        executive: "hereditary_monarch",
+        legislature: "parliamentary",
+        judiciary: "independent",
+        franchise: "wealth",
+        structure: "unitary"
+      },
+      privileges: ["noble_tax_exemption"]
+    };
+    Politics.backfillDefaults();
+    StateOverview.open(1, "politics");
+    const body = document.getElementById("stateOverviewBody")!;
+
+    expect(body.textContent).toContain("Head of Government");
+    expect(body.textContent).toContain("Regime-Specific Governance Mechanics");
+    expect(body.textContent).toContain("State Institutions & Administrative Expansion");
+    expect(body.textContent).toContain("Available Privileges (Max 2/estate)");
+
+    // Fund Chancery institution
+    body.querySelector<HTMLElement>('[data-action="upgradeInstitution"][data-inst="chancery"]')!.click();
+    expect(pack.states[1].politics!.institutions?.chancery).toBe(1);
+
+    // Adjust Crown Authority & Abdicate -> shows Chronicle
+    const prevAuth = Politics.analyze(1)!.regimeState.crownAuthority!;
+    body.querySelector<HTMLElement>('[data-action="adjustCrownAuthority"][data-delta="10"]')!.click();
+    expect(Politics.analyze(1)!.regimeState.crownAuthority).toBe(prevAuth + 10);
+
+    body.querySelector<HTMLElement>('[data-action="abdicateRuler"]')!.click();
+    expect(body.textContent).toContain("Ruler & Administration Chronicle");
   });
 });

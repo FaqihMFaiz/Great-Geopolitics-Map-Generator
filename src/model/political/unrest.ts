@@ -6,9 +6,12 @@ import { Corruption } from "@/model/economy/corruption";
 import { Pack } from "@/model/graph/pack-generator";
 import { Autonomy } from "@/model/political/autonomy";
 import { Emblems } from "@/model/political/emblems-generator";
+import { computeInstitutionModifiers } from "@/model/political/institutions";
 import { computeLawModifiers } from "@/model/political/law-modifiers";
 import { generateDynastyName, generatePersonName, pickDistinctTraits } from "@/model/political/leadership";
 import { type Province, Provinces } from "@/model/political/provinces-generator";
+import { computeRegimeMechanicsEffects } from "@/model/political/regime-mechanics";
+import { Regions } from "@/model/political/regions";
 import { type State, States } from "@/model/political/states-generator";
 import { Cultures } from "@/model/society/cultures-generator";
 import type {
@@ -177,6 +180,8 @@ export function computeProvinceUnrestList(
   const acc = Accounts.ofState(state.i);
   const crisisPenalty = state.politics?.activeCrisis ? 10 : 0;
   const lawUnrest = computeLawModifiers(state).unrestMod;
+  const instMods = computeInstitutionModifiers(state);
+  const regimeUnrest = computeRegimeMechanicsEffects(state).unrestMod;
   const worldCycle = pack.states?.[0]?.economy?.simCycle ?? pack.states?.[0]?.worldDiplomacy?.cycle ?? 0;
   const activeBillCat = state.politics?.activeBill?.category;
   const effectiveDemands = (state.politics?.lawDemands ?? []).filter(
@@ -211,8 +216,9 @@ export function computeProvinceUnrestList(
     const provMods = Autonomy.getProvinceModifiers(prov, state, remoteness);
     const autonomous = prov.i !== capitalProvId && (provMods.status === "autonomous_territory" || autoSet.has(prov.i));
 
-    const provAcc = null as { prosperity?: number } | null;
+    const provAcc = typeof Accounts.ofProvince === "function" ? Accounts.ofProvince(prov.i) : null;
     const pros = provAcc?.prosperity ?? acc?.prosperity ?? 0.35;
+    const provAffordability = provAcc?.strata?.stapleAffordability ?? affordability;
     const baseCorr = state.economy?.budget?.corruption || 0;
     const estStab = minmax(
       0.5 +
@@ -258,8 +264,8 @@ export function computeProvinceUnrestList(
       unrest += remoteness * (autonomous ? 8 : 18);
       drivers.push(t("Distant border"));
     }
-    if (affordability < 0.7) {
-      unrest += (0.7 - affordability) * 36;
+    if (provAffordability < 0.7) {
+      unrest += (0.7 - provAffordability) * 36;
       drivers.push(t("Food stress"));
     }
     if (fiscalCrisis) {
@@ -281,9 +287,24 @@ export function computeProvinceUnrestList(
         drivers.push(getProvinceStatusDef(provMods.status).shortLabel());
       }
     }
+    const regionMods = Regions.getProvinceModifiers(prov, state);
+    if (regionMods.unrestMod !== 0) {
+      unrest += regionMods.unrestMod;
+      if (Math.abs(regionMods.unrestMod) >= 3) {
+        drivers.push(regionMods.disloyal ? t("Disloyal Governor") : t("Governor & Region"));
+      }
+    }
     if (lawUnrest !== 0) {
       unrest += lawUnrest;
       if (Math.abs(lawUnrest) >= 3) drivers.push(t("Law code"));
+    }
+    if (instMods.unrestMod !== 0) {
+      unrest += instMods.unrestMod;
+      if (instMods.unrestMod <= -3) drivers.push(t("State institutions"));
+    }
+    if (regimeUnrest !== 0) {
+      unrest += regimeUnrest;
+      if (Math.abs(regimeUnrest) >= 3) drivers.push(t("Regime decree"));
     }
     if (demandUnrest > 0) {
       unrest += demandUnrest;
@@ -482,6 +503,7 @@ export function advanceUnrestAndCrises(
     // Provincial Separatism & Opt-in Breakaway State Secession
     pol.provinceSeparatism ??= {};
     const policyDef = CULTURAL_POLICY_CATALOG[snap.culturalPolicy];
+    const instSepMult = computeInstitutionModifiers(state).separatismMult;
     let secededThisTick = false;
 
     for (const prov of snap.provinceUnrest) {
@@ -497,7 +519,7 @@ export function advanceUnrestAndCrises(
           : prov.autonomous
             ? 0.35
             : 1;
-        sep += (prov.unrest - 38) * 0.55 * years * sepMult * policyDef.separatismGrowthMult;
+        sep += (prov.unrest - 38) * 0.55 * years * sepMult * policyDef.separatismGrowthMult * instSepMult;
       } else if (prov.unrest < 36) {
         sep -= (38 - prov.unrest) * 0.5 * years * (prov.autonomous ? 1.5 : 1);
       }

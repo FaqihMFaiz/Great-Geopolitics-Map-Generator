@@ -36,8 +36,9 @@ export class TradeRoutesModule {
   private cachedTrees = new Map<number, CachedRouteTree>();
   private cachedSources: unknown[] = [];
   private cachedFingerprint = "";
+  private cachedTrafficFingerprint = "";
 
-  private getRouteFingerprint(): string {
+  private getRouteFingerprint(includeInfra = true): string {
     const decima = typeof options !== "undefined" && options?.map?.graph ? getDecima() : 0;
     const spacing = typeof grid !== "undefined" ? (grid?.spacing ?? 0) : 0;
     let portChecksum = 0;
@@ -57,7 +58,10 @@ export class TradeRoutesModule {
           if (s.diplomacy[idx] === "Enemy") enemies += `,${idx}`;
         }
       }
-      const infra = typeof Infrastructure?.getStateLevel === "function" ? rn(Infrastructure.getStateLevel(s.i), 2) : 0;
+      const infra =
+        includeInfra && typeof Infrastructure?.getStateLevel === "function"
+          ? rn(Infrastructure.getStateLevel(s.i), 2)
+          : 0;
       stateParts.push(
         `${s.i}:${infra}:${s.economy?.transitToll || 0}:${s.cells || 0}:${s.provinces?.length || 0}:${enemies}`
       );
@@ -76,14 +80,15 @@ export class TradeRoutesModule {
     ].join("#");
   }
 
-  private isCacheValid(fp = this.getRouteFingerprint()): boolean {
-    if (!this.cachedCosts || fp !== this.cachedFingerprint) return false;
+  private isCacheValid(fp = this.getRouteFingerprint(), expectedFp = this.cachedFingerprint): boolean {
+    if (!this.cachedCosts || fp !== expectedFp) return false;
     const sources = [pack.cells?.routes, pack.markets, pack.states, pack.cells?.state];
     return sources.every((v, i) => v === this.cachedSources[i]);
   }
 
   getCachedTrees(): Map<number, CachedRouteTree> | null {
-    if (!this.cachedTrees.size || !this.isCacheValid()) return null;
+    if (!this.cachedTrees.size || !this.isCacheValid(this.getRouteFingerprint(false), this.cachedTrafficFingerprint))
+      return null;
     return this.cachedTrees;
   }
 
@@ -232,7 +237,8 @@ export class TradeRoutesModule {
     this.cachedCosts = costs;
     this.cachedTrees = trees;
     this.cachedSources = [pack.cells?.routes, pack.markets, pack.states, pack.cells?.state];
-    this.cachedFingerprint = this.getRouteFingerprint();
+    this.cachedFingerprint = this.getRouteFingerprint(true);
+    this.cachedTrafficFingerprint = this.getRouteFingerprint(false);
     return costs;
   }
 

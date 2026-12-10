@@ -504,10 +504,12 @@ describe("a burg's purchases for a need", () => {
 });
 
 describe("workforce", () => {
-  it("is the share of townspeople working in trades, capped", () => {
+  it("is the share of townspeople working in trades, smoothing with diminishing returns past MAX_WORKERS", () => {
     vi.restoreAllMocks();
     expect(production.getWorkers({ population: 10 } as Burg)).toBe(rn(10 * WORKFORCE_SHARE, 2));
-    expect(production.getWorkers({ population: 5000 } as Burg)).toBe(MAX_WORKERS);
+    const large = production.getWorkers({ population: 5000 } as Burg);
+    expect(large).toBeGreaterThan(MAX_WORKERS);
+    expect(large).toBeLessThan(5000 * WORKFORCE_SHARE);
   });
 });
 
@@ -706,7 +708,10 @@ describe("price impact in choosing work", () => {
   });
 
   it("leaves the worker idle when even its smallest step would sell for less than its inputs cost", () => {
-    withEngineDepth(0.05); // half an engine sells for about 9 apiece
+    withEngineDepth(0.05);
+    market.goods[3].price = 3; // inputs cost ~34.7 per batch (> 15 floor revenue)
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    Trade["days"][1]!.listPrice[3] = 3;
     burg.population = 1;
     const { index, day } = prepare();
     // biome-ignore lint/complexity/useLiteralKeys: private test access
@@ -715,7 +720,10 @@ describe("price impact in choosing work", () => {
   });
 
   it("makes in a thin market only what still pays, a step at a time", () => {
-    withEngineDepth(0.2); // half an engine sells for about 27 apiece, and leaves the price at a twelfth
+    withEngineDepth(0.2);
+    market.goods[3].price = 3;
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    Trade["days"][1]!.listPrice[3] = 3;
     catalogue[4].recipes = []; // no ship to put the engines into
     burg.population = 1;
     const { index, day } = prepare();
@@ -895,5 +903,36 @@ describe("overhaul yields and provincial industry", () => {
     const boostedOut = Output.ofCell(0);
     expect(boostedOut[10]).toBeCloseTo(baseOut[10] * 1.3, 1);
     expect(boostedOut[11]).toBeCloseTo(baseOut[11] * 1.3, 1);
+  });
+
+  it("imports food from a cheaper neighboring market when local food prices spike despite local stock", () => {
+    const grain = { ...good(10, "Grain", 1.5), demandCoverage: { food: 0.75 }, carriage: 0.3 };
+    options.map.goods = [...catalogue, grain];
+    Goods.sync();
+    pack.markets = [
+      { i: 1, centerBurgId: 1, color: "#fff", goods: { 10: { stock: 20, price: 4.5 } } },
+      { i: 2, centerBurgId: 2, color: "#000", goods: { 10: { stock: 100, price: 0.8 } } }
+    ] as never;
+    pack.burgs = [
+      { i: 0 } as Burg,
+      { i: 1, cell: 0, x: 0, y: 0, state: 1, population: 10, treasury: 50 } as Burg,
+      { i: 2, cell: 1, x: 100, y: 0, state: 1, population: 10, treasury: 50 } as Burg
+    ];
+    Markets.sync();
+    vi.spyOn(TradeRoutes, "measure").mockReturnValue([
+      new Float32Array(),
+      Float32Array.from([Infinity, 0, 100]),
+      Float32Array.from([Infinity, 100, 0])
+    ]);
+    Trade.measureRoutes();
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    const day = production["createBurgDay"](
+      production["buildProductionIndex"](options.map.goods),
+      pack.burgs[1],
+      pack.markets[0]
+    );
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    const supplier = production["getSupplier"](production["buildProductionIndex"](options.map.goods), day, grain);
+    expect(supplier?.i).toBe(2);
   });
 });

@@ -125,6 +125,7 @@ function prepareMapData(viewOnly = false): string {
   cloneEl.querySelector("#politicalLensFill")?.remove(); // transient political lens choropleths
   cloneEl.querySelector("#diplomaticLensFill")?.remove(); // transient diplomatic lens choropleths
   cloneEl.querySelector("#diplomaticLensFlows")?.remove(); // transient diplomatic war-front arcs
+  cloneEl.querySelector("#governanceLensFill")?.remove(); // transient governance lens choropleths
 
   const serializedSVG = new XMLSerializer().serializeToString(cloneEl);
 

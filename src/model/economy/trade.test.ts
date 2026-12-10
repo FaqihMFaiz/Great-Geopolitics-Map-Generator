@@ -10,7 +10,7 @@ import { rn } from "@/utils/number-utils";
 import { Goods } from "./goods-generator";
 import { MARKET_MARGIN, Markets, MarketsModule } from "./markets-generator";
 import { Routes } from "./routes-generator";
-import { IMPORT_CARRIAGE_FACTOR, PRICE_CURVE, Trade, TradeModule } from "./trade";
+import { IMPORT_CARRIAGE_FACTOR, PRICE_CURVE, PRICE_FLOOR_FACTOR, Trade, TradeModule } from "./trade";
 import { TradeRoutes } from "./trade-routes";
 
 const MARGIN = Markets.getMarginRate(); // a market that paid no license fee
@@ -331,8 +331,8 @@ describe("TradeModule", () => {
       expect(importer.goods[0].price).toBeCloseTo(10); // balanced: the list price, wherever the trades left it
       tradeModule.signalShortage(importer, good, 20); // buyers turned away
       expect(importer.goods[0].price).toBeCloseTo(10 * (60 / 40) ** PRICE_CURVE); // a shortage: above it
-      tradeModule.sell({ burg, good, units: 1000, taxRate: 0 }); // a glut: the floor, 2% of the value
-      expect(importer.goods[0].price).toBe(0.2);
+      tradeModule.sell({ burg, good, units: 1000, taxRate: 0 }); // a glut: hits the price floor
+      expect(importer.goods[0].price).toBe(10 * PRICE_FLOOR_FACTOR);
     });
 
     it("prices a lot at the market's average price over the move it makes, so a big lot pays its own impact", () => {
@@ -392,8 +392,8 @@ describe("TradeModule", () => {
       expect(open(0)).toBe(value); // no supply: its value
       const expected = day.depth[0] as number;
       expect(open(expected)).toBeCloseTo(value * 0.5 ** PRICE_CURVE); // a day's sales
-      expect(open(expected * 3)).toBeCloseTo(value * 0.25 ** PRICE_CURVE); // three days'
-      expect(open(expected * 1000)).toBeCloseTo(value * 0.02); // never below the floor
+      expect(open(expected * 2)).toBeCloseTo(value * (1 / 3) ** PRICE_CURVE); // two days'
+      expect(open(expected * 1000)).toBeCloseTo(value * PRICE_FLOOR_FACTOR); // never below the floor
       expect(day.depth[0]).toBe(expected);
     });
 
@@ -986,6 +986,120 @@ describe("TradeModule", () => {
         [DEAL_KINDS.sale, 3]
       ]);
       expect(globalThis.pack.deals[0][5]).toBe(average);
+    });
+
+    it("redistributeFoodSurpluses() moves food from surplus markets to deficit markets and respects embargoes", () => {
+      const { exporter, importer, good } = setupImport();
+      exporter.goods[0] = { stock: 200, price: 2 };
+      importer.goods[0] = { stock: 2, price: 35 };
+      setRoutes({ 1: 50, 2: 50 });
+
+      // biome-ignore lint/complexity/useLiteralKeys: private access for testing
+      tradeModule["run"] = { books: [], positions: [0, 0, 1] } as never;
+      // biome-ignore lint/complexity/useLiteralKeys: private access for testing
+      tradeModule["days"] = [
+        undefined,
+        {
+          listPrice: [10],
+          depth: [40],
+          demand: [0],
+          supply: [200],
+          rural: [200],
+          carried: [],
+          ruralPeople: 100,
+          cash: 0,
+          income: 0,
+          spent: 0,
+          margin: 0,
+          covered: [],
+          bought: [],
+          pollTaxDue: []
+        },
+        {
+          listPrice: [10],
+          depth: [80],
+          demand: [0],
+          supply: [2],
+          rural: [0],
+          carried: [],
+          ruralPeople: 100,
+          cash: 0,
+          income: 0,
+          spent: 0,
+          margin: 0,
+          covered: [],
+          bought: [],
+          pollTaxDue: []
+        }
+      ] as never;
+
+      tradeModule.redistributeFoodSurpluses();
+      expect(importer.goods[0].stock).toBeGreaterThan(2);
+      expect(exporter.goods[0].stock).toBeLessThan(200);
+      expect(importer.goods[0].price).toBeLessThan(35);
+      expect(ruralDay(1).income).toBeGreaterThan(0);
+      expect(
+        globalThis.pack.deals.some(([, mId, gId, kind]) => mId === 1 && gId === good.i && kind === DEAL_KINDS.input)
+      ).toBe(true);
+
+      // Embargo prevents redistribution
+      globalThis.pack.deals = [];
+      exporter.goods[0] = { stock: 200, price: 2 };
+      importer.goods[0] = { stock: 2, price: 35 };
+      globalThis.pack.states[2].economy.tariffs = [{ states: [1], goods: "all", rate: "embargo" }];
+      tradeModule.redistributeFoodSurpluses();
+      expect(importer.goods[0].stock).toBe(2);
+      expect(globalThis.pack.deals).toHaveLength(0);
+    });
+
+    it("spendRural() imports food from a neighboring market when local food stock is empty", () => {
+      const { exporter, importer, good } = setupImport();
+      exporter.goods[0] = { stock: 80, price: 4 };
+      importer.goods[0] = { stock: 0, price: 25 };
+      setRoutes({ 1: 50, 2: 0 });
+      // biome-ignore lint/complexity/useLiteralKeys: private access for testing
+      tradeModule["run"] =
+        tradeModule["run"] ?? ({ books: [tradeModule["buildBook"](good)], positions: [0, 0, 1] } as never);
+      // biome-ignore lint/complexity/useLiteralKeys: private access for testing
+      tradeModule["days"] = [
+        undefined,
+        {
+          listPrice: [10],
+          depth: [10],
+          demand: [],
+          supply: [80],
+          rural: [80],
+          ruralPeople: 10,
+          cash: 0,
+          income: 0,
+          spent: 0,
+          margin: 0,
+          covered: [],
+          bought: [],
+          pollTaxDue: []
+        },
+        {
+          listPrice: [10],
+          depth: [20],
+          demand: [],
+          supply: [],
+          rural: [],
+          ruralPeople: 50,
+          cash: 40,
+          income: 60,
+          spent: 0,
+          margin: 0,
+          covered: [],
+          bought: [],
+          pollTaxDue: []
+        }
+      ] as never;
+
+      tradeModule.spendRural(importer);
+      expect(ruralDay(2).spent).toBeGreaterThan(0);
+      expect(ruralDay(2).bought[0]).toBeGreaterThan(0);
+      expect(exporter.goods[0].stock).toBeLessThan(80);
+      expect(ruralDay(1).income).toBeGreaterThan(0);
     });
   });
 });

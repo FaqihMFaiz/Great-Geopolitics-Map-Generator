@@ -8,13 +8,13 @@ import { rn } from "@/utils/number-utils";
 import { EconomicShocks } from "./economic-shocks";
 import { Goods } from "./goods-generator";
 
-export const PROSPECT_COST = 50;
+export const PROSPECT_COST = 250;
 export const MAX_INDUSTRIAL_TIER = 3;
 
 export function getProvinceExpandCost(state: State, prov: Province): number {
   const tier = Math.min(MAX_INDUSTRIAL_TIER, Math.max(0, prov.industrialTier || 0));
   return Math.round(
-    80 * (tier + 1) * getEducationIndustryDiscount(state) * Autonomy.getProvinceModifiers(prov, state).expandCostMult
+    350 * (tier + 1) * getEducationIndustryDiscount(state) * Autonomy.getProvinceModifiers(prov, state).expandCostMult
   );
 }
 
@@ -34,7 +34,7 @@ export function advanceStateInvestments(
   let anyEligible = false;
   for (const state of states) {
     if (!state || !levies(state) || state.economy.fiscalCrisis) continue;
-    if ((state.economy.treasuryReserve ?? 0) >= PROSPECT_COST + 60) {
+    if ((state.economy.treasuryReserve ?? 0) >= PROSPECT_COST + 150) {
       anyEligible = true;
       break;
     }

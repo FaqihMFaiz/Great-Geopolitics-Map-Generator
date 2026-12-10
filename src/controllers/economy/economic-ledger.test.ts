@@ -63,6 +63,8 @@ vi.mock("@/model/economy/prosperity", () => ({
 }));
 
 vi.mock("@/model/economy/simulation", () => ({
+  ANNUAL_GDP_DAYS: 360,
+  DAYS_PER_MONTH: 30,
   EconomySimulation: {
     getClock: () => ({ cycle: 12, months: 36 }),
     isAutoShocks: () => true,

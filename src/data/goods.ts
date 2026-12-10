@@ -141,14 +141,13 @@ export const GOODS_DATA: GoodData[] = [
     icon: "goods-grain",
     color: "#F5DEB3",
     value: 1.5,
-    carriage: 0.5,
-    deposits: [3, 5],
+    carriage: 0.3,
+    deposits: [4, 7],
     distribution: "biome(4, 6) && (river() || random(30))",
-    development: 6,
     unit: "wain",
-    demandCoverage: { food: 0.4 },
+    demandCoverage: { food: 0.75 },
     multipliers: { cultureType: { River: 2, Lake: 1.5, Nomadic: 0.5 } },
-    biomeOutput: { 4: 0.08, 6: 0.08 }
+    biomeOutput: { 3: 0.1, 4: 0.24, 5: 0.16, 6: 0.22, 7: 0.12, 8: 0.14 }
   },
   {
     name: "Cattle",
@@ -157,13 +156,12 @@ export const GOODS_DATA: GoodData[] = [
     color: "#56b000",
     value: 2,
     carriage: 0.3,
-    deposits: [3, 4],
+    deposits: [4, 6],
     distribution: "(biome(3, 4) && !elevation()) || (biome(6) && random(70)) || (biome(5) && nth(5))",
-    development: 6,
     unit: "head",
     demandCoverage: { food: 1 },
     multipliers: { cultureType: { Nomadic: 3 } },
-    biomeOutput: { 3: 0.03, 4: 0.04 }
+    biomeOutput: { 2: 0.04, 3: 0.09, 4: 0.1, 5: 0.04, 6: 0.05, 8: 0.04 }
   },
   {
     name: "Fish",
@@ -171,8 +169,8 @@ export const GOODS_DATA: GoodData[] = [
     icon: "goods-fish",
     color: "#7fcdff",
     value: 1.5,
-    carriage: 0.6,
-    deposits: [4, 8],
+    carriage: 0.4,
+    deposits: [5, 9],
     distribution: 'shore(-1) && type("ocean", "freshwater", "salt") || river()',
     unit: "wain",
     demandCoverage: { food: 0.75 },
@@ -190,7 +188,7 @@ export const GOODS_DATA: GoodData[] = [
     unit: "wain",
     demandCoverage: { food: 1 },
     multipliers: { cultureType: { Naval: 0.6, Nomadic: 1.5, Hunting: 3 } },
-    biomeOutput: { 3: 0.01, 6: 0.01, 7: 0.01, 8: 0.02, 9: 0.03, 10: 0.01, 12: 0.01 }
+    biomeOutput: { 3: 0.03, 5: 0.04, 6: 0.03, 7: 0.05, 8: 0.05, 9: 0.07, 10: 0.04, 12: 0.05 }
   },
   {
     name: "Wine",
@@ -218,7 +216,7 @@ export const GOODS_DATA: GoodData[] = [
     distribution: "biome(3) && shore(1, 2)",
     development: 9,
     unit: "barrel",
-    demandCoverage: { food: 0.4 },
+    demandCoverage: { food: 0.5 },
     multipliers: { cultureType: { Generic: 0.8, Nomadic: 0.5 } },
     biomeOutput: { 3: 0.1 }
   },
@@ -259,11 +257,10 @@ export const GOODS_DATA: GoodData[] = [
     carriage: 0.5,
     deposits: [3, 6],
     distribution: "biome(1)",
-    development: 6,
     unit: "wain",
     demandCoverage: { food: 1 },
     multipliers: { cultureType: { Hunting: 0.8, Highland: 0.8 } },
-    biomeOutput: { 1: 0.03 }
+    biomeOutput: { 1: 0.08 }
   },
   {
     name: "Horses",

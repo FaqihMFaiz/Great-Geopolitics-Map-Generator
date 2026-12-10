@@ -23,7 +23,7 @@ Every living pair of states computes an inspectable opinion score built from liv
 - **Culture & Faith Alignment:** `Cultures.getKinship` tier (`+15` same culture, `+8` parent/child/sibling, `+4` same clade, `-6` unrelated under nationalist/kin regimes) and shared state religion (`+10` / `-8`).
 - **Dynastic & Constitutional Ties:** Shared `v0.3.1` ruling dynasty (`+22` with clickable tie-in), matching `v0.3.0` regime family (`+10`), or ideological clash (e.g., Monarchies vs. Revolutionary Republics `-15`, Stratocracies `-8`).
 - **Geopolitical & Economic Friction:** Direct shared border (`-5`), disputed strategic `Chokepoint` (`-12`), active `Trade Pact` / Customs Union (`+12`), Foreign Debt creditor leverage, War Debt Repudiation (`-35`), `Sanctions` / Embargo (`-25`).
-- **Behavioral Trust & Threat:** Historical betrayal/broken pact decay, active Infamy penalty against high-threat conquerors (`0` to `-40`), and shared allies / common rivals (`+10`).
+- **Behavioral Trust & Threat:** Historical betrayal/broken pact decay, distance-scaled active Infamy penalty against high-threat conquerors (`0` to `-40` for neighbors, scaled down with reach, `0` while `"Unknown"`), and shared allies / common rivals (`+10`).
 
 ### Great Power Rankings (`Top 5–8`)
 Every living realm is scored each update on a composite Great Power index combining **GDP** (`Accounts.ofState`), **Nominal Military Power** (`Military`), **Population**, **Banking Hub Liquidity**, **Political Legitimacy**, and **Subject Contributions**:
@@ -66,15 +66,15 @@ Replaces the single upstream `Vassal`/`Suzerain` behavior with 5 distinct tiers 
 - Formalizes diplomatic marriages to forge or reinforce `v0.3.1` shared dynasties (`Politics`), boosting bilateral Trust & Opinion and granting eligible **Succession Claims** when an allied/kin throne enters a Succession Crisis.
 
 ### Multilateral Power Blocs & Infamy / Anti-Hegemonic Coalitions
-- **Named Power Blocs:** Leagues, Ententes, and Hegemonic Spheres (auto-generated alongside regional alliances/suzerains and editable by the player), uniting defense treaties, optional `Customs Union` trade links, and ideological cohesion.
-- **Infamy / Aggressive Expansion (`0–100+`):** Breaking treaties, seizing provinces, or force-vassalizing realms builds Infamy (decays slowly in peace). Passing threat thresholds (`>= 45`) triggers neighbors & rival Great Powers to assemble an **Anti-Hegemonic Coalition** bloc to contain the aggressor.
+- **Named Power Blocs:** Leagues, Ententes, Trade Confederations, and Hegemonic Spheres (auto-generated alongside regional alliances/suzerains and editable by the player), uniting defense treaties (except Trade Confederations), optional `Customs Union` trade links, and ideological cohesion.
+- **Infamy / Aggressive Expansion (`0–100+`):** Breaking treaties, seizing provinces, or force-vassalizing realms builds Infamy (decays faster at peace). Passing threat thresholds (`>= 45`) triggers known, threatened regional neighbors & rival Great Powers (excluding `"Unknown"` realms and subjects, capped at 8 members or `2×` target strength) to assemble an **Anti-Hegemonic Coalition** bloc to contain the aggressor.
 
 ---
 
 ## Hybrid War Engine, Peace Treaties & Great Power Congresses (`v0.4.2`)
 
 ### Active War Tracker
-Named wars (`Second Valoric Succession War`, `Northern Trade War`, `Border Reclamation`, `Independence War`, `Coalition War`) track **Casus Belli**, **War Leaders**, **Attacker/Defender Coalitions**, **Duration**, **Warscore (`-100%` to `+100%`)**, and per-state **War Exhaustion (`0–100`)** feeding directly into `v0.3.2` Provincial Unrest, Estate Approval, and `EconomySimulation` deficits/inflation.
+Named wars (`Second Valoric Succession War`, `Northern Trade War`, `Border Reclamation`, `Independence War`, `Coalition War`) track **Casus Belli**, **War Leaders**, **Attacker/Defender Coalitions** (grouped into shared multi-side conflicts on backfill rather than separate pairwise duels, with selective AI call-to-arms and strength-checked AI war declarations), **Duration**, **Warscore (`-100%` to `+100%`)**, and per-state **War Exhaustion (`0–100`)** feeding directly into `v0.3.2` Provincial Unrest, Estate Approval, and `EconomySimulation` deficits/inflation.
 
 ### Hybrid Strategic + Regiment Map Simulation
 Combines fast multi-cycle macro economics with real map presence using existing `Military` regiments ([military-generator.ts](../../src/model/political/military-generator.ts)) and [battle-screen.ts](../../src/controllers/political/military/battle-screen.ts):

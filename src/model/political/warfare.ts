@@ -1,5 +1,6 @@
 import { Pack } from "@/model/graph/pack-generator";
 import { Autonomy } from "@/model/political/autonomy";
+import { Regions } from "@/model/political/regions";
 import type { DiplomaticWar, WarHistoryEntry } from "@/types/diplomacy";
 import { t } from "@/utils/i18n";
 import { minmax, rn, si } from "@/utils/number-utils";
@@ -365,7 +366,10 @@ export function advanceFrontOccupation(
     if (targetProv?.i && !targetProv.removed && loserSet.has(targetProv.state)) {
       const isCap = targetProv.i === getCapitalProvinceId(targetProv.state, ctx);
       if (!isCap || allowCap) {
-        const defMod = Autonomy.getProvinceModifiers(targetProv, pack.states?.[targetProv.state]).defenseMod;
+        const owner = pack.states?.[targetProv.state];
+        const defMod =
+          Autonomy.getProvinceModifiers(targetProv, owner).defenseMod +
+          Regions.getProvinceModifiers(targetProv, owner).defenseMod;
         if (defMod > 1 && rng() < (defMod - 1) * 0.55) return { newlyOccupied };
         war.occupiedProvinces[targetProv.i] = winnerLeader;
         war.warscore = minmax(rn(war.warscore + (attackersWinning ? 8 : -8), 1), -100, 100);
@@ -393,7 +397,9 @@ export function advanceFrontOccupation(
 
   if (candidates.length) {
     const picked = candidates[Math.floor(rng() * candidates.length)];
-    const defMod = Autonomy.getProvinceModifiers(picked, pack.states?.[picked.state]).defenseMod;
+    const owner = pack.states?.[picked.state];
+    const defMod =
+      Autonomy.getProvinceModifiers(picked, owner).defenseMod + Regions.getProvinceModifiers(picked, owner).defenseMod;
     if (defMod > 1 && rng() < (defMod - 1) * 0.55) return { newlyOccupied };
     war.occupiedProvinces[picked.i] = winnerLeader;
     war.warscore = minmax(rn(war.warscore + (attackersWinning ? 8 : -8), 1), -100, 100);

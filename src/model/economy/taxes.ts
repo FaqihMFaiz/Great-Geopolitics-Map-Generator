@@ -1,8 +1,13 @@
 import { sum } from "d3";
 import { getTotalSubsidyShare } from "@/data/economic-doctrines";
 import { EXPENSES } from "@/data/expenses";
-import { getTaxLawChannelMultipliers, getWelfareLawEffects } from "@/model/political/law-modifiers";
+import {
+  computeLawModifiers,
+  getTaxLawChannelMultipliers,
+  getWelfareLawEffects
+} from "@/model/political/law-modifiers";
 import { getDiplomaticTradeDiscount, getPoliticalTaxEfficiency } from "@/model/political/political-modifiers";
+import type { State } from "@/model/political/states-generator";
 import type { Deal } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
 import { Corruption } from "./corruption";
@@ -46,15 +51,47 @@ class TaxesModule {
       const subsidySpent = subsidyShare ? rn((Math.max(0, collected) * subsidyShare) / 100, 2) : 0;
       const welfareEffects = getWelfareLawEffects(state);
       const welfareSpent = welfareEffects.upkeepShare ? rn(Math.max(0, collected) * welfareEffects.upkeepShare, 2) : 0;
+      const seigniorage = rn(Math.max(0, collected) * (state.economy.mintingRate || 0) * 0.6, 2);
+      const institutionSpent = this.getInstitutionDailyUpkeep(state, collected);
+      const armyPayroll = this.getArmyDailyPayroll(state);
       state.economy.collected = collected;
       state.economy.pocketed = pocketed;
       state.economy.subsidySpent = subsidySpent;
       state.economy.welfareSpent = welfareSpent;
+      state.economy.seigniorage = seigniorage;
+      state.economy.institutionSpent = institutionSpent;
+      state.economy.armyPayroll = armyPayroll;
       state.economy.treasury = rn(
-        collected - pocketed - sum(Object.values(state.economy.spent)) - subsidySpent - welfareSpent,
+        collected +
+          seigniorage -
+          pocketed -
+          sum(Object.values(state.economy.spent)) -
+          subsidySpent -
+          welfareSpent -
+          institutionSpent -
+          armyPayroll,
         2
       );
     }
+  }
+
+  getInstitutionDailyUpkeep(state: State | undefined, collected = state?.economy?.collected || 0): number {
+    const inst = state?.politics?.institutions;
+    if (!inst) return 0;
+    const totalTiers = Object.values(inst).reduce((acc, tier) => acc + Math.max(0, tier || 0), 0);
+    if (totalTiers <= 0) return 0;
+    const posCol = Math.max(0, collected);
+    return rn(Math.min(Math.max(totalTiers * 0.4, posCol * 0.25), totalTiers * (0.4 + posCol * 0.008)), 2);
+  }
+
+  getArmyDailyPayroll(state: State | undefined): number {
+    if (!state?.i || state.removed || !state.military?.length) return 0;
+    let troops = 0;
+    for (const reg of state.military) troops += reg?.a || 0;
+    if (troops <= 0) return 0;
+    const milLawMult = Math.max(0.65, 1 + (computeLawModifiers(state).militaryUpkeepMod || 0));
+    const warMult = state.diplomacy?.includes("Enemy") ? 1.4 : 1;
+    return rn((troops / 1000) * 1.2 * milLawMult * warMult, 2);
   }
 
   getTaxesByState(): { salesTax: number[]; tariffs: number[]; exportDuties?: number[] } {

@@ -115,7 +115,11 @@ export interface StateFinance {
   subsidies?: StateSubsidies; // % of collected taxes spent subsidizing rural/craft/trade
   subsidySpent?: number; // currency spent on subsidies last run
   welfareSpent?: number; // currency spent on statutory poor relief last run
+  seigniorage?: number; // currency gained from minting/debasement last run
+  institutionSpent?: number; // daily sovereign institution upkeep last run
+  armyPayroll?: number; // daily military payroll last run
   lastMigrationNet?: number; // net cross-border migration flow last simulation step
+  lastUrbanizationNet?: number; // net internal rural-to-urban migration % last simulation step
   customsUnion?: string; // customs union id
   tradePacts?: Record<number, TradePactType>; // bilateral partner state id -> trade pact
   transitToll?: number; // share (0–0.25) levied on third-party transit trade
@@ -1036,16 +1040,20 @@ class StatesModule {
 
       ap = sum(attackers.map(a => statePops[a] * states[a].expansionism)); // attackers joined power
       dp = sum(defenders.map(d => statePops[d] * states[d].expansionism)); // defender joined power
+      const MAX_INITIAL_WAR_ALLIES = 2;
 
       // defender allies join
+      let defAlliesJoined = 0;
       dd.forEach((r, d) => {
-        if (r !== "Ally" || states[d].diplomacy!.includes("Vassal")) return;
+        if (defAlliesJoined >= MAX_INITIAL_WAR_ALLIES) return;
+        if (r !== "Ally" || states[d].diplomacy!.includes("Vassal") || states[d].diplomacy!.includes("Enemy")) return;
         if (states[d].diplomacy![attacker] !== "Rival" && ap / dp > 2 * gauss(1.6, 0.8, 0, 10, 2)) {
-          const reason = states[d].diplomacy!.includes("Enemy") ? "Being already at war," : `Frightened by ${an},`;
+          const reason = `Frightened by ${an},`;
           war.push(`${reason} ${states[d].name} severed the defense pact with ${dn}`);
           dd[d] = states[d].diplomacy![defender] = "Suspicion";
           return;
         }
+        defAlliesJoined++;
         defenders.push(d);
         dp += statePops[d] * states[d].expansionism;
         war.push(`${dn}'s ally ${states[d].name} joined the war on defenders side`);
@@ -1062,8 +1070,16 @@ class StatesModule {
       });
 
       // attacker allies join if the defender is their rival or joined power > defenders power and defender is not an ally
+      let atkAlliesJoined = 0;
       ad.forEach((r, d) => {
-        if (r !== "Ally" || states[d].diplomacy!.includes("Vassal") || defenders.includes(d)) return;
+        if (atkAlliesJoined >= MAX_INITIAL_WAR_ALLIES) return;
+        if (
+          r !== "Ally" ||
+          states[d].diplomacy!.includes("Vassal") ||
+          states[d].diplomacy!.includes("Enemy") ||
+          defenders.includes(d)
+        )
+          return;
         const name = states[d].name;
         if (states[d].diplomacy![defender] !== "Rival" && (P(0.2) || ap <= dp * 1.2)) {
           war.push(`${an}'s ally ${name} avoided entering the war`);
@@ -1075,6 +1091,7 @@ class StatesModule {
           return;
         }
 
+        atkAlliesJoined++;
         attackers.push(d);
         ap += statePops[d] * states[d].expansionism;
         war.push(`${an}'s ally ${name} joined the war on attackers side`);
@@ -1372,12 +1389,18 @@ class StatesModule {
     const people = urban + (state.rural || 0);
     const primacy = urban ? (pack.burgs[state.capital]?.population || 0) / urban : 1;
     const mostBurgs = Math.max(1, ...pack.states.filter(s => s.i && !s.removed).map(s => s.burgs || 0));
-    return {
+    const expenses: Record<Expense, number> = {
       court: Math.round(base.court * (0.5 + Math.min(1, primacy))),
       administration: Math.round(base.administration + SIZE_ADMINISTRATION * Math.sqrt((state.burgs || 0) / mostBurgs)),
       infrastructure: Math.round(base.infrastructure + URBAN_INFRASTRUCTURE * (people ? urban / people : 0)),
       military: Math.min(100, Math.round(MILITARY_SPENDING + ALERT_MILITARY * Math.sqrt(state.alert ?? 1)))
     };
+    const total = sum(EXPENSES.map(k => expenses[k]));
+    if ((state.alert ?? 1) < 2 && total > 95) {
+      const scale = 90 / total;
+      for (const k of EXPENSES) expenses[k] = Math.max(4, Math.round(expenses[k] * scale));
+    }
+    return expenses;
   }
 
   /** Percent of each expense officials pocket */

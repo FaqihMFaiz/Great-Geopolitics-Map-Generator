@@ -7,7 +7,7 @@ import {
   PROVINCE_STATUS_IDS
 } from "@/data/autonomy";
 import { PRODUCTION_METHOD_TIERS } from "@/data/development";
-import { RELATIONS, SUBJECT_TIERS, TREATY_CATALOG } from "@/data/diplomacy";
+import { RELATIONS, SUBJECT_TIER_IDS, SUBJECT_TIERS, TREATY_CATALOG } from "@/data/diplomacy";
 import {
   ECONOMIC_DOCTRINES,
   formatDoctrineEffects,
@@ -17,6 +17,19 @@ import {
 import { EXPENSES } from "@/data/expenses";
 import { EXPENSE_LABELS, PROSPERITY_LEVEL_LABELS } from "@/data/id-labels";
 import { getLawOption } from "@/data/laws";
+import {
+  ESTATE_CATALOG,
+  ESTATE_IDS,
+  MAX_PRIVILEGES_PER_ESTATE,
+  MAX_TOTAL_PRIVILEGES,
+  PRIVILEGE_CATALOG
+} from "@/data/politics";
+import {
+  GOVERNOR_TRAIT_CATALOG,
+  REGION_DIRECTIVE_CATALOG,
+  REGION_DIRECTIVE_IDS,
+  STRUCTURE_CENTRALIZATION_MODS
+} from "@/data/regions";
 import { Accounts, type ProvinceGoodProduction, type StateAccounts, type StateTrade } from "@/model/economy/accounts";
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { Corruption } from "@/model/economy/corruption";
@@ -28,21 +41,24 @@ import { Infrastructure } from "@/model/economy/infrastructure";
 import { Markets } from "@/model/economy/markets-generator";
 import { Production } from "@/model/economy/production-generator";
 import { PROSPERITY_LEVELS, Prosperity } from "@/model/economy/prosperity";
-import { EconomySimulation } from "@/model/economy/simulation";
+import { ANNUAL_GDP_DAYS, DAYS_PER_MONTH, EconomySimulation } from "@/model/economy/simulation";
 import { SocialStrata } from "@/model/economy/social-strata";
 import { getProvinceExpandCost, MAX_INDUSTRIAL_TIER, PROSPECT_COST } from "@/model/economy/state-investment";
+import { Taxes } from "@/model/economy/taxes";
 import { TradeDependency } from "@/model/economy/trade-dependency";
 import { TRADE_PACT_LABELS, TradeDiplomacy } from "@/model/economy/trade-diplomacy";
 import { Pack } from "@/model/graph/pack-generator";
 import { Icons } from "@/model/icons";
 import { Autonomy } from "@/model/political/autonomy";
 import type { Burg } from "@/model/political/burgs-generator";
+import { cancelSubjectIntegration, devolveMacroRegion, startSubjectIntegration } from "@/model/political/devolution";
 import { Diplomacy } from "@/model/political/diplomacy";
 import { getLawDoctrineSynergy } from "@/model/political/law-modifiers";
 import { Laws } from "@/model/political/laws";
 import { Military, type Regiment } from "@/model/political/military-generator";
 import { Politics } from "@/model/political/politics";
 import type { Province } from "@/model/political/provinces-generator";
+import { Regions } from "@/model/political/regions";
 import { Stability } from "@/model/political/stability";
 import type { State } from "@/model/political/states-generator";
 import { Cultures } from "@/model/society/cultures-generator";
@@ -61,6 +77,7 @@ import { goodBadge } from "@/renderers/draw-goods";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { ProvinceCharterId, ProvinceStatusId } from "@/types/autonomy";
 import type {
@@ -81,10 +98,15 @@ import type {
   ConstitutionPillar,
   CulturalPolicyId,
   EstateId,
+  InstitutionId,
+  MartialDecreeId,
   PoliticalEditMode,
   PrivilegeId,
+  ReligiousDecreeId,
+  StateStructureType,
   SuccessionLawId
 } from "@/types/politics";
+import type { RegionDirectiveId } from "@/types/regions";
 import { Dialog } from "@/ui/dialog/dialog";
 import { refreshEditors } from "@/ui/dialog/dialog-helpers";
 import { dialogState } from "@/ui/dialog/state";
@@ -122,7 +144,7 @@ export type StateOverviewTab =
   | "diplomacy"
   | "military";
 
-export type RegionsSubtab = "general" | "autonomy" | "economy" | "goods" | "trade" | "burgs";
+export type RegionsSubtab = "general" | "macroRegions" | "autonomy" | "economy" | "goods" | "trade" | "burgs";
 
 type TabDef = { id: StateOverviewTab; label: () => string };
 const TABS: TabDef[] = [
@@ -241,6 +263,7 @@ export type StateBurgStat = {
   product: number;
   wealth: number;
   treasury: number | null;
+  workingCapital: number;
   prosperity: number | null;
   craftedGoods: { goodId: number; name: string; icon: string; units: number; unit: string }[];
   tradeSales: number;
@@ -620,12 +643,55 @@ function onChange(event: Event): void {
   if (privId) {
     const draft = ensurePoliticsDraft(lastDossier.stateId);
     if (!draft) return;
-    const checked = (target as HTMLInputElement).checked;
+    const inputEl = target as HTMLInputElement;
+    const checked = inputEl.checked;
     const next = new Set(draft.privileges);
-    if (checked) next.add(privId);
-    else next.delete(privId);
+    if (checked) {
+      const est = PRIVILEGE_CATALOG[privId]?.estate;
+      const estCount = [...next].filter(id => PRIVILEGE_CATALOG[id]?.estate === est).length;
+      if (estCount >= MAX_PRIVILEGES_PER_ESTATE) {
+        inputEl.checked = false;
+        tip(t("Maximum {{n}} privileges per estate.", { n: MAX_PRIVILEGES_PER_ESTATE }), false, "warn");
+        return;
+      }
+      if (next.size >= MAX_TOTAL_PRIVILEGES) {
+        inputEl.checked = false;
+        tip(t("Maximum {{n}} total privileges across realm.", { n: MAX_TOTAL_PRIVILEGES }), false, "warn");
+        return;
+      }
+      next.add(privId);
+    } else {
+      next.delete(privId);
+    }
     draft.privileges = Array.from(next);
     refresh();
+    return;
+  }
+  if (target.hasAttribute("data-politics-religious-decree")) {
+    const dec = (target as HTMLSelectElement).value as ReligiousDecreeId;
+    const res = Politics.setReligiousDecree(lastDossier.stateId, dec);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
+      refreshEditors();
+      tip(t("Updated religious decree"), false, "success");
+    } else {
+      refresh();
+      tip(res.reason || t("Could not update religious decree"), false, "warn");
+    }
+    return;
+  }
+  if (target.hasAttribute("data-politics-martial-decree")) {
+    const dec = (target as HTMLSelectElement).value as MartialDecreeId;
+    const res = Politics.setMartialDecree(lastDossier.stateId, dec);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Updated martial decree"), false, "success");
+    } else {
+      refresh();
+      tip(res.reason || t("Could not update martial decree"), false, "warn");
+    }
     return;
   }
   const cabinetRole = target.dataset.cabinetRole as CabinetRoleId | undefined;
@@ -675,11 +741,46 @@ function onChange(event: Event): void {
       if (res.ok) {
         Politics.clearCache();
         PoliticalLenses.redraw();
+        GovernanceLenses.redraw();
         refreshEditors();
         tip(t("Updated status to {{status}}", { status: getProvinceStatusDef(status).label() }), false, "success");
       } else {
         refresh();
         tip(res.reason || t("Cannot change province status"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (target.hasAttribute("data-region-directive")) {
+    const regionId = target.getAttribute("data-region-id") || "";
+    const directive = (target as HTMLSelectElement).value as RegionDirectiveId;
+    if (regionId && Regions.setRegionDirective(lastDossier.stateId, regionId, directive)) {
+      Politics.clearCache();
+      PoliticalLenses.redraw();
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(
+        t("Updated directive to {{directive}}", { directive: REGION_DIRECTIVE_CATALOG[directive].label() }),
+        false,
+        "success"
+      );
+    }
+    return;
+  }
+  if (target.hasAttribute("data-assign-region-prov")) {
+    const provId = Number(target.getAttribute("data-prov-id"));
+    const targetRegionId = (target as HTMLSelectElement).value;
+    if (provId && targetRegionId) {
+      const res = Regions.assignProvinceToRegion(lastDossier.stateId, provId, targetRegionId);
+      if (res.ok) {
+        Politics.clearCache();
+        PoliticalLenses.redraw();
+        GovernanceLenses.redraw();
+        refreshEditors();
+        tip(t("Reassigned province to Macro-Region"), false, "success");
+      } else {
+        refresh();
+        tip(res.reason || t("Could not reassign province"), false, "warn");
       }
     }
     return;
@@ -1097,6 +1198,7 @@ function onClick(event: MouseEvent): void {
     Politics.toggleProvinceAutonomy(stateId, id);
     PoliticalLenses.redraw();
     DiplomaticLenses.redraw();
+    GovernanceLenses.redraw();
     refreshEditors();
     return;
   }
@@ -1104,6 +1206,7 @@ function onClick(event: MouseEvent): void {
     Politics.suppressUnrest(stateId, id);
     PoliticalLenses.redraw();
     DiplomaticLenses.redraw();
+    GovernanceLenses.redraw();
     refreshEditors();
     tip(t("Suppressed provincial unrest (-25% separatism)"), false, "success");
     return;
@@ -1112,8 +1215,227 @@ function onClick(event: MouseEvent): void {
     Politics.resolveCrisis(stateId);
     PoliticalLenses.redraw();
     DiplomaticLenses.redraw();
+    GovernanceLenses.redraw();
     refreshEditors();
     tip(t("Concessions ended the active crisis"), false, "success");
+    return;
+  }
+  if (action === "upgradeInstitution") {
+    const instId = actionEl.dataset.inst as InstitutionId | undefined;
+    if (instId) {
+      const res = Politics.upgradeInstitution(stateId, instId);
+      if (res.ok) {
+        PoliticalLenses.redraw();
+        GovernanceLenses.redraw();
+        refreshEditors();
+        tip(t("Expanded institution to Tier {{tier}}", { tier: res.newTier ?? 1 }), false, "success");
+      } else {
+        tip(res.reason || t("Cannot upgrade institution"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (action === "dismissMinister" || action === "purgeMinister") {
+    const role = actionEl.dataset.role as CabinetRoleId | undefined;
+    if (role) {
+      const purge = action === "purgeMinister";
+      const res = Politics.dismissMinister(stateId, role, purge);
+      if (res.ok && res.newMinister) {
+        PoliticalLenses.redraw();
+        refreshEditors();
+        tip(
+          purge
+            ? t("Purged minister and appointed {{name}}", { name: res.newMinister.name })
+            : t("Dismissed minister and appointed {{name}}", { name: res.newMinister.name }),
+          false,
+          "success"
+        );
+      } else {
+        tip(res.reason || t("Could not replace minister"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (action === "promoteGovernorToCabinet") {
+    const host = findEl(dialogId);
+    const regSel = host?.querySelector<HTMLSelectElement>("select[data-promote-gov-region]");
+    const roleSel = host?.querySelector<HTMLSelectElement>("select[data-promote-gov-role]");
+    const regionId = regSel?.value || "";
+    const role = (roleSel?.value as CabinetRoleId | undefined) || "chancellor";
+    if (regionId) {
+      const res = Politics.promoteGovernorToCabinet(stateId, regionId, role);
+      if (res.ok && res.minister) {
+        PoliticalLenses.redraw();
+        GovernanceLenses.redraw();
+        refreshEditors();
+        tip(t("Promoted {{name}} to Cabinet", { name: res.minister.name }), false, "success");
+      } else {
+        tip(res.reason || t("Could not promote governor"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (action === "arrangeDynasticMarriage") {
+    const targetId = Number(
+      findEl(dialogId)?.querySelector<HTMLSelectElement>("select[data-marriage-target]")?.value || 0
+    );
+    if (targetId) {
+      const res = Diplomacy.arrangeDynasticMarriage(stateId, targetId);
+      if (res.ok) {
+        DiplomaticLenses.redraw();
+        refreshEditors();
+        tip(t("Sealed royal marriage pact"), false, "success");
+      } else {
+        tip(res.reason || t("Could not arrange marriage"), false, "warn");
+      }
+    }
+    return;
+  }
+  if (action === "abdicateRuler") {
+    const res = Politics.abdicateRuler(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Ruler abdicated in favor of {{name}}", { name: res.newRulerName || "" }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot abdicate"), false, "warn");
+    }
+    return;
+  }
+  if (action === "designateHeir") {
+    const res = Politics.designateHeir(stateId);
+    if (res.ok) {
+      refreshEditors();
+      tip(t("Designated new heir: {{name}}", { name: res.heirName || "" }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot designate heir"), false, "warn");
+    }
+    return;
+  }
+  if (action === "disinheritHeir") {
+    const res = Politics.disinheritHeir(stateId);
+    if (res.ok && res.heir) {
+      refreshEditors();
+      tip(t("Disinherited heir; {{name}} named successor", { name: res.heir.name }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot disinherit heir"), false, "warn");
+    }
+    return;
+  }
+  if (action === "adjustCrownAuthority") {
+    const delta = Number(actionEl.dataset.delta || 0);
+    const res = Politics.adjustCrownAuthority(stateId, delta);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(t("Crown Authority adjusted to {{pct}}%", { pct: res.crownAuthority ?? 50 }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot adjust Crown Authority"), false, "warn");
+    }
+    return;
+  }
+  if (action === "callSnapElection") {
+    const res = Politics.callSnapElection(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Snap election returned {{name}}", { name: res.headName || "" }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot hold snap election"), false, "warn");
+    }
+    return;
+  }
+  if (action === "holdNoConfidenceVote") {
+    const res = Politics.holdNoConfidenceVote(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("New coalition led by {{name}}", { name: res.headName || "" }), false, "success");
+    } else {
+      tip(res.reason || t("No Confidence motion unavailable"), false, "warn");
+    }
+    return;
+  }
+  if (action === "toggleEmergencyPowers") {
+    const invoke = actionEl.dataset.invoke === "1";
+    const res = Politics.toggleEmergencyPowers(stateId, invoke);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Emergency Powers at {{pct}}%", { pct: res.emergencyPowers ?? 0 }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot update emergency powers"), false, "warn");
+    }
+    return;
+  }
+  if (action === "conveneClericalConclave") {
+    const res = Politics.conveneClericalConclave(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Conclave raised fervor to {{pct}}%", { pct: res.fervor ?? 60 }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot convene conclave"), false, "warn");
+    }
+    return;
+  }
+  if (action === "rallyOfficerCorps") {
+    const res = Politics.rallyOfficerCorps(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Officer Cohesion raised to {{pct}}%", { pct: res.cohesion ?? 60 }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot rally officers"), false, "warn");
+    }
+    return;
+  }
+  if (action === "transitionToCivilianRule") {
+    const res = Politics.transitionToCivilianRule(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
+      refreshEditors();
+      tip(t("Transitioned to civilian constitutional rule"), false, "success");
+    } else {
+      tip(res.reason || t("Cannot transition regime"), false, "warn");
+    }
+    return;
+  }
+  if (action === "holdKurultai") {
+    const res = Politics.holdKurultai(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Grand Kurultai lifted clan loyalty to {{pct}}%", { pct: res.clanLoyalty ?? 60 }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot hold Kurultai"), false, "warn");
+    }
+    return;
+  }
+  if (action === "advanceSedentarization") {
+    const res = Politics.advanceSedentarization(stateId);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      refreshEditors();
+      tip(t("Sedentarization progress at {{pct}}%", { pct: res.sedentarization ?? 0 }), false, "success");
+    } else {
+      tip(res.reason || t("Cannot advance sedentarization"), false, "warn");
+    }
+    return;
+  }
+  if (action === "completeSedentarization") {
+    const targetForm = (actionEl.dataset.target as "monarchy" | "republic") || "monarchy";
+    const res = Politics.completeSedentarization(stateId, targetForm);
+    if (res.ok) {
+      PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
+      refreshEditors();
+      tip(t("Completed sedentarization into permanent statehood"), false, "success");
+    } else {
+      tip(res.reason || t("Cannot complete sedentarization yet"), false, "warn");
+    }
     return;
   }
   if (action === "prospectProvince" && id) {
@@ -1212,6 +1534,7 @@ function onClick(event: MouseEvent): void {
       politicsDraft = null;
       PoliticalLenses.redraw();
       DiplomaticLenses.redraw();
+      GovernanceLenses.redraw();
       refreshEditors();
       if (res) {
         tip(
@@ -1236,6 +1559,7 @@ function onClick(event: MouseEvent): void {
         delete lawDraftSelections[category];
         PoliticalLenses.redraw();
         DiplomaticLenses.redraw();
+        GovernanceLenses.redraw();
         refreshEditors();
         const optLabel = getLawOption(category, targetLawId).label;
         tip(
@@ -1259,6 +1583,7 @@ function onClick(event: MouseEvent): void {
       if (res.ok) {
         PoliticalLenses.redraw();
         DiplomaticLenses.redraw();
+        GovernanceLenses.redraw();
         refreshEditors();
         tip(
           res.enacted
@@ -1295,6 +1620,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       Politics.clearCache();
       PoliticalLenses.redraw();
+      GovernanceLenses.redraw();
       refreshEditors();
       tip(
         delta > 0
@@ -1315,6 +1641,7 @@ function onClick(event: MouseEvent): void {
       if (res.ok) {
         Politics.clearCache();
         PoliticalLenses.redraw();
+        GovernanceLenses.redraw();
         refreshEditors();
         const chLabel = PROVINCE_CHARTER_CATALOG[charterId].shortLabel();
         tip(
@@ -1330,6 +1657,104 @@ function onClick(event: MouseEvent): void {
     }
     return;
   }
+  if (action === "appointGovernor") {
+    const regionId = actionEl.dataset.region || "";
+    const estateSel = findEl(dialogId)?.querySelector<HTMLSelectElement>(
+      `select[data-gov-estate][data-region-id="${regionId}"]`
+    );
+    const estate = (estateSel?.value as EstateId | undefined) || undefined;
+    const res = Regions.appointGovernor(stateId, regionId, estate);
+    if (res.ok && res.governor) {
+      Politics.clearCache();
+      PoliticalLenses.redraw();
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(
+        t("Appointed {{title}} {{name}} ({{estate}})", {
+          title: res.governor.title,
+          name: res.governor.name,
+          estate: ESTATE_CATALOG[res.governor.estate]?.shortLabel() || res.governor.estate
+        }),
+        false,
+        "success"
+      );
+    } else {
+      tip(res.reason || t("Could not appoint governor"), false, "warn");
+    }
+    return;
+  }
+  if (action === "createRegion" && id) {
+    const res = Regions.createRegion(stateId, id);
+    if (res.ok && res.region) {
+      Politics.clearCache();
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(t("Created Macro-Region: {{name}}", { name: res.region.name }), false, "success");
+    } else {
+      tip(res.reason || t("Could not create Macro-Region"), false, "warn");
+    }
+    return;
+  }
+  if (action === "dissolveRegion") {
+    const regionId = actionEl.dataset.region || "";
+    const res = Regions.dissolveRegion(stateId, regionId);
+    if (res.ok) {
+      Politics.clearCache();
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(t("Dissolved Macro-Region into neighboring governorships"), false, "success");
+    } else {
+      tip(res.reason || t("Could not dissolve Macro-Region"), false, "warn");
+    }
+    return;
+  }
+  if (action === "devolveRegion") {
+    const regionId = actionEl.dataset.region || "";
+    const tierSel = findEl(dialogId)?.querySelector<HTMLSelectElement>(
+      `select[data-devolve-tier][data-region-id="${regionId}"]`
+    );
+    const tier = (tierSel?.value as SubjectTier | undefined) || "vassal";
+    const res = devolveMacroRegion(stateId, regionId, tier, { mode: Politics.getEditMode() });
+    if (res.ok) {
+      const polLayers = (["states", "borders", "provinces", "labels", "burgIcons", "emblems"] as const).filter(l =>
+        Layers.isOn(l)
+      );
+      if (polLayers.length) {
+        try {
+          Layers.draw(...polLayers);
+        } catch {
+          // headless guard
+        }
+      }
+      PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(t("Devolved region into subject realm: {{subject}}", { subject: res.subjectName || "" }), false, "success");
+    } else {
+      tip(res.reason || t("Could not devolve Macro-Region"), false, "warn");
+    }
+    return;
+  }
+  if (action === "startSubjectIntegration" && id) {
+    const res = startSubjectIntegration(stateId, id);
+    if (res.ok) {
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(t("Started subject integration"), false, "success");
+    } else {
+      tip(res.reason || t("Could not start subject integration"), false, "warn");
+    }
+    return;
+  }
+  if (action === "cancelSubjectIntegration" && id) {
+    if (cancelSubjectIntegration(stateId, id)) {
+      GovernanceLenses.redraw();
+      refreshEditors();
+      tip(t("Cancelled subject integration"), false, "info");
+    }
+    return;
+  }
   if (action === "pressSubjectLaw" && id) {
     const sel = findEl(dialogId)?.querySelector<HTMLSelectElement>(
       `select[data-press-law-category][data-subject-id="${id}"]`
@@ -1339,6 +1764,7 @@ function onClick(event: MouseEvent): void {
     if (res.ok) {
       PoliticalLenses.redraw();
       DiplomaticLenses.redraw();
+      GovernanceLenses.redraw();
       refreshEditors();
       tip(t("Pressed {{law}} onto subject realm", { law: res.lawLabel || category }), false, "success", 2500);
     } else {
@@ -1360,7 +1786,9 @@ function onClick(event: MouseEvent): void {
       | "goods"
       | "military"
     )[] = [];
-    if (res.secessions?.length) drawLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+    if (res.secessions?.length || res.integratedSubjects) {
+      drawLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+    }
     if (res.prospectedDeposits) drawLayers.push("goods");
     if (res.recruitedTroops) drawLayers.push("military");
     const activeDraw = drawLayers.filter(l => Layers.isOn(l));
@@ -1374,6 +1802,7 @@ function onClick(event: MouseEvent): void {
     refreshEditors();
     PoliticalLenses.redraw();
     DiplomaticLenses.redraw();
+    GovernanceLenses.redraw();
     tip(
       t("Simulated 1 month") +
         (res.spawnedShocks.length ? ` · ${res.spawnedShocks[0].label}` : "") +
@@ -1396,7 +1825,9 @@ function onClick(event: MouseEvent): void {
       | "goods"
       | "military"
     )[] = [];
-    if (res.secessions?.length) drawLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+    if (res.secessions?.length || res.integratedSubjects) {
+      drawLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
+    }
     if (res.prospectedDeposits) drawLayers.push("goods");
     if (res.recruitedTroops) drawLayers.push("military");
     const activeDraw = drawLayers.filter(l => Layers.isOn(l));
@@ -1410,6 +1841,7 @@ function onClick(event: MouseEvent): void {
     refreshEditors();
     PoliticalLenses.redraw();
     DiplomaticLenses.redraw();
+    GovernanceLenses.redraw();
     tip(
       t("Simulated 1 year") +
         (res.spawnedShocks.length ? ` · ${res.spawnedShocks.length} ${t("shock(s)")}` : "") +
@@ -1770,6 +2202,7 @@ function collectStateDossier(stateId: number): StateDossier | null {
       product,
       wealth,
       treasury: b.treasury ?? null,
+      workingCapital: b.workingCapital ?? 0,
       prosperity: living?.prosperity ?? null,
       craftedGoods,
       tradeSales: trade.sales,
@@ -2740,6 +3173,7 @@ function renderEconomicTab(d: StateDossier): string {
         <td data-sort-val="${escapeHtml(center?.name || "")}">${center?.name ? escapeHtml(center.name) : "—"}</td>
         <td class="right" data-sort-val="${marginRaw}">${marginRate}%</td>
         <td class="right" data-sort-val="${m.rural ? m.rural.earned : -1}">${m.rural ? formatPrice(m.rural.earned) : "—"}</td>
+        <td class="right" data-sort-val="${m.liquidity ?? 0}">${formatPrice(m.liquidity || 0)}</td>
         <td class="right" data-sort-val="${stocked.length}">${stocked.length}</td>
         <td data-sort-val="${escapeHtml(topGoods)}">${escapeHtml(topGoods) || "—"}</td>
       </tr>`;
@@ -2871,8 +3305,23 @@ function renderEconomicTab(d: StateDossier): string {
               : ""
           }
           ${
+            (economy?.seigniorage || 0) > 0
+              ? `<div class="so-kv"><span>${t("Seigniorage (Minting)")}</span><b class="positive">+${formatPrice(economy?.seigniorage || 0)}</b></div>`
+              : ""
+          }
+          ${
             (economy?.welfareSpent || 0) > 0
               ? `<div class="so-kv"><span>${t("Statutory Poor Relief")}</span><b class="negative">${formatPrice(-(economy?.welfareSpent || 0))}</b></div>`
+              : ""
+          }
+          ${
+            (economy?.institutionSpent ?? Taxes.getInstitutionDailyUpkeep(d.state)) > 0
+              ? `<div class="so-kv"><span>${t("Institution Upkeep")}</span><b class="negative">${formatPrice(-(economy?.institutionSpent ?? Taxes.getInstitutionDailyUpkeep(d.state)))}</b></div>`
+              : ""
+          }
+          ${
+            (economy?.armyPayroll ?? Taxes.getArmyDailyPayroll(d.state)) > 0
+              ? `<div class="so-kv"><span>${t("Army Payroll")}</span><b class="negative">${formatPrice(-(economy?.armyPayroll ?? Taxes.getArmyDailyPayroll(d.state)))}</b></div>`
               : ""
           }
           ${
@@ -2880,7 +3329,13 @@ function renderEconomicTab(d: StateDossier): string {
               ? `<div class="so-kv"><span>${t("Net Cross-Border Migration")}</span><b class="${(economy?.lastMigrationNet || 0) > 0 ? "positive" : "negative"}">${(economy?.lastMigrationNet || 0) > 0 ? "+" : ""}${rn(economy?.lastMigrationNet || 0, 2)}%</b></div>`
               : ""
           }
+          ${
+            (economy?.lastUrbanizationNet || 0) !== 0
+              ? `<div class="so-kv"><span>${t("Internal Urbanization")}</span><b class="${(economy?.lastUrbanizationNet || 0) > 0 ? "positive" : "negative"}">${(economy?.lastUrbanizationNet || 0) > 0 ? "+" : ""}${rn(economy?.lastUrbanizationNet || 0, 2)}%</b></div>`
+              : ""
+          }
           <div class="so-kv total"><span>${t("Day Balance")} (${budgetBalancePct}%)</span><b class="${tone(treasury)}">${formatPrice(treasury)}</b></div>
+          <div class="so-kv"><span>${t("Est. Monthly Flow (×30d)")}</span><b class="${tone(treasury * DAYS_PER_MONTH)}">${formatPrice(rn(treasury * DAYS_PER_MONTH, 2))}</b></div>
         </div>
       </div>
       ${tariffsSummary.length ? `<div class="so-tags" style="margin-top:0.5em"><b>${t("Tariff Rules")}:</b> ${tariffsSummary.join("")}</div>` : ""}
@@ -2942,10 +3397,11 @@ function renderEconomicTab(d: StateDossier): string {
               ${renderSortTh("economic-markets", 1, "text", t("Center"))}
               ${renderSortTh("economic-markets", 2, "num", t("Margin"), "right")}
               ${renderSortTh("economic-markets", 3, "num", t("Rural Sales"), "right")}
-              ${renderSortTh("economic-markets", 4, "num", t("Goods"), "right")}
-              ${renderSortTh("economic-markets", 5, "text", t("Top Stock"))}
+              ${renderSortTh("economic-markets", 4, "num", t("Liquidity"), "right")}
+              ${renderSortTh("economic-markets", 5, "num", t("Goods"), "right")}
+              ${renderSortTh("economic-markets", 6, "text", t("Top Stock"))}
             </tr></thead>
-            <tbody>${marketRows || `<tr><td colspan="6" class="so-muted">${t("No markets centered in this state")}</td></tr>`}</tbody>
+            <tbody>${marketRows || `<tr><td colspan="7" class="so-muted">${t("No markets centered in this state")}</td></tr>`}</tbody>
           </table>
         </div>
         <div class="so-empty-filter" hidden>${t("No markets match the filter")}</div>
@@ -3050,7 +3506,7 @@ function renderReserveDebtAndShocksPanel(d: StateDossier): string {
   const reserve = econ?.treasuryReserve ?? 0;
   const debt = econ?.debt ?? 0;
   const gdp = accounts?.product || 0;
-  const annualGdp = Math.max(gdp * 12, 10);
+  const annualGdp = Math.max(gdp * ANNUAL_GDP_DAYS, 10);
   const debtRatioPct = rn((debt / annualGdp) * 100, 1);
   const ratePct = rn(
     (econ?.interestRate ?? EconomySimulation.computeBorrowingRate(stateId, debt / annualGdp)) * 100,
@@ -3221,14 +3677,18 @@ function renderRegionsTab(d: StateDossier): string {
   const placeholder =
     activeRegionsSubtab === "burgs"
       ? t("Filter burgs by name, province, industry, or market...")
-      : t("Filter provinces by name, capital, goods, or partners...");
+      : activeRegionsSubtab === "macroRegions"
+        ? t("Filter Macro-Regions by name, governor, directive, or province...")
+        : t("Filter provinces by name, capital, goods, or partners...");
 
   const content =
     activeRegionsSubtab === "burgs"
       ? renderBurgsSubtab(d)
-      : activeRegionsSubtab === "autonomy"
-        ? renderAutonomySubtab(d)
-        : renderProvincesSubtab(d, activeRegionsSubtab);
+      : activeRegionsSubtab === "macroRegions"
+        ? renderMacroRegionsSubtab(d)
+        : activeRegionsSubtab === "autonomy"
+          ? renderAutonomySubtab(d)
+          : renderProvincesSubtab(d, activeRegionsSubtab);
 
   return /* html */ `
     <div class="so-subtabs-bar">
@@ -3320,7 +3780,119 @@ function renderAutonomySubtab(d: StateDossier): string {
     </div>`;
 }
 
-function renderProvincesSubtab(d: StateDossier, mode: Exclude<RegionsSubtab, "burgs" | "autonomy">): string {
+function renderMacroRegionsSubtab(d: StateDossier): string {
+  if (!d.state.politics) Politics.backfillDefaults();
+  Regions.backfillState(d.state);
+  const regions = d.state.politics?.macroRegions ?? [];
+  const summary = Regions.getStateSummary(d.state);
+  const structure = (d.state.politics?.constitution?.structure ?? "unitary") as StateStructureType;
+  const structDef = STRUCTURE_CENTRALIZATION_MODS[structure];
+  const capProvId = Autonomy.getCapitalProvinceId(d.state);
+  const tierOpts = SUBJECT_TIER_IDS.map(
+    tid =>
+      `<option value="${tid}"${tid === "vassal" ? " selected" : ""}>${escapeHtml(SUBJECT_TIERS[tid].label)}</option>`
+  ).join("");
+
+  const cardsHtml = regions
+    .map(r => {
+      const seat = pack.provinces?.[r.seatProvinceId];
+      const mods = Regions.getProvinceModifiers(seat, d.state);
+      const gov = r.governor;
+      const traitDef = GOVERNOR_TRAIT_CATALOG[gov.trait];
+      const dirOpts = REGION_DIRECTIVE_IDS.map(
+        did =>
+          `<option value="${did}"${did === r.directive ? " selected" : ""}>${escapeHtml(REGION_DIRECTIVE_CATALOG[did].label())}</option>`
+      ).join("");
+      const estateOpts = ESTATE_IDS.map(
+        eid =>
+          `<option value="${eid}"${eid === gov.estate ? " selected" : ""}>${escapeHtml(ESTATE_CATALOG[eid].shortLabel())}</option>`
+      ).join("");
+
+      const provChips = r.provinceIds
+        .map(pid => {
+          const p = pack.provinces?.[pid];
+          if (!p || p.removed) return "";
+          const isCap = pid === capProvId;
+          const moveSelect =
+            !isCap && regions.length > 1
+              ? `<select class="so-pol-cabinet-select" data-assign-region-prov data-prov-id="${pid}" aria-label="${t("Move Province")}">${regions
+                  .map(
+                    optR =>
+                      `<option value="${optR.id}"${optR.id === r.id ? " selected" : ""}>${escapeHtml(optR.name)}</option>`
+                  )
+                  .join("")}</select>`
+              : "";
+          const splitBtn =
+            !isCap && r.provinceIds.length >= 2
+              ? `<button type="button" class="so-mini-btn" data-action="createRegion" data-id="${pid}" data-tip="${t("Split this province into a new Macro-Region")}">${t("Split")}</button>`
+              : "";
+          return `<span class="so-mr-prov-chip">
+            <span class="so-swatch" style="background:${escapeHtml(p.color || "#ccc")}"></span>
+            <span>${escapeHtml(p.name)}</span>
+            ${isCap ? `<span class="so-badge accent">${t("Capital")}</span>` : ""}
+            ${moveSelect}
+            ${splitBtn}
+          </span>`;
+        })
+        .join("");
+
+      const devActions = !r.isCapitalRegion
+        ? `<div class="so-export-group">
+            <button type="button" class="so-mini-btn" data-action="dissolveRegion" data-region="${escapeHtml(r.id)}" data-tip="${t("Merge provinces back into neighboring Macro-Regions")}">${t("Dissolve")}</button>
+            <select class="so-pol-cabinet-select" data-devolve-tier data-region-id="${escapeHtml(r.id)}" aria-label="${t("Devolve Tier")}">${tierOpts}</select>
+            <button type="button" class="so-mini-btn" data-action="devolveRegion" data-region="${escapeHtml(r.id)}" data-tip="${t("Devolve this Macro-Region into a sovereign v0.4 Subject realm ruled by its governor")}">${t("Devolve")}</button>
+          </div>`
+        : `<span class="so-muted">${t("Crown Heartland cannot be devolved")}</span>`;
+
+      const hay =
+        `${r.name} ${gov.name} ${gov.title} ${REGION_DIRECTIVE_CATALOG[r.directive].label()} ${r.provinceIds.map(pid => pack.provinces?.[pid]?.name || "").join(" ")}`.toLowerCase();
+      return `<div class="so-panel so-mr-card" ${rowFilterAttrs("regions", hay)}>
+        <div class="so-section-head">
+          <span>
+            <span class="so-swatch" style="background:${escapeHtml(r.color)}"></span>
+            <b>${escapeHtml(r.name)}</b>
+            ${r.isCapitalRegion ? `<span class="so-badge accent">${t("Crown Region")}</span>` : `<span class="so-badge">${r.provinceIds.length} ${t("prov.")}</span>`}
+          </span>
+          <select class="so-pol-cabinet-select" data-region-directive data-region-id="${escapeHtml(r.id)}" aria-label="${t("Regional Directive")}">${dirOpts}</select>
+        </div>
+        <div class="so-kv">
+          <span><b>${escapeHtml(gov.title)} ${escapeHtml(gov.name)}</b> · ${t("Lv.")}${gov.skill} · <span data-tip="${escapeHtml(traitDef?.description() || "")}">${escapeHtml(traitDef?.label() || gov.trait)}</span></span>
+          <span class="so-badge ${mods.disloyal ? "warn" : "accent"}">${t("Loyalty")}: ${gov.loyalty}%</span>
+        </div>
+        <div class="so-kv">
+          <span>${t("Sprawl")} <b>-${rn(mods.sprawlDiscount * 100)}%</b> · ${t("Tax")} <b>${mods.taxMod >= 0 ? "+" : ""}${rn(mods.taxMod * 100)}%</b> · ${t("Unrest")} <b>${mods.unrestMod >= 0 ? "+" : ""}${mods.unrestMod}</b></span>
+          <span class="so-export-group">
+            <select class="so-pol-cabinet-select" data-gov-estate data-region-id="${escapeHtml(r.id)}" aria-label="${t("Governor Estate")}">${estateOpts}</select>
+            <button type="button" class="so-mini-btn" data-action="appointGovernor" data-region="${escapeHtml(r.id)}" data-tip="${t("Appoint a new regional governor (+3 turmoil if replacing a loyal governor)")}">${t("Appoint")}</button>
+          </span>
+        </div>
+        <div class="so-mr-provs">${provChips}</div>
+        <div class="so-kv">${devActions}</div>
+      </div>`;
+    })
+    .join("");
+
+  return /* html */ `
+    <div class="so-cards" style="margin-bottom:0.75em">
+      ${renderKpiCard(t("Macro-Regions"), `${summary.regionCount}`, `${summary.governedProvinces} ${t("governed provinces")}`)}
+      ${renderKpiCard(t("Avg Governor Loyalty"), `${summary.avgLoyalty}%`, `${summary.disloyalCount} ${t("disloyal (< 35%)")}`)}
+      ${renderKpiCard(t("Admin Sprawl Saved"), `${rn(summary.sprawlSaved * 100, 1)}%`, t("Provincial governance relief"))}
+      ${renderKpiCard(t("Governance Structure"), structDef.label(), `${structDef.autonomyTargetShift >= 0 ? "+" : ""}${structDef.autonomyTargetShift}% ${t("autonomy target")}`)}
+    </div>
+    <div class="so-section" data-filter-group="regions" data-filter-id="regions-macro">
+      <div class="so-section-head">
+        <h4>${t("Contiguous Macro-Regions, Governors & Devolution")}</h4>
+        <span class="so-count" data-filter-count="regions-macro">${regions.length} / ${regions.length}</span>
+      </div>
+      <div class="so-mr-grid">${cardsHtml || `<span class="so-muted">${t("No Macro-Regions defined")}</span>`}</div>
+      <div class="so-empty-filter" hidden>${t("No Macro-Regions match the filter")}</div>
+    </div>`;
+}
+
+function renderProvincesSubtab(
+  d: StateDossier,
+  mode: Exclude<RegionsSubtab, "burgs" | "macroRegions" | "autonomy">
+): string {
   const unit = getAreaUnit();
   const tableId = `regions-provinces-${mode}`;
   let headerCols = "";
@@ -3500,6 +4072,7 @@ function renderBurgsSubtab(d: StateDossier): string {
         <td data-sort-val="${escapeHtml(b.marketName || "")}">${b.marketId ? `<button type="button" class="so-link-btn" data-action="openMarket" data-id="${b.marketId}">${escapeHtml(b.marketName)}</button>` : "—"}</td>
         <td data-sort-val="${escapeHtml(industryNames)}">${industryHtml}</td>
         <td class="right" data-sort-val="${b.product}">${b.product > 0 ? formatPrice(b.product) : "—"}</td>
+        <td class="right" data-sort-val="${b.workingCapital}">${b.workingCapital > 0 ? formatPrice(b.workingCapital) : "—"}</td>
         <td class="right positive" data-sort-val="${b.tradeSales}">${b.tradeSales > 0 ? formatPrice(b.tradeSales) : "—"}</td>
         <td class="right negative" data-sort-val="${b.tradePurchases}">${b.tradePurchases > 0 ? formatPrice(b.tradePurchases) : "—"}</td>
         <td class="right" data-sort-val="${b.prosperity ?? -1}">${b.prosperity !== null ? `${rn(b.prosperity * 100)}%` : "—"}</td>
@@ -3522,11 +4095,12 @@ function renderBurgsSubtab(d: StateDossier): string {
           ${renderSortTh("regions-burgs", 4, "text", t("Market"))}
           ${renderSortTh("regions-burgs", 5, "text", t("Industry & Goods"))}
           ${renderSortTh("regions-burgs", 6, "num", t("Product"), "right")}
-          ${renderSortTh("regions-burgs", 7, "num", t("Sales"), "right")}
-          ${renderSortTh("regions-burgs", 8, "num", t("Purchases"), "right")}
-          ${renderSortTh("regions-burgs", 9, "num", t("Prosperity"), "right")}
+          ${renderSortTh("regions-burgs", 7, "num", t("Capital"), "right")}
+          ${renderSortTh("regions-burgs", 8, "num", t("Sales"), "right")}
+          ${renderSortTh("regions-burgs", 9, "num", t("Purchases"), "right")}
+          ${renderSortTh("regions-burgs", 10, "num", t("Prosperity"), "right")}
         </tr></thead>
-        <tbody>${rowsHtml || `<tr><td colspan="10" class="so-muted">${t("This state has no burgs")}</td></tr>`}</tbody>
+        <tbody>${rowsHtml || `<tr><td colspan="11" class="so-muted">${t("This state has no burgs")}</td></tr>`}</tbody>
       </table>
     </div>
     <div class="so-empty-filter" hidden>${t("No burgs match the filter")}</div>
@@ -3930,6 +4504,14 @@ function renderStyle(): string {
     #${dialogId} .so-pol-alert.warn { background: #fdf3d7; color: #7a5200; border: 1px solid #e0be6b; }
     #${dialogId} .so-pol-alert.crisis { background: #f8d7da; color: #842029; border: 1px solid #d99aa1; }
     #${dialogId} .so-pol-cabinet-select { height: auto; min-height: 1.9em; padding: 0.18em 1.6em 0.18em 0.4em; font-size: 0.9em; }
+    #${dialogId} .so-pol-hog-box { padding: 0.35em 0.55em; border-radius: 4px; border: 1px solid var(--ui-border, #ccc); background: var(--ui-surface-subtle, rgba(128,128,128,0.06)); }
+    #${dialogId} .so-pol-chronicle { margin-top: 0.45em; font-size: 0.88em; }
+    #${dialogId} .so-pol-chronicle > summary { cursor: pointer; font-weight: 600; color: var(--header); }
+    #${dialogId} .so-pol-regime-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18em, 1fr)); gap: 0.55em; margin-top: 0.35em; }
+    #${dialogId} .so-pol-regime-card, #${dialogId} .so-pol-inst-card { border: 1px solid var(--ui-border, #ccc); border-radius: 5px; padding: 0.45em 0.6em; background: var(--ui-surface-subtle, rgba(128,128,128,0.05)); }
+    #${dialogId} .so-pol-inst-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13.5em, 1fr)); gap: 0.45em; margin-top: 0.35em; }
+    #${dialogId} .so-pol-meter-row { margin-bottom: 0.3em; }
+    #${dialogId} .so-pol-priv-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: 0.2em 0.55em; }
     #${dialogId} .so-dip-desk { display: flex; flex-direction: column; gap: 0.45em; }
     #${dialogId} .so-dip-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(12em, 1fr)); gap: 0.5em 0.7em; align-items: end; }
     #${dialogId} .so-dip-controls .so-pol-pillar > input { width: 100%; height: auto; min-height: 2.1em; padding: 0.25em 0.45em; }

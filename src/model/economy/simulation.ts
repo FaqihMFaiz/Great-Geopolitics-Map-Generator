@@ -10,10 +10,12 @@ import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
 import { Autonomy } from "@/model/political/autonomy";
+import { advanceSubjectIntegrations } from "@/model/political/devolution";
 import { Diplomacy } from "@/model/political/diplomacy";
 import { computeLawModifiers, getPolicingShockMitigation, getWelfareLawEffects } from "@/model/political/law-modifiers";
 import { advanceMilitaryRecruitment } from "@/model/political/military-recruitment";
 import { Politics } from "@/model/political/politics";
+import { Regions } from "@/model/political/regions";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
 import type { BankingHubRank, EconomicShock, MarketCarryOver, StateEconomySnapshot } from "@/types/economy";
@@ -22,6 +24,8 @@ import { t } from "@/utils/i18n";
 import { minmax, rn } from "@/utils/number-utils";
 import { advanceStateInvestments } from "./state-investment";
 
+export const DAYS_PER_MONTH = 30;
+export const ANNUAL_GDP_DAYS = 360;
 export const DEBT_CEILING_RATIO = 3.0;
 export const DEBT_RECOVERY_RATIO = 2.4;
 export const DEBT_RESTRUCTURE_RATIO = 4.2;
@@ -60,6 +64,7 @@ export type SimulationStepResult = {
   expandedProvinces?: number;
   recruitedStates?: number;
   recruitedTroops?: number;
+  integratedSubjects?: number;
   politicalCrises: number[];
   secessions: SecessionRecord[];
 };
@@ -86,6 +91,7 @@ type StepTrackers = {
   expandedProvinces: number;
   recruitedStates: number;
   recruitedTroops: number;
+  integratedSubjects: number;
 };
 
 class EconomySimulationModule {
@@ -250,7 +256,7 @@ class EconomySimulationModule {
       const prevReserve = state.economy.treasuryReserve ?? 0;
       const prevDebt = state.economy.debt ?? 0;
       let prevLender = state.economy.lenderStateId || 0;
-      const annualGdp = Math.max(gdp * 12, 10);
+      const annualGdp = Math.max(gdp * ANNUAL_GDP_DAYS, 10);
       const prevRatio = prevDebt / annualGdp;
       const annualRate = this.computeBorrowingRate(
         state.i,
@@ -274,14 +280,18 @@ class EconomySimulationModule {
         trackers.repudiationSet.add(state.i);
       }
 
-      const baseFlow = (state.economy.treasury || 0) * monthsPerStep - interestDue;
+      const collected = Math.max(0, state.economy.collected || 0);
+      const prevMintRate = minmax(state.economy.mintingRate || 0, 0, MAX_MINTING_RATE);
+      const includedSeig = state.economy.seigniorage ?? rn(collected * prevMintRate * 0.6, 2);
+      const nonMintTreasury = (state.economy.treasury || 0) - includedSeig;
+      const baseFlow = nonMintTreasury * DAYS_PER_MONTH * monthsPerStep - interestDue;
 
-      let mintingRate = minmax(state.economy.mintingRate || 0, 0, MAX_MINTING_RATE);
-      if (!state.economy.manualMinting) {
+      let mintingRate = prevMintRate;
+      if (!state.economy.manualMinting && !state.lock) {
         if (prevReserve <= 0 && baseFlow < 0 && (prevDebt > 0 || Math.abs(baseFlow) > annualGdp * 0.02)) {
           const deficitRatio = Math.min(
             1,
-            Math.abs(baseFlow) / Math.max(1, (state.economy.collected || 1) * monthsPerStep)
+            Math.abs(baseFlow) / Math.max(1, collected * DAYS_PER_MONTH * monthsPerStep)
           );
           const targetMint = rn(
             minmax(0.03 + deficitRatio * 0.12 + (state.economy.fiscalCrisis ? 0.1 : 0), 0.03, 0.25),
@@ -294,7 +304,9 @@ class EconomySimulationModule {
         state.economy.mintingRate = mintingRate;
       }
 
-      const seigniorage = Math.max(0, state.economy.collected || 0) * mintingRate * 0.6 * monthsPerStep;
+      const seigniorage = collected * mintingRate * 0.6 * DAYS_PER_MONTH * monthsPerStep;
+      const dailySeig = rn(collected * mintingRate * 0.6, 2);
+      state.economy.seigniorage = dailySeig;
       const netFlow = baseFlow + seigniorage;
 
       let reserve = prevReserve;
@@ -354,7 +366,7 @@ class EconomySimulationModule {
 
         // Debt restructuring relief prevents permanent mathematical lock-in
         const trapUnpayable =
-          defaultCycles >= 3 && interestDue > Math.max(0, state.economy.treasury || 0) * monthsPerStep;
+          defaultCycles >= 3 && interestDue > Math.max(0, nonMintTreasury + dailySeig) * DAYS_PER_MONTH * monthsPerStep;
         if (debtToGdp >= DEBT_RESTRUCTURE_RATIO || trapUnpayable) {
           const haircut = rn(debt * 0.45, 2);
           debt = rn(debt - haircut, 2);
@@ -407,6 +419,7 @@ class EconomySimulationModule {
       state.economy.defaultCycles = defaultCycles;
       state.economy.creditPenalty = rn(creditPenalty, 4);
       state.economy.inflation = inflation;
+      this.adjustAiFiscalPolicy(state, annualGdp, debtToGdp, nonMintTreasury + dailySeig, monthsPerStep);
 
       const snapshot: StateEconomySnapshot = {
         cycle: nextCycle,
@@ -458,6 +471,8 @@ class EconomySimulationModule {
 
   private runDiplomacyPhase(monthsPerStep: number, nextCycle: number, rng: () => number, trackers: StepTrackers): void {
     Diplomacy.advanceCycle(monthsPerStep, nextCycle, rng);
+    const integ = advanceSubjectIntegrations(monthsPerStep, nextCycle);
+    trackers.integratedSubjects += integ.completed.length;
     const rec = advanceMilitaryRecruitment(monthsPerStep, nextCycle, rng);
     trackers.recruitedStates += rec.recruitedStates;
     trackers.recruitedTroops += rec.recruitedTroops;
@@ -477,6 +492,7 @@ class EconomySimulationModule {
       expandedProvinces: trackers.expandedProvinces,
       recruitedStates: trackers.recruitedStates,
       recruitedTroops: trackers.recruitedTroops,
+      integratedSubjects: trackers.integratedSubjects,
       politicalCrises: Array.from(trackers.crisisSet),
       secessions: trackers.secessions
     };
@@ -498,7 +514,8 @@ class EconomySimulationModule {
       prospectedDeposits: 0,
       expandedProvinces: 0,
       recruitedStates: 0,
-      recruitedTroops: 0
+      recruitedTroops: 0,
+      integratedSubjects: 0
     };
     const root = pack.states?.[0]?.economy;
 
@@ -531,7 +548,8 @@ class EconomySimulationModule {
       prospectedDeposits: 0,
       expandedProvinces: 0,
       recruitedStates: 0,
-      recruitedTroops: 0
+      recruitedTroops: 0,
+      integratedSubjects: 0
     };
     const root = pack.states?.[0]?.economy;
     const totalSubSteps = count * 5;
@@ -627,7 +645,11 @@ class EconomySimulationModule {
       delete state.economy.creditPenalty;
       delete state.economy.inflation;
       delete state.economy.welfareSpent;
+      delete state.economy.seigniorage;
+      delete state.economy.institutionSpent;
+      delete state.economy.armyPayroll;
       delete state.economy.lastMigrationNet;
+      delete state.economy.lastUrbanizationNet;
       delete state.economy.history;
       if (!state.economy.manualMinting) delete state.economy.mintingRate;
     }
@@ -777,7 +799,15 @@ class EconomySimulationModule {
           burg.population = rn(Math.max(0.2, (burg.population || 0.2) * (1 + rates.urbanGrowth)), 3);
         }
         const sObj = states[sId];
-        if (sObj && !sObj.removed) sObj.urban = (sObj.urban || 0) + (burg.population || 0);
+        if (sObj && !sObj.removed) {
+          sObj.urban = (sObj.urban || 0) + (burg.population || 0);
+          if ((burg.workingCapital || 0) > 0) {
+            const atWar = Boolean(sObj.diplomacy?.some(rel => rel === "Enemy"));
+            const infl = sObj.economy?.inflation || 0;
+            const wcDecay = Math.min(0.25, (0.012 + (atWar ? 0.025 : 0) + infl * 0.04) * (monthsPerStep / 12));
+            burg.workingCapital = rn(burg.workingCapital! * (1 - wcDecay), 2);
+          }
+        }
       }
       const pId = cells.province?.[burg.cell] || 0;
       const pObj = pId ? provinces[pId] : undefined;
@@ -810,7 +840,10 @@ class EconomySimulationModule {
           const devProvId = cells.province?.[c] || 0;
           const devProv = devProvId ? provinces[devProvId] : undefined;
           const devAutoMult = devProv ? Autonomy.getProvinceModifiers(devProv, states[sId]).devRateMult : 1;
-          const nextAcc = accArr[c] + rates.devRate * burgBonus * devAutoMult;
+          const devRegionMult = devProv
+            ? Math.max(0.75, 1 + Regions.getProvinceModifiers(devProv, states[sId]).devRateMod)
+            : 1;
+          const nextAcc = accArr[c] + rates.devRate * burgBonus * devAutoMult * devRegionMult;
           if (nextAcc >= 1) {
             const stepUp = Math.floor(nextAcc);
             accArr[c] = nextAcc - stepUp;
@@ -848,7 +881,171 @@ class EconomySimulationModule {
       prov.urban = rn(prov.urban || 0, 2);
     }
 
+    this.applyInternalUrbanization(monthsPerStep);
+
     return unlockedDeposits;
+  }
+
+  /** Moves rural and urban workers internally in response to real artisan vs peasant wages */
+  private applyInternalUrbanization(monthsPerStep: number): void {
+    const cells = pack.cells;
+    const states = pack.states ?? [];
+    const provinces = pack.provinces ?? [];
+    const popArr = cells?.pop;
+    if (!popArr) return;
+
+    const burgsByState = new Map<number, NonNullable<typeof pack.burgs>[number][]>();
+    for (const burg of pack.burgs ?? []) {
+      if (!burg?.i || burg.removed || !burg.state) continue;
+      let list = burgsByState.get(burg.state);
+      if (!list) {
+        list = [];
+        burgsByState.set(burg.state, list);
+      }
+      list.push(burg);
+    }
+
+    const cellsByState = new Map<number, number[]>();
+    for (const c of cells.i ?? []) {
+      if ((cells.h?.[c] ?? 0) < 20 || (popArr[c] || 0) <= 0.1) continue;
+      const sId = cells.state?.[c] || 0;
+      if (!sId) continue;
+      let list = cellsByState.get(sId);
+      if (!list) {
+        list = [];
+        cellsByState.set(sId, list);
+      }
+      list.push(c);
+    }
+
+    for (const state of states) {
+      if (!state?.i || state.removed || !state.economy) continue;
+      state.economy.lastUrbanizationNet = 0;
+      const stateBurgs = burgsByState.get(state.i);
+      const stateCells = cellsByState.get(state.i);
+      if (!stateBurgs?.length || !stateCells?.length || (state.rural || 0) <= 1 || (state.urban || 0) <= 0.5) continue;
+
+      const acc = Accounts.ofState(state.i);
+      const artisanWage = acc?.strata?.strata?.artisans?.wage ?? 0;
+      const peasantWage = acc?.strata?.strata?.peasants?.wage ?? 0;
+      if (artisanWage <= 0 || peasantWage <= 0) continue;
+
+      const wageGap = minmax((artisanWage - peasantWage) / Math.max(0.15, peasantWage), -0.45, 0.85);
+      const laborLaw = state.politics?.laws?.labor_land;
+      const mobility =
+        laborLaw === "serfdom"
+          ? 0.15
+          : laborLaw === "wage_factory_act"
+            ? 1.55
+            : laborLaw === "guild_charter"
+              ? 1.15
+              : 1;
+      const stateRural = state.rural || 0;
+      const stateUrban = state.urban || 0;
+      const totalPop = stateRural + stateUrban;
+      const rawDelta = totalPop * wageGap * mobility * (monthsPerStep / 12) * 0.018;
+      const targetDelta =
+        rawDelta > 0
+          ? Math.min(rawDelta, stateRural * 0.15, totalPop * 0.0035 * monthsPerStep)
+          : Math.max(rawDelta, -stateUrban * 0.15, -totalPop * 0.0035 * monthsPerStep);
+      if (Math.abs(targetDelta) < 0.01) continue;
+
+      let actualMoved = 0;
+      if (targetDelta > 0) {
+        const totalRural = stateCells.reduce((s, c) => s + Math.max(0, popArr[c] - 0.1), 0);
+        if (totalRural < 0.01) continue;
+        const move = Math.min(targetDelta, totalRural);
+        for (const c of stateCells) {
+          const slack = Math.max(0, popArr[c] - 0.1);
+          const part = move * (slack / totalRural);
+          if (part <= 0) continue;
+          popArr[c] = rn(popArr[c] - part, 3);
+          const pObj = provinces[cells.province?.[c] || 0];
+          if (pObj && !pObj.removed) pObj.rural = rn(Math.max(0, (pObj.rural || 0) - part), 2);
+          actualMoved += part;
+        }
+        const weights = stateBurgs.map(b => Math.max(1, (b.workingCapital || 0) + (b.population || 0)));
+        const wSum = weights.reduce((s, w) => s + w, 0) || 1;
+        stateBurgs.forEach((b, k) => {
+          const part = actualMoved * (weights[k] / wSum);
+          b.population = rn((b.population || 0) + part, 3);
+          const pObj = provinces[cells.province?.[b.cell] || 0];
+          if (pObj && !pObj.removed) pObj.urban = rn((pObj.urban || 0) + part, 2);
+        });
+        state.rural = rn(Math.max(0, stateRural - actualMoved), 2);
+        state.urban = rn(stateUrban + actualMoved, 2);
+        state.economy.lastUrbanizationNet = rn((actualMoved / totalPop) * 100, 3);
+      } else {
+        const totalUrban = stateBurgs.reduce((s, b) => s + Math.max(0, (b.population || 0) - 0.2), 0);
+        if (totalUrban < 0.01) continue;
+        const move = Math.min(-targetDelta, totalUrban);
+        for (const b of stateBurgs) {
+          const slack = Math.max(0, (b.population || 0) - 0.2);
+          const part = move * (slack / totalUrban);
+          if (part <= 0) continue;
+          b.population = rn((b.population || 0) - part, 3);
+          const pObj = provinces[cells.province?.[b.cell] || 0];
+          if (pObj && !pObj.removed) pObj.urban = rn(Math.max(0, (pObj.urban || 0) - part), 2);
+          actualMoved += part;
+        }
+        const weights = stateCells.map(c => Math.max(0.1, popArr[c]));
+        const wSum = weights.reduce((s, w) => s + w, 0) || 1;
+        stateCells.forEach((c, k) => {
+          const part = actualMoved * (weights[k] / wSum);
+          popArr[c] = rn(popArr[c] + part, 3);
+          const pObj = provinces[cells.province?.[c] || 0];
+          if (pObj && !pObj.removed) pObj.rural = rn((pObj.rural || 0) + part, 2);
+        });
+        state.urban = rn(Math.max(0, stateUrban - actualMoved), 2);
+        state.rural = rn(stateRural + actualMoved, 2);
+        state.economy.lastUrbanizationNet = rn((-actualMoved / totalPop) * 100, 3);
+      }
+    }
+  }
+
+  private adjustAiFiscalPolicy(
+    state: State,
+    annualGdp: number,
+    debtToGdp: number,
+    dailyTreasury: number,
+    monthsPerStep: number
+  ): void {
+    if (state.lock || state.economy.fiscalCrisis) return;
+    const { budget } = state.economy;
+    const reserve = state.economy.treasuryReserve ?? 0;
+    const atWar = Boolean(state.diplomacy?.some(rel => rel === "Enemy"));
+    const step = Math.min(2, Math.max(1, Math.round(monthsPerStep * 0.5)));
+
+    if (debtToGdp > 0.6 || (reserve <= 0 && dailyTreasury < 0)) {
+      const subs = state.economy.subsidies;
+      if (subs) {
+        for (const sec of ["rural", "craft", "trade"] as const) {
+          if ((subs[sec] || 0) > 0) subs[sec] = Math.max(0, subs[sec] - step);
+        }
+      }
+      if (budget.court > 10) budget.court = Math.max(8, budget.court - step);
+      if (!atWar && budget.military > 22) budget.military = Math.max(18, budget.military - step);
+      if (budget.infrastructure > 10) budget.infrastructure = Math.max(8, budget.infrastructure - 1);
+      if (state.economy.salesTax < 0.22)
+        state.economy.salesTax = rn(Math.min(0.22, state.economy.salesTax + 0.005 * step), 4);
+      if ((state.economy.landTax || 0) < 0.14)
+        state.economy.landTax = rn(Math.min(0.14, (state.economy.landTax || 0) + 0.005 * step), 4);
+      if (
+        !state.economy.manualMinting &&
+        (state.economy.inflation || 0) > 0.14 &&
+        (state.economy.mintingRate || 0) > 0.02
+      ) {
+        state.economy.mintingRate = rn(Math.max(0, (state.economy.mintingRate || 0) - 0.01 * step), 4);
+      }
+    } else if (atWar && budget.military < 42) {
+      budget.military = Math.min(45, budget.military + step * 2);
+    } else if ((state.economy.debt || 0) === 0 && reserve > annualGdp * 0.25 && dailyTreasury > 0) {
+      if (state.economy.salesTax > 0.11) state.economy.salesTax = rn(Math.max(0.1, state.economy.salesTax - 0.005), 4);
+      if ((state.economy.landTax || 0) > 0.07)
+        state.economy.landTax = rn(Math.max(0.06, (state.economy.landTax || 0) - 0.005), 4);
+      if (budget.infrastructure < 22) budget.infrastructure = Math.min(24, budget.infrastructure + 1);
+      if (budget.administration < 24) budget.administration = Math.min(26, budget.administration + 1);
+    }
   }
 
   private snapshotMarketGoods(): MarketCarryOver | undefined {

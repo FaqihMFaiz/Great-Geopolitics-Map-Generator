@@ -131,6 +131,7 @@ export type Market = {
   color: string;
   name?: string;
   goods: Record<number, { stock: number; price: number }>;
+  liquidity?: number; // persistent market working-capital pool
   rural?: RuralDay; // its rural people's last day, kept from the economy run
   feePaid?: number; // license fee its center burg paid its state in the last economy run
   note?: string;

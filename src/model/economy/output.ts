@@ -5,6 +5,7 @@ import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines
 import { Autonomy } from "@/model/political/autonomy";
 import { getLawOutputMultiplier } from "@/model/political/law-modifiers";
 import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
+import { Regions } from "@/model/political/regions";
 import type { Zone } from "@/model/political/zones-generator";
 import { Development } from "@/model/society/development-generator";
 import type { Good } from "@/types/economy";
@@ -71,6 +72,7 @@ class OutputModule {
 
   /** Each cell's rural output a day, units by good id */
   getRural(): Record<number, number>[] {
+    if (!pack.cells?.i || !pack.cells?.biome || !pack.cells?.pop) return [];
     const biomes = Goods.getBiomesProduction();
     return Array.from(pack.cells.i, cellId => this.getCell(cellId, biomes));
   }
@@ -128,7 +130,7 @@ class OutputModule {
       if (fish && deposit?.i !== fish.i) {
         const isCoast = pack.cells.t?.[cellId] === 1;
         const isRiver = !isCoast && (pack.cells.r?.[cellId] ?? 0) > 0;
-        const fishRate = isCoast ? 0.035 : isRiver ? 0.02 : 0;
+        const fishRate = isCoast ? 0.09 : isRiver ? 0.05 : 0;
         if (fishRate > 0) {
           const fishMod = modifier(fish);
           if (fishMod > 0) {
@@ -162,7 +164,8 @@ class OutputModule {
       this.getProvinceIndustryMultiplier(working) *
       getPoliticalCrisisOutputMultiplier(state) *
       getLawOutputMultiplier(state, "rural") *
-      Autonomy.getProvinceModifiers(prov, state).ruralOutputMult
+      Autonomy.getProvinceModifiers(prov, state).ruralOutputMult *
+      Math.max(0.75, 1 + Regions.getProvinceModifiers(prov, state).ruralMod)
     );
   }
 

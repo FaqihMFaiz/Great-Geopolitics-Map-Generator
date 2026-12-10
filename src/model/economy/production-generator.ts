@@ -6,6 +6,7 @@ import { Autonomy } from "@/model/political/autonomy";
 import type { Burg } from "@/model/political/burgs-generator";
 import { getLawOutputMultiplier } from "@/model/political/law-modifiers";
 import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
+import { Regions } from "@/model/political/regions";
 import { Development } from "@/model/society/development-generator";
 import type { DealKind, Good, Market, MarketCarryOver, Transaction } from "@/types/economy";
 import { log } from "@/utils/logger";
@@ -225,6 +226,7 @@ export class ProductionModule {
     Trade.collectRuralProduction(rural, opts?.carryOver);
     Trade.initializeMarketPrices(opts?.carryOver);
     Trade.measureRoutes(opts?.reuseRoutes ? { reuseRoutes: true } : undefined);
+    Trade.redistributeCommoditySurpluses();
     const recording = EconomyDebug.start();
 
     const index = this.buildProductionIndex(options.map.goods);
@@ -233,8 +235,16 @@ export class ProductionModule {
     const days: BurgDay[] = [];
     for (const burg of sortedBurgs) {
       const market = Markets.ofBurg(burg);
+      if (market && burg.workingCapital === undefined && (burg.population || 0) > 0) {
+        burg.workingCapital = rn((burg.population || 0) * 1.5, 2);
+      }
       burg.pollTaxPaid = market ? rn(Taxes.getPollTaxDue(burg.state || 0, burg.population || 0), 2) : 0;
       burg.treasury = sum(burg.adjustments ?? [], line => line.value) - burg.pollTaxPaid;
+      if (market && (burg.treasury || 0) < 0 && (burg.workingCapital || 0) > 0) {
+        const buffer = rn(Math.min(burg.workingCapital! * 0.15, -burg.treasury), 2);
+        burg.treasury = rn(burg.treasury + buffer, 2);
+        burg.workingCapital = rn(burg.workingCapital! - buffer, 2);
+      }
       if (market) days.push(this.createBurgDay(index, burg, market, recording));
       else {
         burg.product = 0; // out of every market: nothing made
@@ -290,6 +300,11 @@ export class ProductionModule {
       burg.product = rn(revenue - ingredientCosts, 2);
       burg.production = produced.flatMap((units, goodId) => (units ? [[goodId, rn(units, 2)]] : []));
       burg.methods = Object.keys(methods).length ? methods : undefined;
+      if ((burg.treasury || 0) > 0) {
+        const retained = rn((burg.treasury || 0) * 0.35, 2);
+        const capCeiling = Math.max(50, (burg.population || 1) * 45);
+        burg.workingCapital = rn(Math.min(capCeiling, (burg.workingCapital || 0) + retained), 2);
+      }
       if (log) EconomyDebug.set(burg.i!, log);
     }
   }
@@ -325,12 +340,12 @@ export class ProductionModule {
   getWorkers(burg: Burg): number {
     if (burg.flying) return 0; // skyburgs consume through their ground port, without ground production
     const shockMult = EconomicShocks.getBurgWorkforceMultiplier(burg);
-    return Math.min(rn((burg.population || 0) * WORKFORCE_SHARE * shockMult, 2), MAX_WORKERS);
+    const raw = rn((burg.population || 0) * WORKFORCE_SHARE * shockMult, 2);
+    return raw <= MAX_WORKERS ? raw : rn(MAX_WORKERS + Math.sqrt(raw - MAX_WORKERS) * 12, 2);
   }
 
   private createBurgDay(index: ProductionIndex, burg: Burg, market: Market, recording = false): BurgDay {
     const workers = this.getWorkers(burg);
-    if (workers === MAX_WORKERS) log.warn(`Burg ${burg.name} (${burg.i}) workforce is capped at ${MAX_WORKERS}`);
     const deposit = Goods.get(pack.cells.good[burg.cell]);
     const goals =
       deposit && !index.productiveGoods.includes(deposit) ? [...index.productiveGoods, deposit] : index.productiveGoods;
@@ -339,14 +354,18 @@ export class ProductionModule {
     const provId = pack.cells?.province?.[burg.cell];
     const prov = provId ? pack.provinces?.[provId] : undefined;
     const doctrineMods = getDoctrineModifiers(state);
+    const capPerWorker = workers > 0 ? (burg.workingCapital || 0) / (workers * 12) : 0;
+    const capitalMult = 1 + Math.min(0.45, Math.sqrt(Math.max(0, capPerWorker)) * 0.22);
     const craftMult =
       doctrineMods.craftOutputMult *
+      capitalMult *
       getSubsidyBoost(state, "craft") *
       Infrastructure.getCraftMultiplier(burg) *
       Output.getProvinceIndustryMultiplier(burg.cell) *
       getPoliticalCrisisOutputMultiplier(state) *
       getLawOutputMultiplier(state, "craft") *
-      Autonomy.getProvinceModifiers(prov, state).craftOutputMult;
+      Autonomy.getProvinceModifiers(prov, state).craftOutputMult *
+      Math.max(0.75, 1 + Regions.getProvinceModifiers(prov, state).craftMod);
 
     return {
       burg,
@@ -526,6 +545,13 @@ export class ProductionModule {
   }
 
   private getSupplier(index: ProductionIndex, day: BurgDay, good: Good): Market | null {
+    const localRow = day.market.goods[good.i];
+    const isFood = (good.demandCoverage?.food || 0) > 0;
+    if (isFood && (localRow?.stock || 0) >= MIN_LOCAL_STOCK && (localRow?.price || 0) > good.value * 1.25) {
+      const alt = this.getSource(index, day, good);
+      const localBuyPrice = Trade.quoteMarket(day.market, good.i, day.burg).buyPrice;
+      if (alt && alt.buyPrice < localBuyPrice * 0.92) return alt.source;
+    }
     return Trade.getSupplier(day.market, good, () => this.getSource(index, day, good)?.source);
   }
 

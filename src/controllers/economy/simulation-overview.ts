@@ -2,7 +2,7 @@ import { Controllers } from "@/controllers";
 import { Accounts } from "@/model/economy/accounts";
 import { ECONOMIC_SHOCK_TYPES, EconomicShocks, SHOCK_CATALOG } from "@/model/economy/economic-shocks";
 import { Markets } from "@/model/economy/markets-generator";
-import { EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
+import { ANNUAL_GDP_DAYS, EconomySimulation, type SimulationStepResult } from "@/model/economy/simulation";
 import { Diplomacy } from "@/model/political/diplomacy";
 import { Politics } from "@/model/political/politics";
 import type { State } from "@/model/political/states-generator";
@@ -10,6 +10,7 @@ import { formatPrice } from "@/model/units";
 import { Layers } from "@/renderers/layers";
 import { DiplomaticLenses } from "@/renderers/overlays/diplomatic-lenses";
 import { EconomicLenses } from "@/renderers/overlays/economic-lenses";
+import { GovernanceLenses } from "@/renderers/overlays/governance-lenses";
 import { PoliticalLenses } from "@/renderers/overlays/political-lenses";
 import type { EconomicShockType } from "@/types/economy";
 import { Dialog } from "@/ui/dialog/dialog";
@@ -103,12 +104,13 @@ function redrawEconomyLayers(): void {
   EconomicLenses.redraw();
   PoliticalLenses.redraw();
   DiplomaticLenses.redraw();
+  GovernanceLenses.redraw();
 }
 
 function afterStep(res: SimulationStepResult): void {
   redrawEconomyLayers();
   const extraLayers: ("states" | "borders" | "provinces" | "labels" | "burgIcons" | "emblems" | "military")[] = [];
-  if (res.secessions?.length) {
+  if (res.secessions?.length || res.integratedSubjects) {
     extraLayers.push("states", "borders", "provinces", "labels", "burgIcons", "emblems");
   }
   if (res.recruitedTroops) extraLayers.push("military");
@@ -134,6 +136,7 @@ function afterStep(res: SimulationStepResult): void {
     res.prospectedDeposits ? t("{{n}} deposit(s) prospected", { n: res.prospectedDeposits }) : "",
     res.expandedProvinces ? t("{{n}} province(s) expanded", { n: res.expandedProvinces }) : "",
     res.recruitedTroops ? t("{{n}} troops recruited", { n: si(res.recruitedTroops) }) : "",
+    res.integratedSubjects ? t("{{n}} subject(s) integrated", { n: res.integratedSubjects }) : "",
     res.politicalCrises?.length ? t("{{n}} political crisis", { n: res.politicalCrises.length }) : "",
     res.secessions?.length ? t("{{n}} breakaway secession", { n: res.secessions.length }) : ""
   ]
@@ -414,7 +417,7 @@ function renderFiscalTab(): string {
   const rows = states
     .map(s => {
       const gdp = Accounts.ofState(s.i)?.product || 0;
-      const annualGdp = Math.max(gdp * 12, 10);
+      const annualGdp = Math.max(gdp * ANNUAL_GDP_DAYS, 10);
       const reserve = s.economy.treasuryReserve || 0;
       const debt = s.economy.debt || 0;
       const ratioPct = rn((debt / annualGdp) * 100, 1);

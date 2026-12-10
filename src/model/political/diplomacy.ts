@@ -68,6 +68,8 @@ const MAX_HISTORY_ENTRIES = 200;
 const BASE_DIPLO_SLOTS = 4;
 const COALITION_INFAMY_THRESHOLD = 45;
 const COALITION_DISBAND_INFAMY = 25;
+const MAX_COALITION_MEMBERS = 8;
+const COALITION_STRENGTH_CAP_MULT = 2.0;
 
 const isLivingState = (s?: State): s is State => Boolean(s?.i && !s.removed);
 const isRuledState = (s?: State): s is State => isLivingState(s) && s.form !== "Anarchy";
@@ -171,7 +173,7 @@ class DiplomacyModule {
   } | null = null;
   private _relCache: { packRef: unknown; rev: number; mut: number; byState: Map<number, number> } | null = null;
 
-  private touch(markPack = true): void {
+  touch(markPack = true): void {
     this._mutationSeq++;
     this._tickCache = null;
     if (markPack && typeof Pack?.markChanged === "function") Pack.markChanged();
@@ -460,13 +462,14 @@ class DiplomacyModule {
     return state.diplomacyMeta;
   }
 
-  private clearSubjectMeta(subjectId: number): void {
+  clearSubjectMeta(subjectId: number): void {
     const meta = pack.states?.[subjectId]?.diplomacyMeta;
     if (!meta) return;
     delete meta.subjectTier;
     delete meta.subjectAutonomy;
     delete meta.tributeRate;
     delete meta.independenceSupporters;
+    delete meta.integration;
   }
 
   private addMemberToBlocDirect(bloc: PowerBloc, stateId: number): void {
@@ -581,36 +584,153 @@ class DiplomacyModule {
       this.seedInitialBlocs();
     }
 
-    // Backfill active war trackers for pre-existing Enemy pairs
+    // Backfill active war trackers by grouping connected Enemy components into shared multi-side wars
+    const enemyAdj = new Map<number, Set<number>>();
+    const addEnemyEdge = (u: number, v: number) => {
+      let su = enemyAdj.get(u);
+      if (!su) {
+        su = new Set();
+        enemyAdj.set(u, su);
+      }
+      su.add(v);
+    };
     for (let i = 0; i < activeStates.length; i++) {
       const a = activeStates[i];
       for (let j = i + 1; j < activeStates.length; j++) {
         const b = activeStates[j];
         if (a.diplomacy?.[b.i] !== "Enemy" && b.diplomacy?.[a.i] !== "Enemy") continue;
         if (this.areAtWar(a.i, b.i)) continue;
-        root.wars.push({
-          id: `war-${root.nextWarSeq++}`,
-          name: `${a.name}–${b.name} ${CASUS_BELLI_CATALOG.conquest.suffix}`,
-          casusBelli: "conquest",
-          attackerLeaderId: a.i,
-          defenderLeaderId: b.i,
-          attackers: [a.i],
-          defenders: [b.i],
-          startedCycle: root.cycle,
-          warscore: 0,
-          occupiedProvinces: {},
-          attackerCasualties: 0,
-          defenderCasualties: 0,
-          attackerPersonnelCasualties: 0,
-          defenderPersonnelCasualties: 0,
-          attackerUnitCasualties: {},
-          defenderUnitCasualties: {},
-          battles: 0
-        });
+        addEnemyEdge(a.i, b.i);
+        addEnemyEdge(b.i, a.i);
+      }
+    }
+
+    while (enemyAdj.size > 0) {
+      let start: number | undefined;
+      for (const [id, nbrs] of enemyAdj) {
+        if (nbrs.size > 0) {
+          start = id;
+          break;
+        }
+        enemyAdj.delete(id);
+      }
+      if (start === undefined) break;
+
+      const color = new Map<number, 0 | 1>([[start, 0]]);
+      const queue = [start];
+      for (let q = 0; q < queue.length; q++) {
+        const u = queue[q];
+        const uc = color.get(u)!;
+        const nextC = (1 - uc) as 0 | 1;
+        for (const v of enemyAdj.get(u) ?? []) {
+          if (!color.has(v)) {
+            color.set(v, nextC);
+            queue.push(v);
+          }
+        }
+      }
+
+      const side0: number[] = [];
+      const side1: number[] = [];
+      for (const [id, c] of color) {
+        if (c === 0) side0.push(id);
+        else side1.push(id);
+      }
+      if (!side0.length || !side1.length) {
+        enemyAdj.delete(start);
+        continue;
+      }
+
+      const side0Set = new Set(side0);
+      const side1Set = new Set(side1);
+      let matchedCampaign: { name?: string; attacker: number; defender: number } | undefined;
+      for (const id of color.keys()) {
+        const camp = pack.states?.[id]?.campaigns?.find(
+          c =>
+            (side0Set.has(c.attacker) && side1Set.has(c.defender)) ||
+            (side1Set.has(c.attacker) && side0Set.has(c.defender))
+        );
+        if (camp) {
+          matchedCampaign = camp;
+          break;
+        }
+      }
+
+      const flipSides = matchedCampaign ? side1Set.has(matchedCampaign.attacker) : false;
+      const attackers = flipSides ? side1 : side0;
+      const defenders = flipSides ? side0 : side1;
+      const strongest = (ids: number[]) =>
+        ids.reduce(
+          (best, id) => (this.estimateStateWarStrength(id) > this.estimateStateWarStrength(best) ? id : best),
+          ids[0]
+        );
+      const attackerLeaderId = matchedCampaign?.attacker ?? strongest(attackers);
+      const defenderLeaderId = matchedCampaign?.defender ?? strongest(defenders);
+      const atkLeader = pack.states[attackerLeaderId];
+      const defLeader = pack.states[defenderLeaderId];
+
+      root.wars.push({
+        id: `war-${root.nextWarSeq++}`,
+        name:
+          matchedCampaign?.name ||
+          `${atkLeader?.name ?? `State #${attackerLeaderId}`}–${defLeader?.name ?? `State #${defenderLeaderId}`} ${CASUS_BELLI_CATALOG.conquest.suffix}`,
+        casusBelli: "conquest",
+        attackerLeaderId,
+        defenderLeaderId,
+        attackers,
+        defenders,
+        startedCycle: root.cycle,
+        warscore: 0,
+        occupiedProvinces: {},
+        attackerCasualties: 0,
+        defenderCasualties: 0,
+        attackerPersonnelCasualties: 0,
+        defenderPersonnelCasualties: 0,
+        attackerUnitCasualties: {},
+        defenderUnitCasualties: {},
+        battles: 0
+      });
+
+      for (const u of color.keys()) {
+        const uColor = color.get(u)!;
+        const nbrs = enemyAdj.get(u);
+        if (!nbrs) continue;
+        for (const v of [...nbrs]) {
+          if (color.get(v) !== undefined && color.get(v) !== uColor) {
+            nbrs.delete(v);
+            enemyAdj.get(v)?.delete(u);
+          }
+        }
+        if (nbrs.size === 0) enemyAdj.delete(u);
       }
     }
 
     this._mutationSeq++;
+  }
+
+  private getDiplomaticProximity(stateA: number, stateB: number): "neighbor" | "regional" | "distant" {
+    const a = pack.states?.[stateA];
+    const b = pack.states?.[stateB];
+    if (!a || !b) return "distant";
+    if (a.neighbors?.includes(stateB) || b.neighbors?.includes(stateA)) return "neighbor";
+    if (a.neighbors?.some(n => b.neighbors?.includes(n))) return "regional";
+    const graph = options?.map?.graph;
+    if (a.pole && b.pole && graph?.width && graph?.height) {
+      const diag = Math.hypot(graph.width, graph.height);
+      const dist = Math.hypot(a.pole[0] - b.pole[0], a.pole[1] - b.pole[1]);
+      const ratio = a.type === "Naval" && b.type === "Naval" ? 0.4 : 0.3;
+      if (dist < diag * ratio) return "regional";
+    }
+    return "distant";
+  }
+
+  private estimateStateWarStrength(stateId: number): number {
+    const s = pack.states?.[stateId];
+    if (!isLivingState(s)) return 0;
+    const base = Math.max(1, sumMilitaryTroops(s) || Math.round(((s.rural ?? 0) + (s.urban ?? 0)) * 0.02));
+    const fiscalMult = s.economy?.fiscalCrisis ? 0.75 : 1;
+    const exhMult = Math.max(0.45, 1 - (s.diplomacyMeta?.warExhaustion ?? 0) / 220);
+    return base * fiscalMult * exhMult;
   }
 
   private seedInitialBlocs(): void {
@@ -1000,6 +1120,14 @@ class DiplomacyModule {
       });
     }
 
+    if (subject.diplomacyMeta?.integration?.overlordId === overlordId) {
+      drivers.push({
+        key: "active_integration",
+        label: t("Active Integration"),
+        value: 15
+      });
+    }
+
     const op = this.getBilateralOpinion(subjectId, overlordId).total;
     const opFactor = minmax(Math.round(-op * 0.25), -20, 25);
     if (opFactor !== 0) {
@@ -1233,6 +1361,61 @@ class DiplomacyModule {
     });
 
     this.touch(true);
+    return { ok: true };
+  }
+
+  arrangeDynasticMarriage(
+    actorId: number,
+    targetId: number,
+    opts?: { force?: boolean }
+  ): { ok: boolean; reason?: string } {
+    const actor = pack.states?.[actorId];
+    const target = pack.states?.[targetId];
+    if (!isRuledState(actor) || !isRuledState(target) || actorId === targetId) {
+      return { ok: false, reason: t("Select another sovereign realm.") };
+    }
+    if (this.hasActiveTreaty(actorId, targetId, "royal_marriage")) {
+      return { ok: false, reason: t("A Royal Marriage already binds these houses.") };
+    }
+    const modeForced = opts?.force ?? this.getEditMode() === "sandbox";
+    if (!modeForced && (actor.form !== "Monarchy" || target.form !== "Monarchy")) {
+      return { ok: false, reason: t("Dynastic marriages require two monarchies.") };
+    }
+
+    const res = this.signTreaty(actorId, targetId, "royal_marriage", { force: modeForced });
+    if (!res.ok) return { ok: false, reason: res.reason };
+
+    const aMeta = this.ensureStateMeta(actorId);
+    const tMeta = this.ensureStateMeta(targetId);
+    aMeta.trust[targetId] = minmax((aMeta.trust[targetId] ?? 50) + 5, 0, 100);
+    tMeta.trust[actorId] = minmax((tMeta.trust[actorId] ?? 50) + 5, 0, 100);
+
+    // If target throne is in regency or lacks an heir, marriage binds heir house lineage
+    if (
+      actor.politics?.ruler?.dynasty &&
+      target.politics &&
+      (target.politics.ruler?.inRegency || !target.politics.heir) &&
+      target.politics.heir
+    ) {
+      target.politics.heir.dynasty = actor.politics.ruler.dynasty;
+    }
+
+    const rootPol = pack.states?.[0]?.politics;
+    if (rootPol) {
+      rootPol.politicalLog ??= [];
+      rootPol.politicalLog.unshift({
+        cycle: this.ensureRoot().cycle,
+        stateId: actorId,
+        kind: "royal_marriage",
+        headline: t("{{actor}} sealed a dynastic marriage with {{target}}", {
+          actor: actor.name,
+          target: target.name
+        }),
+        detail: t("Enables dynastic succession claims and strengthens trust.")
+      });
+      if (rootPol.politicalLog.length > 40) rootPol.politicalLog.length = 40;
+    }
+
     return { ok: true };
   }
 
@@ -1542,37 +1725,115 @@ class DiplomacyModule {
         const target = bloc.targetStateId ? pack.states?.[bloc.targetStateId] : undefined;
         if (!isRuledState(target) || (target.diplomacyMeta?.infamy ?? 0) < COALITION_DISBAND_INFAMY) {
           if (this.dissolvePowerBloc(bloc.id)) disbanded++;
+          continue;
+        }
+        for (const mId of [...bloc.memberIds]) {
+          const member = pack.states?.[mId];
+          const rel = member?.diplomacy?.[target.i];
+          if (!isRuledState(member) || rel === "Ally" || rel === "Unknown" || this.getOverlordId(mId) === target.i) {
+            if (this.leavePowerBloc(mId) && !root.blocs.includes(bloc)) {
+              disbanded++;
+              break;
+            }
+          }
         }
       }
 
+      const gpIds = new Set(
+        this.getGreatPowerRankings()
+          .filter(g => g.isGreatPower)
+          .map(g => g.stateId)
+      );
       const active = (pack.states ?? []).filter(isRuledState);
       for (const target of active) {
         const infamy = target.diplomacyMeta?.infamy ?? 0;
         if (infamy < COALITION_INFAMY_THRESHOLD) continue;
 
+        let targetThreatStrength = this.estimateStateWarStrength(target.i);
+        for (const subId of this.getSubjectIds(target.i)) {
+          const tier = this.getSubjectTier(subId) ?? "vassal";
+          if (SUBJECT_TIERS[tier].autoJoinWar) targetThreatStrength += this.estimateStateWarStrength(subId);
+        }
+        for (const other of active) {
+          if (other.i !== target.i && other.diplomacy?.[target.i] === "Ally" && !this.getOverlordId(other.i)) {
+            targetThreatStrength += this.estimateStateWarStrength(other.i) * 0.5;
+          }
+        }
+
         const existing = this.getCoalitionsTargeting(target.i)[0];
+        let totalMembers = existing ? existing.memberIds.length : 0;
+        let totalStr = existing
+          ? existing.memberIds.reduce((sum, id) => sum + this.estimateStateWarStrength(id), 0)
+          : 0;
+        if (
+          totalMembers >= MAX_COALITION_MEMBERS ||
+          (totalMembers >= 2 && totalStr >= targetThreatStrength * COALITION_STRENGTH_CAP_MULT)
+        ) {
+          continue;
+        }
+
         const existingSet = existing ? new Set(existing.memberIds) : null;
-        const targetNeighbors = new Set(target.neighbors ?? []);
-        const candidates = active.filter(other => {
-          if (other.i === target.i) return false;
-          if (existingSet?.has(other.i)) return false;
-          if (other.diplomacy?.[target.i] === "Ally" || this.getOverlordId(other.i) === target.i) return false;
-          const blocKind = this.getStateBloc(other.i)?.kind;
-          if (blocKind && blocKind !== "coalition") return false;
-          if (targetNeighbors.has(other.i) || other.neighbors?.includes(target.i)) return true;
-          return this.getBilateralOpinion(other.i, target.i).total < 0;
+        const candidates = active
+          .map(other => {
+            if (other.i === target.i || existingSet?.has(other.i)) return null;
+            if (this.getOverlordId(other.i)) return null;
+            const rel = other.diplomacy?.[target.i];
+            if (rel === "Ally" || rel === "Unknown") return null;
+            const blocKind = this.getStateBloc(other.i)?.kind;
+            if (blocKind && blocKind !== "coalition") return null;
+
+            const prox = this.getDiplomaticProximity(other.i, target.i);
+            const isGp = gpIds.has(other.i);
+            const ownStr = this.estimateStateWarStrength(other.i);
+            const opinion = this.getBilateralOpinion(other.i, target.i).total;
+
+            if (prox === "distant") {
+              if (!isGp) return null;
+              if (!gpIds.has(target.i) && targetThreatStrength < ownStr * 0.75) return null;
+              if (rel !== "Rival" && rel !== "Enemy" && opinion > -20) return null;
+            } else if (prox === "regional") {
+              if (rel !== "Rival" && rel !== "Enemy" && opinion > -25) return null;
+              if (targetThreatStrength < ownStr * 0.6 && !gpIds.has(target.i)) return null;
+            } else {
+              if (rel !== "Rival" && rel !== "Enemy" && rel !== "Suspicion" && opinion >= -15) return null;
+              if (targetThreatStrength < ownStr * 0.35 && rel !== "Rival" && rel !== "Enemy") return null;
+            }
+
+            return { state: other, prox, rel, opinion, str: ownStr };
+          })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+        candidates.sort((a, b) => {
+          const proxScore = (p: "neighbor" | "regional" | "distant") =>
+            p === "neighbor" ? 2 : p === "regional" ? 1 : 0;
+          const pDiff = proxScore(b.prox) - proxScore(a.prox);
+          if (pDiff !== 0) return pDiff;
+          const hostileScore = (r: string | undefined) => (r === "Enemy" ? 2 : r === "Rival" ? 1 : 0);
+          const hDiff = hostileScore(b.rel) - hostileScore(a.rel);
+          if (hDiff !== 0) return hDiff;
+          if (a.opinion !== b.opinion) return a.opinion - b.opinion;
+          return b.str - a.str;
         });
 
+        const picked: typeof candidates = [];
+        for (const c of candidates) {
+          if (totalMembers >= MAX_COALITION_MEMBERS) break;
+          if (totalMembers >= 2 && totalStr >= targetThreatStrength * COALITION_STRENGTH_CAP_MULT) break;
+          picked.push(c);
+          totalMembers++;
+          totalStr += c.str;
+        }
+
         if (existing) {
-          for (const c of candidates) {
-            this.joinPowerBloc(c.i, existing.id);
+          for (const c of picked) {
+            this.joinPowerBloc(c.state.i, existing.id);
           }
-        } else if (candidates.length >= 2) {
+        } else if (picked.length >= 2) {
           const res = this.createPowerBloc(
-            candidates[0].i,
+            picked[0].state.i,
             `${target.name} Containment Coalition`,
             "coalition",
-            candidates.slice(1).map(c => c.i),
+            picked.slice(1).map(c => c.state.i),
             target.i
           );
           if (res.ok) formed++;
@@ -1671,6 +1932,27 @@ class DiplomacyModule {
           ? { key: "religion", label: t("Shared Faith"), value: 10 }
           : { key: "religion", label: t("Religious Divide"), value: -8 }
       );
+      const theoA = viewer.form === "Theocracy" || viewer.politics?.constitution?.executive === "supreme_cleric";
+      const theoB = target.form === "Theocracy" || target.politics?.constitution?.executive === "supreme_cleric";
+      if (theoA || theoB) {
+        const fervorA = theoA ? (viewer.politics?.regimeState?.religiousFervor ?? 60) : 40;
+        const fervorB = theoB ? (target.politics?.regimeState?.religiousFervor ?? 60) : 40;
+        const maxFervor = Math.max(fervorA, fervorB);
+        const decA = viewer.politics?.regimeState?.activeReligiousDecree;
+        const decB = target.politics?.regimeState?.activeReligiousDecree;
+        const zealBoost =
+          decA === "crusade_zeal" || decB === "crusade_zeal" || decA === "inquisition" || decB === "inquisition"
+            ? 4
+            : 0;
+        if (maxFervor >= 55) {
+          const val = Math.min(12, Math.round((maxFervor - 40) * 0.15) + zealBoost);
+          drivers.push(
+            rA === rB
+              ? { key: "sectarian", label: t("Sacred Solidarity"), value: val }
+              : { key: "sectarian", label: t("Sectarian Zeal"), value: -Math.min(10, val) }
+          );
+        }
+      }
     }
 
     const famA =
@@ -1701,8 +1983,22 @@ class DiplomacyModule {
     }
 
     const targetInfamy = Math.round(target.diplomacyMeta?.infamy ?? 0);
-    if (targetInfamy > 0) {
-      drivers.push({ key: "infamy", label: t("Target Infamy"), value: -Math.min(40, Math.round(targetInfamy * 0.6)) });
+    if (targetInfamy > 0 && relation !== "Unknown") {
+      const prox = this.getDiplomaticProximity(viewerId, targetId);
+      let infamyPenalty = 0;
+      if (prox === "neighbor") {
+        infamyPenalty = Math.min(40, Math.round(targetInfamy * 0.6));
+      } else {
+        this.getGreatPowerRankings();
+        const isGp = Boolean(this._gpCache?.byState.get(viewerId)?.isGreatPower);
+        infamyPenalty =
+          prox === "regional" || isGp
+            ? Math.min(24, Math.round(targetInfamy * 0.33))
+            : Math.min(10, Math.round(targetInfamy * 0.12));
+      }
+      if (infamyPenalty > 0) {
+        drivers.push({ key: "infamy", label: t("Target Infamy"), value: -infamyPenalty });
+      }
     }
 
     const trust = minmax(viewer.diplomacyMeta?.trust?.[targetId] ?? 50, 0, 100);
@@ -1958,7 +2254,7 @@ class DiplomacyModule {
     };
   }
 
-  private appendLog(entry: Omit<DiplomacyLogEntry, "id">): void {
+  appendLog(entry: Omit<DiplomacyLogEntry, "id">): void {
     const root = this.ensureRoot();
     const id = `dlog-${root.cycle}-${root.log.length + 1}-${root.nextTreatySeq}`;
     root.log.unshift({ id, ...entry });
@@ -2303,6 +2599,110 @@ class DiplomacyModule {
     );
   }
 
+  previewWarSides(
+    attackerId: number,
+    defenderId: number,
+    casusBelli: CasusBelliKind = "conquest",
+    opts?: { force?: boolean; extraAttackers?: number[]; extraDefenders?: number[] }
+  ): { attackers: number[]; defenders: number[] } {
+    const mode = this.getEditMode();
+    const selective = mode === "simulation" && !opts?.force;
+
+    const defSet = new Set<number>([
+      defenderId,
+      ...(opts?.extraDefenders ?? []).filter(id => isRuledState(pack.states?.[id]))
+    ]);
+    const atkSet = new Set<number>([
+      attackerId,
+      ...(opts?.extraAttackers ?? []).filter(id => isRuledState(pack.states?.[id]))
+    ]);
+
+    const defOverlord = this.getOverlordId(defenderId);
+    if (defOverlord && isRuledState(pack.states?.[defOverlord]) && defOverlord !== attackerId) defSet.add(defOverlord);
+
+    for (const other of pack.states ?? []) {
+      if (!isRuledState(other) || other.i === attackerId || other.i === defenderId) continue;
+      if (this.getOverlordId(other.i) === defenderId) {
+        const tier = this.getSubjectTier(other.i) ?? "vassal";
+        if (SUBJECT_TIERS[tier].autoJoinWar) defSet.add(other.i);
+      }
+      if (this.hasActiveTreaty(other.i, defenderId, "guarantee")) defSet.add(other.i);
+
+      const isAlly =
+        other.diplomacy?.[defenderId] === "Ally" ||
+        this.hasActiveTreaty(other.i, defenderId, "defensive_pact") ||
+        this.hasActiveTreaty(other.i, defenderId, "offensive_alliance");
+      if (isAlly) {
+        if (selective) {
+          if (other.diplomacy?.[attackerId] === "Ally") continue;
+          const ov = this.getOverlordId(other.i);
+          if (ov && !defSet.has(ov) && (this.getLibertyDesire(other.i)?.total ?? 0) < 65) continue;
+          const overloaded =
+            this.getActiveWars(other.i).length >= 2 ||
+            (other.diplomacyMeta?.warExhaustion ?? 0) >= 65 ||
+            Boolean(other.economy?.fiscalCrisis);
+          if (overloaded && this.getDiplomaticProximity(other.i, attackerId) === "distant") continue;
+        }
+        defSet.add(other.i);
+      }
+    }
+
+    const defBloc = this.getStateBloc(defenderId);
+    if (defBloc && defBloc.kind !== "coalition" && defBloc.kind !== "trade_confederation") {
+      for (const mId of defBloc.memberIds) {
+        const member = pack.states?.[mId];
+        if (mId === attackerId || !isRuledState(member)) continue;
+        if (selective && this.getOverlordId(mId) !== defenderId) {
+          if (member.diplomacy?.[attackerId] === "Ally") continue;
+          if (this.getActiveWars(mId).length >= 2 || (member.diplomacyMeta?.warExhaustion ?? 0) >= 65) continue;
+        }
+        defSet.add(mId);
+      }
+    }
+
+    if (casusBelli !== "independence") {
+      for (const coalition of this.getCoalitionsTargeting(attackerId)) {
+        for (const mId of coalition.memberIds) {
+          if (mId === attackerId || !isRuledState(pack.states?.[mId])) continue;
+          const inRegion =
+            coalition.memberIds.includes(defenderId) ||
+            this.getDiplomaticProximity(mId, attackerId) !== "distant" ||
+            this.getDiplomaticProximity(mId, defenderId) !== "distant";
+          if (!inRegion) continue;
+          if (!opts?.force && this.getActiveWars(mId).length >= 2) continue;
+          defSet.add(mId);
+        }
+      }
+    }
+
+    for (const other of pack.states ?? []) {
+      if (!isRuledState(other) || defSet.has(other.i) || other.i === attackerId || other.i === defenderId) continue;
+      if (this.getOverlordId(other.i) === attackerId) {
+        const tier = this.getSubjectTier(other.i) ?? "vassal";
+        if (SUBJECT_TIERS[tier].autoJoinWar) atkSet.add(other.i);
+      }
+      if (this.hasActiveTreaty(attackerId, other.i, "offensive_alliance")) {
+        if (!opts?.force) {
+          const defRel = other.diplomacy?.[defenderId];
+          if (this.getActiveWars(other.i).length > 0) continue;
+          if ((other.diplomacyMeta?.warExhaustion ?? 0) >= 50 || other.economy?.fiscalCrisis) continue;
+          if (defRel === "Ally" || defRel === "Friendly") continue;
+          if (
+            this.getDiplomaticProximity(other.i, defenderId) === "distant" &&
+            defRel !== "Rival" &&
+            defRel !== "Enemy"
+          ) {
+            continue;
+          }
+        }
+        atkSet.add(other.i);
+      }
+    }
+    for (const id of defSet) atkSet.delete(id);
+
+    return { attackers: Array.from(atkSet), defenders: Array.from(defSet) };
+  }
+
   declareWar(
     attackerId: number,
     defenderId: number,
@@ -2327,54 +2727,7 @@ class DiplomacyModule {
     }
 
     const root = this.ensureRoot();
-    const defSet = new Set<number>([
-      defenderId,
-      ...(opts?.extraDefenders ?? []).filter(id => isRuledState(pack.states?.[id]))
-    ]);
-    const atkSet = new Set<number>([
-      attackerId,
-      ...(opts?.extraAttackers ?? []).filter(id => isRuledState(pack.states?.[id]))
-    ]);
-
-    // Defensive allies, guarantors, overlord, auto-join subjects & bloc members
-    const defOverlord = this.getOverlordId(defenderId);
-    if (defOverlord && isRuledState(pack.states?.[defOverlord]) && defOverlord !== attackerId) defSet.add(defOverlord);
-
-    for (const other of pack.states ?? []) {
-      if (!isRuledState(other) || other.i === attackerId || other.i === defenderId) continue;
-      if (other.diplomacy?.[defenderId] === "Ally") defSet.add(other.i);
-      if (this.hasActiveTreaty(other.i, defenderId, "guarantee")) defSet.add(other.i);
-      if (this.getOverlordId(other.i) === defenderId) {
-        const tier = this.getSubjectTier(other.i) ?? "vassal";
-        if (SUBJECT_TIERS[tier].autoJoinWar) defSet.add(other.i);
-      }
-    }
-
-    const defBloc = this.getStateBloc(defenderId);
-    if (defBloc && defBloc.kind !== "coalition") {
-      for (const mId of defBloc.memberIds) {
-        if (mId !== attackerId && isRuledState(pack.states?.[mId])) defSet.add(mId);
-      }
-    }
-    for (const coalition of this.getCoalitionsTargeting(attackerId)) {
-      for (const mId of coalition.memberIds) {
-        if (mId !== attackerId && isRuledState(pack.states?.[mId])) defSet.add(mId);
-      }
-    }
-
-    // Offensive allies & auto-join subjects join attacker unless already defending
-    for (const other of pack.states ?? []) {
-      if (!isRuledState(other) || defSet.has(other.i) || other.i === attackerId || other.i === defenderId) continue;
-      if (this.hasActiveTreaty(attackerId, other.i, "offensive_alliance")) atkSet.add(other.i);
-      if (this.getOverlordId(other.i) === attackerId) {
-        const tier = this.getSubjectTier(other.i) ?? "vassal";
-        if (SUBJECT_TIERS[tier].autoJoinWar) atkSet.add(other.i);
-      }
-    }
-    for (const id of defSet) atkSet.delete(id);
-
-    const attackers = Array.from(atkSet);
-    const defenders = Array.from(defSet);
+    const { attackers, defenders } = this.previewWarSides(attackerId, defenderId, casusBelli, opts);
 
     // Clear active pacts between opposing belligerents and mark Enemy stances
     root.treaties = root.treaties.filter(tr => {
@@ -2528,7 +2881,8 @@ class DiplomacyModule {
             syncWarContextTransfer(ctx, provId, loserLeaderId, victorLeaderId);
             cededProvinces++;
             const vMeta = this.ensureStateMeta(victorLeaderId);
-            vMeta.infamy = minmax(rn(vMeta.infamy + 6, 1), 0, 100);
+            const cedingInfamy = victorSide === "defenders" ? 3 : 6;
+            vMeta.infamy = minmax(rn(vMeta.infamy + cedingInfamy, 1), 0, 100);
             const provName =
               pack.provinces?.[provId]?.fullName || pack.provinces?.[provId]?.name || `Province #${provId}`;
             conquests.push({
@@ -2564,12 +2918,15 @@ class DiplomacyModule {
     for (const aId of war.attackers) {
       const a = pack.states?.[aId];
       if (!isLivingState(a)) continue;
+      const aIsLeader = aId === war.attackerLeaderId || aId === war.defenderLeaderId;
       for (const dId of war.defenders) {
         const d = pack.states?.[dId];
         if (!isLivingState(d)) continue;
         if (!this.areAtWar(aId, dId)) {
-          if (a.diplomacy?.[dId] === "Enemy") a.diplomacy[dId] = "Suspicion";
-          if (d.diplomacy?.[aId] === "Enemy") d.diplomacy[aId] = "Suspicion";
+          const dIsLeader = dId === war.attackerLeaderId || dId === war.defenderLeaderId;
+          const postRel = aIsLeader || dIsLeader || a.neighbors?.includes(dId) ? "Suspicion" : "Neutral";
+          if (a.diplomacy?.[dId] === "Enemy") a.diplomacy[dId] = postRel;
+          if (d.diplomacy?.[aId] === "Enemy") d.diplomacy[aId] = postRel;
         }
       }
     }
@@ -2975,7 +3332,8 @@ class DiplomacyModule {
             tributeShare: s.diplomacyMeta?.tributeRate ?? SUBJECT_TIERS[tier].tributeShare,
             libertyDesire: lib?.total ?? 0,
             rebellious: lib?.rebellious ?? false,
-            supporters: (s.diplomacyMeta?.independenceSupporters ?? []).filter(id => isLivingState(pack.states?.[id]))
+            supporters: (s.diplomacyMeta?.independenceSupporters ?? []).filter(id => isLivingState(pack.states?.[id])),
+            integration: s.diplomacyMeta?.integration
           };
         })
         .sort((a, b) => b.libertyDesire - a.libertyDesire || a.stateId - b.stateId);
@@ -3003,6 +3361,7 @@ class DiplomacyModule {
         overlordId,
         subjectTier,
         libertyDesire,
+        overlordIntegration: overlordId ? (meta?.integration ?? null) : null,
         subjects,
         bloc: this.getStateBloc(stateId),
         coalitionsAgainstMe: this.getCoalitionsTargeting(stateId),
@@ -3034,7 +3393,10 @@ class DiplomacyModule {
       for (const s of pack.states ?? []) {
         if (!isRuledState(s)) continue;
         const meta = this.ensureStateMeta(s.i);
-        if (meta.infamy > 0) meta.infamy = Math.max(0, rn(meta.infamy - 0.25 * months, 2));
+        if (meta.infamy > 0) {
+          const decayRate = statesInWar.has(s.i) ? 0.25 : 0.4;
+          meta.infamy = Math.max(0, rn(meta.infamy - decayRate * months, 2));
+        }
 
         const atWar =
           statesInWar.has(s.i) ||
@@ -3340,15 +3702,35 @@ class DiplomacyModule {
         root.wars.length < Math.max(1, Math.floor(ruled.length / 8)) &&
         rng() < 0.08
       ) {
-        const a = ruled[Math.floor(rng() * ruled.length)];
-        const targetId = a.neighbors?.find(nId => {
-          if (!isRuledState(pack.states?.[nId])) return false;
-          const rel = a.diplomacy?.[nId];
-          return (rel === "Rival" || rel === "Enemy") && !this.areAtWar(a.i, nId);
-        });
-        if (targetId) {
-          const ideoCtx = this.getIdeologicalWarContext(a.i, targetId);
-          this.declareWar(a.i, targetId, ideoCtx.ideologicalClash ? "regime_change" : "conquest");
+        const aiAttackers = ruled.filter(
+          s =>
+            !this.getOverlordId(s.i) &&
+            this.getActiveWars(s.i).length === 0 &&
+            (s.diplomacyMeta?.warExhaustion ?? 0) < 30 &&
+            !s.economy?.fiscalCrisis &&
+            (s.diplomacyMeta?.infamy ?? 0) < COALITION_INFAMY_THRESHOLD
+        );
+        if (aiAttackers.length) {
+          const a = aiAttackers[Math.floor(rng() * aiAttackers.length)];
+          const minRatio = a.diplomacyMeta?.aiPersonality === "expansionist" ? 0.75 : 0.9;
+          const targetId = a.neighbors?.find(nId => {
+            if (!isRuledState(pack.states?.[nId])) return false;
+            const rel = a.diplomacy?.[nId];
+            if ((rel !== "Rival" && rel !== "Enemy") || this.areAtWar(a.i, nId)) return false;
+            if (this.hasActiveTreaty(a.i, nId, "truce") || this.hasActiveTreaty(a.i, nId, "non_aggression")) {
+              return false;
+            }
+            const ideoCtx = this.getIdeologicalWarContext(a.i, nId);
+            const cb: CasusBelliKind = ideoCtx.ideologicalClash ? "regime_change" : "conquest";
+            const { attackers, defenders } = this.previewWarSides(a.i, nId, cb);
+            const atkStr = attackers.reduce((sum, id) => sum + this.estimateStateWarStrength(id), 0);
+            const defStr = defenders.reduce((sum, id) => sum + this.estimateStateWarStrength(id), 0);
+            return atkStr >= defStr * minRatio;
+          });
+          if (targetId) {
+            const ideoCtx = this.getIdeologicalWarContext(a.i, targetId);
+            this.declareWar(a.i, targetId, ideoCtx.ideologicalClash ? "regime_change" : "conquest");
+          }
         }
       }
 
