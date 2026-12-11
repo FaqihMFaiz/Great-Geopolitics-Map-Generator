@@ -8,6 +8,7 @@ import {
 } from "@/model/political/law-modifiers";
 import { getDiplomaticTradeDiscount, getPoliticalTaxEfficiency } from "@/model/political/political-modifiers";
 import type { State } from "@/model/political/states-generator";
+import { getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type { Deal } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
 import { Corruption } from "./corruption";
@@ -51,6 +52,8 @@ class TaxesModule {
       const subsidySpent = subsidyShare ? rn((Math.max(0, collected) * subsidyShare) / 100, 2) : 0;
       const welfareEffects = getWelfareLawEffects(state);
       const welfareSpent = welfareEffects.upkeepShare ? rn(Math.max(0, collected) * welfareEffects.upkeepShare, 2) : 0;
+      const titheShare = getStateReligionEffects(state).titheShare;
+      const titheSpent = titheShare > 0 ? rn(Math.max(0, collected) * titheShare, 2) : 0;
       const seigniorage = rn(Math.max(0, collected) * (state.economy.mintingRate || 0) * 0.6, 2);
       const institutionSpent = this.getInstitutionDailyUpkeep(state, collected);
       const armyPayroll = this.getArmyDailyPayroll(state);
@@ -58,6 +61,7 @@ class TaxesModule {
       state.economy.pocketed = pocketed;
       state.economy.subsidySpent = subsidySpent;
       state.economy.welfareSpent = welfareSpent;
+      state.economy.titheSpent = titheSpent;
       state.economy.seigniorage = seigniorage;
       state.economy.institutionSpent = institutionSpent;
       state.economy.armyPayroll = armyPayroll;
@@ -68,6 +72,7 @@ class TaxesModule {
           sum(Object.values(state.economy.spent)) -
           subsidySpent -
           welfareSpent -
+          titheSpent -
           institutionSpent -
           armyPayroll,
         2

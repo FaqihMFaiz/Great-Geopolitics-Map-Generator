@@ -339,7 +339,9 @@ export const CASUS_BELLI_KINDS: CasusBelliKind[] = [
   "independence",
   "coalition",
   "regime_change",
-  "humiliation"
+  "humiliation",
+  "holy_war",
+  "reclaim_holy_site"
 ];
 
 export const CASUS_BELLI_CATALOG: Record<
@@ -409,6 +411,22 @@ export const CASUS_BELLI_CATALOG: Record<
     badgeColor: "#475569",
     infamyCost: 5,
     description: t("Break a rival's prestige and force indemnity without annexing land.")
+  },
+  holy_war: {
+    label: t("Sacred Holy War"),
+    shortLabel: t("Holy War"),
+    suffix: t("Sacred War"),
+    badgeColor: "#ca8a04",
+    infamyCost: 9,
+    description: t("Sanctified crusade declared against a rival faith under militant religious doctrine.")
+  },
+  reclaim_holy_site: {
+    label: t("Reclaim Holy Site"),
+    shortLabel: t("Holy Site"),
+    suffix: t("Crusade"),
+    badgeColor: "#d97706",
+    infamyCost: 4,
+    description: t("Campaign to restore a lost Holy Site back into faithful stewardship.")
   }
 };
 

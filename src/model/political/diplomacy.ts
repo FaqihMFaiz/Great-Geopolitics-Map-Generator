@@ -19,6 +19,14 @@ import {
   isOppressiveLawCode
 } from "@/model/political/law-modifiers";
 import { Cultures } from "@/model/society/cultures-generator";
+import {
+  canDeclareHolyWar,
+  getInterfaithOpinion,
+  getOfficialReligionId,
+  getReligionById,
+  isSecularState,
+  refreshAllHolySiteOwnership
+} from "@/model/society/religion-modifiers";
 import type {
   AiPersonalityId,
   BilateralOpinion,
@@ -1923,37 +1931,8 @@ class DiplomacyModule {
       else drivers.push({ key: "culture", label: t("Foreign Culture"), value: -4 });
     }
 
-    const relMap = tc ? tc.dominantReligions : this.getStateDominantReligions();
-    const rA = relMap.get(viewerId);
-    const rB = relMap.get(targetId);
-    if (rA && rB) {
-      drivers.push(
-        rA === rB
-          ? { key: "religion", label: t("Shared Faith"), value: 10 }
-          : { key: "religion", label: t("Religious Divide"), value: -8 }
-      );
-      const theoA = viewer.form === "Theocracy" || viewer.politics?.constitution?.executive === "supreme_cleric";
-      const theoB = target.form === "Theocracy" || target.politics?.constitution?.executive === "supreme_cleric";
-      if (theoA || theoB) {
-        const fervorA = theoA ? (viewer.politics?.regimeState?.religiousFervor ?? 60) : 40;
-        const fervorB = theoB ? (target.politics?.regimeState?.religiousFervor ?? 60) : 40;
-        const maxFervor = Math.max(fervorA, fervorB);
-        const decA = viewer.politics?.regimeState?.activeReligiousDecree;
-        const decB = target.politics?.regimeState?.activeReligiousDecree;
-        const zealBoost =
-          decA === "crusade_zeal" || decB === "crusade_zeal" || decA === "inquisition" || decB === "inquisition"
-            ? 4
-            : 0;
-        if (maxFervor >= 55) {
-          const val = Math.min(12, Math.round((maxFervor - 40) * 0.15) + zealBoost);
-          drivers.push(
-            rA === rB
-              ? { key: "sectarian", label: t("Sacred Solidarity"), value: val }
-              : { key: "sectarian", label: t("Sectarian Zeal"), value: -Math.min(10, val) }
-          );
-        }
-      }
-    }
+    const { drivers: interfaithDrivers } = getInterfaithOpinion(viewerId, targetId);
+    for (const drv of interfaithDrivers) drivers.push(drv);
 
     const famA =
       tc?.regimeFamilyByState.get(viewerId) ??
@@ -2698,6 +2677,22 @@ class DiplomacyModule {
         atkSet.add(other.i);
       }
     }
+    if (casusBelli === "holy_war" || casusBelli === "reclaim_holy_site") {
+      const defRelId = getOfficialReligionId(pack.states?.[defenderId]);
+      if (defRelId && !isSecularState(pack.states?.[defenderId])) {
+        let coRelCount = 0;
+        for (const other of pack.states ?? []) {
+          if (!isRuledState(other) || other.i === attackerId || other.i === defenderId || defSet.has(other.i)) continue;
+          if (isSecularState(other) || getOfficialReligionId(other) !== defRelId) continue;
+          if (this.getActiveWars(other.i).length >= 1 || other.economy?.fiscalCrisis) continue;
+          if (other.diplomacy?.[defenderId] === "Enemy" || other.diplomacy?.[defenderId] === "Rival") continue;
+          if (this.getDiplomaticProximity(other.i, defenderId) === "distant") continue;
+          defSet.add(other.i);
+          if (++coRelCount >= 2) break;
+        }
+      }
+    }
+
     for (const id of defSet) atkSet.delete(id);
 
     return { attackers: Array.from(atkSet), defenders: Array.from(defSet) };
@@ -2724,6 +2719,11 @@ class DiplomacyModule {
     }
     if (mode === "simulation" && !opts?.force && this.hasActiveTreaty(attackerId, defenderId, "truce")) {
       return { ok: false, reason: t("Cannot declare war while an active formal truce holds.") };
+    }
+    if ((casusBelli === "holy_war" || casusBelli === "reclaim_holy_site") && mode === "simulation" && !opts?.force) {
+      const check = canDeclareHolyWar(attackerId, defenderId);
+      const valid = casusBelli === "reclaim_holy_site" ? check.reclaimHolySite : check.holyWar;
+      if (!valid) return { ok: false, reason: check.reason || t("Sacred War prerequisites not met.") };
     }
 
     const root = this.ensureRoot();
@@ -2912,6 +2912,20 @@ class DiplomacyModule {
         }
       }
       if (!termsSummary.length) termsSummary.push(t("Victor's Peace"));
+    }
+
+    if (war.casusBelli === "holy_war" || war.casusBelli === "reclaim_holy_site") {
+      if (victorSide !== "white_peace") {
+        const winLeader = victorSide === "attackers" ? war.attackerLeaderId : war.defenderLeaderId;
+        const loseLeader = victorSide === "attackers" ? war.defenderLeaderId : war.attackerLeaderId;
+        const winRel = getReligionById(getOfficialReligionId(pack.states?.[winLeader]));
+        const loseRel = getReligionById(getOfficialReligionId(pack.states?.[loseLeader]));
+        if (winRel?.living) winRel.living.fervor = Math.min(100, winRel.living.fervor + 8);
+        if (loseRel?.living) loseRel.living.fervor = Math.max(10, loseRel.living.fervor - 6);
+      }
+      refreshAllHolySiteOwnership();
+    } else if (cededProvinces > 0) {
+      refreshAllHolySiteOwnership();
     }
 
     // Cool down Enemy relations where no other shared war keeps them hostile
@@ -3721,7 +3735,14 @@ class DiplomacyModule {
               return false;
             }
             const ideoCtx = this.getIdeologicalWarContext(a.i, nId);
-            const cb: CasusBelliKind = ideoCtx.ideologicalClash ? "regime_change" : "conquest";
+            const holyCheck = canDeclareHolyWar(a.i, nId);
+            const cb: CasusBelliKind = holyCheck.reclaimHolySite
+              ? "reclaim_holy_site"
+              : holyCheck.holyWar && rng() < 0.35
+                ? "holy_war"
+                : ideoCtx.ideologicalClash
+                  ? "regime_change"
+                  : "conquest";
             const { attackers, defenders } = this.previewWarSides(a.i, nId, cb);
             const atkStr = attackers.reduce((sum, id) => sum + this.estimateStateWarStrength(id), 0);
             const defStr = defenders.reduce((sum, id) => sum + this.estimateStateWarStrength(id), 0);
@@ -3729,7 +3750,15 @@ class DiplomacyModule {
           });
           if (targetId) {
             const ideoCtx = this.getIdeologicalWarContext(a.i, targetId);
-            this.declareWar(a.i, targetId, ideoCtx.ideologicalClash ? "regime_change" : "conquest");
+            const holyCheck = canDeclareHolyWar(a.i, targetId);
+            const cb: CasusBelliKind = holyCheck.reclaimHolySite
+              ? "reclaim_holy_site"
+              : holyCheck.holyWar && rng() < 0.35
+                ? "holy_war"
+                : ideoCtx.ideologicalClash
+                  ? "regime_change"
+                  : "conquest";
+            this.declareWar(a.i, targetId, cb);
           }
         }
       }

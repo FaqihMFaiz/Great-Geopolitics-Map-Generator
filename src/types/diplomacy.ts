@@ -29,7 +29,9 @@ export type CasusBelliKind =
   | "independence"
   | "coalition"
   | "regime_change"
-  | "humiliation";
+  | "humiliation"
+  | "holy_war"
+  | "reclaim_holy_site";
 
 export type DiplomaticCrisisKind =
   | "separatist_crisis"

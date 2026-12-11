@@ -47,6 +47,12 @@ import { Regions } from "@/model/political/regions";
 import { Stability } from "@/model/political/stability";
 import { formatUnitCasualtiesBreakdown, formatWarCasualties, getWarCasualtyTotals } from "@/model/political/warfare";
 import {
+  composeReligionCreed,
+  ensureReligionTheology,
+  getReligionById,
+  getStateReligionEffects
+} from "@/model/society/religion-modifiers";
+import {
   convertTemperature,
   getArea,
   getAreaUnit,
@@ -480,6 +486,32 @@ function exportDemographicsCsv(d: StateDossier): void {
     const typeForm = [r.type, r.form].filter(Boolean).join(" / ");
     rows.push([t("Religion"), r.name, typeForm, r.population, rn(r.share, 1), r.prevailedRegions, r.cells, ""]);
   }
+  const relEff = getStateReligionEffects(d.state);
+  const offRel = getReligionById(relEff.officialReligionId);
+  const refRelExport = offRel ?? getReligionById(relEff.majorityReligionId);
+  const thExport = refRelExport?.living ? ensureReligionTheology(refRelExport) : null;
+  rows.push([
+    t("State Faith"),
+    relEff.isSecular ? t("Secular State (No Official Faith)") : offRel?.name || t("None"),
+    relEff.blessed ? t("Coronation Blessed") : relEff.excommunicated ? t("Excommunicated") : t("Standard"),
+    "",
+    relEff.fervor || 0,
+    "",
+    "",
+    `${t("Tithe")}: ${rn(d.state.economy?.titheSpent ?? 0, 2)}${thExport ? ` | ${thExport.lexicon.scripture}` : ""}`
+  ]);
+  if (refRelExport?.living) {
+    rows.push([
+      t("Faith Creed"),
+      refRelExport.name,
+      thExport?.lexicon.founder || "",
+      "",
+      "",
+      "",
+      "",
+      composeReligionCreed(refRelExport)
+    ]);
+  }
   const strata = d.accounts?.strata;
   if (strata) {
     const headcounts = SOCIAL_STRATA_IDS.map(id => SocialStrata.getStratumHeadcount(id, strata.strata[id]));
@@ -525,6 +557,13 @@ function exportDemographicsPdf(d: StateDossier): void {
   const majReligion = d.majorityReligion
     ? `${d.majorityReligion.name} (${rn(d.majorityReligion.share, 1)}%)`
     : t("None");
+  const relEffPdf = getStateReligionEffects(d.state);
+  const offRelPdf = getReligionById(relEffPdf.officialReligionId);
+  const refRelPdf = offRelPdf ?? getReligionById(relEffPdf.majorityReligionId);
+  const officialFaithLabel = relEffPdf.isSecular
+    ? t("Secular State (No Official Faith)")
+    : offRelPdf?.name || majReligion;
+  const pdfCreed = refRelPdf?.living ? composeReligionCreed(refRelPdf) : "";
   const strata = d.accounts?.strata;
 
   const summaryParts = [
@@ -543,6 +582,7 @@ function exportDemographicsPdf(d: StateDossier): void {
       religion: majReligion
     })
   ];
+  if (pdfCreed) summaryParts.push(pdfCreed);
   if (strata) {
     summaryParts.push(
       t("Income inequality registers Gini {{gini}} (Elite:Peasant {{ratio}}x) with {{aff}}% staple affordability.", {
@@ -573,7 +613,7 @@ function exportDemographicsPdf(d: StateDossier): void {
         {
           label: t("Religions Present"),
           value: String(d.religions.length),
-          note: `${t("Majority")}: ${majReligion}`,
+          note: `${t("Official")}: ${officialFaithLabel} · ${t("Majority")}: ${majReligion}`,
           tone: "neutral"
         },
         {

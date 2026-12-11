@@ -18,6 +18,8 @@ import { Politics } from "@/model/political/politics";
 import { Regions } from "@/model/political/regions";
 import { Stability } from "@/model/political/stability";
 import { levies, MAX_MINTING_RATE, type State } from "@/model/political/states-generator";
+import { LivingReligions } from "@/model/society/living-religions";
+import { getOfficialReligionId, getReligionById, getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type { BankingHubRank, EconomicShock, MarketCarryOver, StateEconomySnapshot } from "@/types/economy";
 import type { SecessionRecord } from "@/types/politics";
 import { t } from "@/utils/i18n";
@@ -464,6 +466,20 @@ class EconomySimulationModule {
   }
 
   private runPoliticsPhase(monthsPerStep: number, nextCycle: number, rng: () => number, trackers: StepTrackers): void {
+    // Remit confessional tithes to Spiritual Head's seat reserve before advancing living religions
+    for (const st of pack.states ?? []) {
+      if (!st?.i || st.removed || !st.economy?.titheSpent) continue;
+      const offId = getOfficialReligionId(st);
+      const seatId = getReligionById(offId)?.living?.headOfFaith?.seatStateId;
+      if (!seatId || seatId === st.i) continue;
+      const seatState = pack.states?.[seatId];
+      if (!seatState?.i || seatState.removed) continue;
+      const remittance = rn(Math.min(500, st.economy.titheSpent * 0.4 * monthsPerStep * 30), 2);
+      if (remittance > 0) {
+        seatState.economy.treasuryReserve = rn((seatState.economy.treasuryReserve || 0) + remittance, 2);
+      }
+    }
+    LivingReligions.advanceCycle(monthsPerStep, nextCycle, rng);
     const polRes = Politics.advanceCycle(monthsPerStep, nextCycle, rng);
     for (const c of polRes.crises) trackers.crisisSet.add(c);
     trackers.secessions.push(...polRes.secessions);
@@ -682,6 +698,7 @@ class EconomySimulationModule {
       }
 
       const lawMods = computeLawModifiers(state);
+      const relDevMod = getStateReligionEffects(state).devRateMod;
       const laborLaw = state.politics?.laws?.labor_land;
       const urbanFactor = laborLaw === "wage_factory_act" ? 1.35 : laborLaw === "serfdom" ? 0.85 : 1.15;
       const annualPopDelta = minmax(
@@ -700,7 +717,7 @@ class EconomySimulationModule {
         state.economy.fiscalCrisis || !cells.development
           ? 0
           : minmax(
-              (infra * 0.45 + pros * 0.3 + mfgShare * 0.25) * 0.85 * Math.max(0.65, 1 + lawMods.devRateMod),
+              (infra * 0.45 + pros * 0.3 + mfgShare * 0.25) * 0.85 * Math.max(0.65, 1 + lawMods.devRateMod + relDevMod),
               0,
               1.15
             ) * stepFactor;

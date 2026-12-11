@@ -35,20 +35,20 @@ class InfrastructureModule {
     return 0;
   }
 
-  getCellLevel(cellId: number): number {
-    const stateId = pack.cells.state?.[cellId] || 0;
+  getProvinceLevel(stateId: number, provinceId: number): number {
     if (!stateId) return 0;
     const state = pack.states?.[stateId];
     if (!state || state.removed || !state.economy) return 0;
-    if ((state.economy.spent?.infrastructure || 0) > 0) {
-      const provinceId = pack.cells.province?.[cellId] || 0;
-      if (provinceId > 0) {
-        const map = this.getProvinceMap(stateId);
-        const provLevel = map?.get(provinceId);
-        if (provLevel !== undefined) return provLevel;
-      }
+    if ((state.economy.spent?.infrastructure || 0) > 0 && provinceId > 0) {
+      const provLevel = this.getProvinceMap(stateId)?.get(provinceId);
+      if (provLevel !== undefined) return provLevel;
     }
     return this.getStateLevel(stateId);
+  }
+
+  getCellLevel(cellId: number): number {
+    const stateId = pack.cells.state?.[cellId] || 0;
+    return this.getProvinceLevel(stateId, pack.cells.province?.[cellId] || 0);
   }
 
   hasPavedRoad(cellId: number): boolean {
@@ -62,11 +62,14 @@ class InfrastructureModule {
     return false;
   }
 
-  getRuralMultiplier(workingCellId: number): number {
-    const level = this.getCellLevel(workingCellId);
+  getRuralMultiplierFromLevel(workingCellId: number, level: number): number {
     if (level <= 0) return 1;
     const connectivity = this.hasPavedRoad(workingCellId) || (pack.cells.r?.[workingCellId] || 0) > 0 ? 0.06 : 0;
     return 1 + level * (0.14 + connectivity);
+  }
+
+  getRuralMultiplier(workingCellId: number): number {
+    return this.getRuralMultiplierFromLevel(workingCellId, this.getCellLevel(workingCellId));
   }
 
   getCraftMultiplier(burg: Burg): number {

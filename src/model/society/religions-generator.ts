@@ -5,6 +5,8 @@ import { Pack } from "@/model/graph/pack-generator";
 import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
+import { backfillLivingReligions } from "@/model/society/religion-modifiers";
+import type { LivingReligionData } from "@/types/religions";
 import { getMixedColor, getRandomColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
 import { isWater } from "@/utils/height-utils";
@@ -24,6 +26,7 @@ export interface Religion extends NamedReligion {
   urban?: number;
   note?: string;
   tags?: string[];
+  living?: LivingReligionData;
 }
 
 const RELIGION_TYPES = ["Folk", "Organized", "Cult", "Heresy"] as const;
@@ -651,6 +654,7 @@ class ReligionsModule {
     pack.cells.religion = religionIds;
 
     this.checkCenters();
+    backfillLivingReligions(true, { applyTheologyNames: true });
   }
 
   private generateFolkReligions(): ReligionBase[] {

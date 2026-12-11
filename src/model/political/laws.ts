@@ -191,7 +191,7 @@ class LawsModule {
     const church_state =
       family === "theocracy"
         ? "theocratic_supremacy"
-        : parl && avgDev >= 50
+        : family === "republic" && parl && avgDev >= 60
           ? "secular_separation"
           : family === "republic"
             ? "freedom_conscience"

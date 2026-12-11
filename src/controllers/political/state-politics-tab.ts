@@ -860,6 +860,7 @@ export function renderPoliticsTab(
         <div class="so-kv"><span>${t("Statutory Laws")}</span><b>${viewSnap.legitimacy.lawBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.lawBonus}</b></div>
         <div class="so-kv"><span>${t("State Institutions")}</span><b>${viewSnap.legitimacy.institutionBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.institutionBonus}</b></div>
         <div class="so-kv"><span>${t("Regime Mechanics")}</span><b>${viewSnap.legitimacy.regimeMechanicsBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.regimeMechanicsBonus}</b></div>
+        ${viewSnap.legitimacy.religionBonus ? `<div class="so-kv"><span>${t("Faith & Doctrines")}</span><b>${viewSnap.legitimacy.religionBonus >= 0 ? "+" : ""}${viewSnap.legitimacy.religionBonus}</b></div>` : ""}
         <div class="so-kv"><span>${t("Regency / Succession Crisis")}</span><b>-${viewSnap.legitimacy.crisisPenalty}</b></div>
         <div class="so-kv"><span>${t("Transition Penalty")}</span><b>-${viewSnap.legitimacy.reformPenalty}</b></div>
         <div class="so-kv total"><span>${t("Total Legitimacy")}</span><b>${viewSnap.legitimacy.total}/100 (${escapeHtml(viewSnap.legitimacy.label)})</b></div>

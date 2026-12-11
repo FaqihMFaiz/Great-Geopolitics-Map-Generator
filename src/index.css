@@ -618,6 +618,7 @@ text.drag {
   margin: 10px;
   padding-bottom: 0.35em;
   background: var(--bg-light);
+  max-height: calc(100vh - 20px);
   overflow: hidden;
 }
 
@@ -929,6 +930,12 @@ input[type="color"]::-webkit-color-swatch-wrapper {
   opacity: 0.9;
 }
 
+#options > .tabcontent {
+  max-height: calc(100vh - 115px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
 .tabcontent button {
   background-color: var(--bg-lighter);
   border: none;
@@ -965,14 +972,14 @@ input[type="color"]::-webkit-color-swatch-wrapper {
 #mapLayers {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 0.4em;
-  margin: 0.4em 0;
+  gap: 0.28em;
+  margin: 0.3em 0;
   user-select: none;
 }
 
 #mapLayers > button {
   margin: 0;
-  padding: 0.35em 0.15em;
+  padding: 0.24em 0.15em;
   background-color: var(--ui-btn-bg);
 }
 
@@ -981,9 +988,17 @@ input[type="color"]::-webkit-color-swatch-wrapper {
   color: var(--ui-text-muted);
 }
 
+#viewMode {
+  overflow: hidden;
+}
+
+#options #viewMode > p {
+  margin: 0.35em 0 0.15em 0;
+}
+
 #viewMode > button {
-  padding: 0.35em;
-  margin: 0.3em 0.3em 0.6em 0.3em;
+  padding: 0.26em 0.3em;
+  margin: 0.2em 0.25em 0.35em 0.25em;
   float: left;
   width: 30.7%;
 }
@@ -3086,8 +3101,10 @@ button[aria-pressed="true"],
   border-top-color: rgba(0, 0, 0, 0.35);
 }
 
-/* Clear, unmistakable Outset (OFF) vs. Inset (ON) on Layers & View Mode toggles */
+/* Clear, unmistakable Outset (OFF) vs. Inset (ON) on Layers, Lenses & View Mode toggles */
 #options #mapLayers > button.buttonoff,
+#options .layers-econ-lenses > button.buttonoff,
+#options .layers-econ-sub > button.buttonoff,
 #options #viewMode > button:not(.pressed) {
   background-color: var(--ui-layer-off-bg);
   background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.45) 0%, rgba(0, 0, 0, 0.06) 100%);
@@ -3099,11 +3116,15 @@ button[aria-pressed="true"],
 }
 
 :root[data-theme="dark"] #options #mapLayers > button.buttonoff,
+:root[data-theme="dark"] #options .layers-econ-lenses > button.buttonoff,
+:root[data-theme="dark"] #options .layers-econ-sub > button.buttonoff,
 :root[data-theme="dark"] #options #viewMode > button:not(.pressed) {
   background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0.2) 100%);
 }
 
 #options #mapLayers > button:not(.buttonoff),
+#options .layers-econ-lenses > button:not(.buttonoff),
+#options .layers-econ-sub > button.pressed,
 #options #viewMode > button.pressed {
   background-color: var(--header);
   background-color: var(--ui-layer-on-bg);
@@ -3118,16 +3139,19 @@ button[aria-pressed="true"],
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.36), inset 0 1px 1px rgba(0, 0, 0, 0.24), 0 1px 0 var(--ui-layer-on-rim);
 }
 
-#options #mapLayers > button:hover {
+#options #mapLayers > button:hover,
+#options .layers-econ-lenses > button:hover {
   filter: brightness(1.06);
 }
 
-#options #mapLayers > button.buttonoff:hover {
+#options #mapLayers > button.buttonoff:hover,
+#options .layers-econ-lenses > button.buttonoff:hover {
   background-color: var(--ui-layer-off-bg);
   color: var(--ui-text);
 }
 
-#options #mapLayers > button:not(.buttonoff):hover {
+#options #mapLayers > button:not(.buttonoff):hover,
+#options .layers-econ-lenses > button:not(.buttonoff):hover {
   background-color: var(--header);
   background-color: var(--ui-layer-on-bg);
   color: var(--ui-layer-on-text);
@@ -3357,7 +3381,45 @@ input[type="range"]:active::-moz-range-thumb {
   font-style: italic;
 }
 
-/* Compact Layers tab Economic Lenses grid */
+/* Compact tabbed Layers Map Lenses grid */
+.layers-lenses-section {
+  margin: 0.35em 0 0.35em;
+}
+
+.layers-lenses-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35em;
+  font-size: 0.92em;
+  font-weight: 600;
+}
+
+.layers-lenses-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.2em;
+}
+
+#options .layers-lens-tab {
+  position: relative;
+  margin: 0;
+  padding: 0.16em 0.42em;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+#options .layers-lens-tab.has-active:not(.active) {
+  border-color: var(--header);
+}
+
+#options .layers-lens-tab.active {
+  background-color: var(--header);
+  background-image: none;
+  border-color: var(--header);
+  color: #fff;
+}
+
 .layers-econ-lenses {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3365,11 +3427,22 @@ input[type="range"]:active::-moz-range-thumb {
   margin-top: 0.25em;
 }
 
+#options .layers-econ-lenses > button {
+  margin: 0;
+  padding: 0.26em 0.35em;
+}
+
 .layers-econ-sub {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25em;
-  margin-top: 0.28em;
+  margin-top: 0.25em;
+}
+
+#options .layers-econ-sub > button {
+  margin: 0;
+  padding: 0.22em 0.45em;
+  flex: 1 1 0;
 }
 
 /* Simulation Step Progress Modal */

@@ -131,6 +131,7 @@ const columns: EditorColumn<Religion>[] = [
     sortBy: religion => Tags.format(religion.tags),
     sortType: "alpha"
   },
+  { key: "inspect", width: "1.3em", permanent: true },
   { key: "note", width: "1.1em" },
   { key: "locate", width: "1.1em" },
   { key: "lock", width: "1.1em" },
@@ -339,6 +340,7 @@ function religionsEditorAddLines(view: TableView<Religion>): void {
           <input class="religionExpantion placeholder" disabled type="number" value="0" />
         </div>
         <div data-col="tags"></div>
+        <div data-col="inspect"></div>
         <div data-col="note"></div>
         <div data-col="locate"></div>
         <div data-col="lock"></div>
@@ -392,6 +394,7 @@ function religionsEditorAddLines(view: TableView<Religion>): void {
           spellcheck="false"
         />
       </div>
+      <span data-col="inspect" data-tip="${t("Inspect doctrines, tenets & Holy Sites")}" class="icon-sliders pointer"></span>
       ${noteIcon(t("Edit free text notes (legend)"))}
       <span data-col="locate" data-tip="${t("Locate on map")}" class="icon-target"></span>
       <span data-col="lock" data-tip="${t("Lock")}" class="icon-lock${r.lock ? "" : "-open"}"></span>
@@ -457,6 +460,14 @@ function religionsEditorAddLines(view: TableView<Religion>): void {
   ensureEl("religionsBody")
     .querySelectorAll("div > span.icon-trash-empty")
     .forEach(el => void el.addEventListener("click", religionRemovePrompt));
+  ensureEl("religionsBody")
+    .querySelectorAll("div > span.icon-sliders")
+    .forEach($el => {
+      $el.addEventListener("click", function (this: HTMLElement) {
+        const religionId = +(this.closest(".states") as HTMLElement).dataset.id!;
+        if (religionId) void Controllers.ReligionInspector.open(religionId);
+      });
+    });
   ensureEl("religionsBody")
     .querySelectorAll("div > span.icon-book")
     .forEach($el => void $el.addEventListener("click", editReligionNote));

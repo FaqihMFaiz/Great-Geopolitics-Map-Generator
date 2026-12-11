@@ -70,6 +70,7 @@ import {
   transitionToCivilianRule
 } from "@/model/political/regime-mechanics";
 import { Regions } from "@/model/political/regions";
+import { getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type {
   AdminCapacityMetrics,
   CabinetRoleId,
@@ -676,11 +677,12 @@ class PoliticsModule {
     const milDensity = minmax((troops / pop) * 3200, 0, 26);
     const milBudget = state.economy?.budget?.military ?? 15;
     const courtBudget = state.economy?.budget?.court ?? 15;
+    const relEffects = getStateReligionEffects(state);
 
     const rawClout: Record<EstateId, number> = {
       nobility: 10 + eliteShare * 0.65,
       merchants: 8 + merchantShare * 0.72,
-      clergy: 6 + religiousUnity * 12 + courtBudget * 0.25,
+      clergy: 6 + religiousUnity * 12 + courtBudget * 0.25 + relEffects.clergyCloutBonus,
       military: 6 + milDensity * 0.55 + milBudget * 0.25,
       artisans: 8 + artisanShare * 0.68,
       peasantry: 10 + peasantShare * 0.62
@@ -787,6 +789,10 @@ class PoliticsModule {
         if (constitution.judiciary === "estate_clerical") addDriver(6, t("Ecclesiastical courts"));
         if (constitution.judiciary === "independent") addDriver(-6, t("Secular courts"));
         if (religiousUnity >= 0.85) addDriver(5, t("Religious unity"));
+        if (relEffects.clergyApprovalMod !== 0) {
+          const label = relEffects.isSecular ? t("Secularization backlash") : t("Faith & Doctrines");
+          addDriver(relEffects.clergyApprovalMod, label);
+        }
       } else if (id === "military") {
         if (milBudget >= 24) addDriver(8, t("High military budget"));
         else if (milBudget < 12) addDriver(-11, t("Underfunded forces"));
@@ -903,7 +909,8 @@ class PoliticsModule {
           leadEffects.legitimacyBonus +
           lawMods.legitimacyMod +
           institutionMods.legitimacyMod +
-          regimeEffects.legitimacyMod -
+          regimeEffects.legitimacyMod +
+          relEffects.legitimacyMod -
           crisisPenalty -
           reformPenalty,
         0,
@@ -984,6 +991,7 @@ class PoliticsModule {
         lawBonus: lawMods.legitimacyMod,
         institutionBonus: institutionMods.legitimacyMod,
         regimeMechanicsBonus: regimeEffects.legitimacyMod,
+        religionBonus: relEffects.legitimacyMod,
         crisisPenalty,
         reformPenalty: rn(reformPenalty, 1)
       },

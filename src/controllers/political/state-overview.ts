@@ -30,6 +30,7 @@ import {
   REGION_DIRECTIVE_IDS,
   STRUCTURE_CENTRALIZATION_MODS
 } from "@/data/regions";
+import { getTheologyOption, RULER_TRAIT_META } from "@/data/religions";
 import { Accounts, type ProvinceGoodProduction, type StateAccounts, type StateTrade } from "@/model/economy/accounts";
 import { CHOKEPOINT_KIND_LABELS, Chokepoints } from "@/model/economy/chokepoints";
 import { Corruption } from "@/model/economy/corruption";
@@ -63,6 +64,16 @@ import { Stability } from "@/model/political/stability";
 import type { State } from "@/model/political/states-generator";
 import { Cultures } from "@/model/society/cultures-generator";
 import { Development } from "@/model/society/development-generator";
+import { LivingReligions } from "@/model/society/living-religions";
+import {
+  canDeclareHolyWar,
+  composeReligionCreed,
+  ensureReligionTheology,
+  getOfficialReligionId,
+  getReligionById,
+  getStateReligionEffects,
+  isSecularState
+} from "@/model/society/religion-modifiers";
 import { Tags } from "@/model/tags";
 import {
   convertTemperature,
@@ -1194,6 +1205,51 @@ function onClick(event: MouseEvent): void {
     );
   if (action === "openMilitaryOverview") return void Controllers.MilitaryOverview.open();
   if (action === "openStabilityOverview") return void Controllers.StabilityOverview.open(stateId);
+  if (action === "inspectReligion") {
+    const religionId = Number(actionEl.dataset.religionId || 0);
+    if (religionId) void Controllers.ReligionInspector.open(religionId);
+    return;
+  }
+  if (action === "requestCoronationBlessing") {
+    const res = LivingReligions.requestCoronationBlessing(stateId);
+    if (res.ok) {
+      refreshEditors();
+      tip(t("Coronation Blessing bestowed by the Spiritual Head!"), false, "success");
+    } else {
+      tip(res.reason || t("Unable to receive Coronation Blessing"), false, "warn");
+    }
+    return;
+  }
+  if (action === "petitionExcommunication") {
+    const panel = actionEl.closest(".so-panel") ?? findEl("stateOverviewBody");
+    const targetId = Number(
+      (panel?.querySelector("select[data-excomm-target]") as HTMLSelectElement | null)?.value || 0
+    );
+    const res = LivingReligions.petitionExcommunication(stateId, targetId);
+    if (res.ok) {
+      refreshEditors();
+      tip(t("Excommunication decreed against rival sovereign!"), false, "warn");
+    } else {
+      tip(res.reason || t("Petition refused"), false, "warn");
+    }
+    return;
+  }
+  if (action === "callSacredWar") {
+    const panel = actionEl.closest(".so-panel") ?? findEl("stateOverviewBody");
+    const targetId = Number(
+      (panel?.querySelector("select[data-sacred-war-target]") as HTMLSelectElement | null)?.value || 0
+    );
+    const res = LivingReligions.callSacredWar(stateId, targetId);
+    if (res.ok) {
+      refreshEditors();
+      PoliticalLenses.redraw();
+      DiplomaticLenses.redraw();
+      tip(t("Sacred War proclaimed!"), false, "warn");
+    } else {
+      tip(res.reason || t("Unable to call Sacred War"), false, "warn");
+    }
+    return;
+  }
   if (action === "toggleProvinceAutonomy" && id) {
     Politics.toggleProvinceAutonomy(stateId, id);
     PoliticalLenses.redraw();
@@ -2943,8 +2999,11 @@ function renderDemographicsTab(d: StateDossier): string {
     .map(r => {
       const prevailedText = totalRegions ? `${r.prevailedRegions} / ${totalRegions}` : `${r.prevailedRegions}`;
       const typeForm = [r.type, r.form].filter(Boolean).join(" · ") || "—";
+      const nameHtml = r.id
+        ? `<button type="button" class="so-link-btn" data-action="inspectReligion" data-religion-id="${r.id}"><b>${escapeHtml(r.name)}</b></button>`
+        : `<b>${escapeHtml(r.name)}</b>`;
       return `<tr ${rowFilterAttrs("demographics", `${r.name} ${r.type} ${r.form}`)}>
-        <td data-sort-val="${escapeHtml(r.name)}"><span class="so-swatch" style="background: ${escapeHtml(r.color)}"></span><b>${escapeHtml(r.name)}</b></td>
+        <td data-sort-val="${escapeHtml(r.name)}"><span class="so-swatch" style="background: ${escapeHtml(r.color)}"></span>${nameHtml}</td>
         <td data-sort-val="${escapeHtml(typeForm)}">${escapeHtml(typeForm)}</td>
         <td class="right" data-sort-val="${r.population}">${si(r.population)}</td>
         <td data-sort-val="${r.share}"><div class="so-bar-cell"><div class="so-bar"><div class="so-bar-fill" style="width: ${Math.min(100, r.share)}%; background: ${escapeHtml(r.color)}"></div></div><span>${rn(r.share, 1)}%</span></div></td>
@@ -2953,6 +3012,107 @@ function renderDemographicsTab(d: StateDossier): string {
       </tr>`;
     })
     .join("");
+
+  LivingReligions.backfillDefaults(false);
+  const relEff = getStateReligionEffects(d.state);
+  const refRel = getReligionById(relEff.officialReligionId ?? relEff.majorityReligionId ?? d.majorityReligion?.id);
+  const hasHead = Boolean(refRel?.living?.headOfFaith && refRel.living.doctrines.headOfFaith !== "none");
+  const titheVal = d.state.economy?.titheSpent ?? 0;
+  const heldSites = refRel?.living ? refRel.living.holySites.filter(hs => hs.stateId === d.stateId).length : 0;
+
+  const coRelRivals = refRel
+    ? (pack.states ?? []).filter(
+        other =>
+          other?.i &&
+          !other.removed &&
+          other.i !== d.stateId &&
+          !isSecularState(other) &&
+          getOfficialReligionId(other) === refRel.i
+      )
+    : [];
+  const holyWarTargets = (pack.states ?? []).filter(other => {
+    if (!other?.i || other.removed || other.i === d.stateId) return false;
+    const chk = canDeclareHolyWar(d.stateId, other.i);
+    return chk.holyWar || chk.reclaimHolySite;
+  });
+
+  const virtueBadges = relEff.matchingVirtues
+    .map(id => `<span class="so-badge accent">+ ${escapeHtml(RULER_TRAIT_META[id]?.label() || id)}</span>`)
+    .join(" ");
+  const sinBadges = relEff.matchingSins
+    .map(id => `<span class="so-badge warn">- ${escapeHtml(RULER_TRAIT_META[id]?.label() || id)}</span>`)
+    .join(" ");
+
+  const faithBadgeHtml = relEff.isSecular
+    ? `<span class="so-badge accent">${t("Secular State (No Official Faith)")}</span>`
+    : refRel
+      ? `<button type="button" class="so-pill so-link-btn" data-action="inspectReligion" data-religion-id="${refRel.i}"><span class="so-swatch" style="background:${escapeHtml(refRel.color)}"></span><b>${escapeHtml(refRel.name)}</b></button>`
+      : `<span class="so-muted">${t("No Official Faith")}</span>`;
+
+  const statusTags = [
+    relEff.blessed ? `<span class="so-badge accent">${t("Coronation Blessed")}</span>` : "",
+    relEff.excommunicated ? `<span class="so-badge warn">${t("Excommunicated (-14 Legit)")}</span>` : "",
+    relEff.isSecular ? `<span class="so-badge">${t("-80% Minority Unrest · 0 Tithes · Excomm Immune")}</span>` : ""
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const refTheology = refRel?.living ? ensureReligionTheology(refRel) : null;
+  const theologyMetaLine = refTheology
+    ? `${escapeHtml(getTheologyOption("cosmology", refTheology.cosmology).shortLabel())} · ${escapeHtml(getTheologyOption("domain", refTheology.domain).label())} · ${escapeHtml(refTheology.lexicon.scripture)}`
+    : "";
+  const creedLine = refRel?.living ? composeReligionCreed(refRel) : "";
+
+  const stateFaithPanel = /* html */ `<div class="so-panel" style="margin-bottom:0.8em">
+    <div class="so-section-head" style="display:flex;justify-content:space-between;align-items:center;gap:0.5em;flex-wrap:wrap">
+      <h4>${t("State Faith & Spiritual Desk")}</h4>
+      <div>${statusTags}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0.45em;margin-bottom:0.4em">
+      <div><span class="so-muted">${t("Official Faith")}:</span><div>${faithBadgeHtml}</div></div>
+      <div><span class="so-muted">${t("Popular Majority")}:</span><div><b>${escapeHtml(d.majorityReligion?.name || t("None"))}</b>${refRel?.living ? ` (${refRel.living.fervor}% ${t("Fervor")})` : ""}</div></div>
+      <div><span class="so-muted">${t("Holy Sites & Tithe")}:</span><div><b>${heldSites}</b> ${t("sites")} · ${t("Tithe")} <b>${rn(titheVal, 1)}</b></div></div>
+      <div><span class="so-muted">${t("Ruler Resonance")}:</span><div>${virtueBadges}${sinBadges || (!virtueBadges ? `<span class="so-muted">${t("Neutral")}</span>` : "")}</div></div>
+    </div>
+    ${
+      theologyMetaLine
+        ? `<div style="font-size:0.82em;color:#5c5247;margin-bottom:0.45em">
+            <div><b>${t("Theology")}:</b> ${theologyMetaLine}</div>
+            ${creedLine ? `<div style="font-style:italic;margin-top:0.15em">${escapeHtml(creedLine)}</div>` : ""}
+          </div>`
+        : ""
+    }
+    <div style="display:flex;gap:0.45em;flex-wrap:wrap;align-items:center">
+      ${refRel ? `<button type="button" class="so-mini-btn" data-action="inspectReligion" data-religion-id="${refRel.i}">${t("Inspect Faith & Doctrines")}</button>` : ""}
+      <button type="button" class="so-mini-btn" data-action="requestCoronationBlessing" ${relEff.isSecular || !hasHead || relEff.blessed ? "disabled" : ""} data-tip="${relEff.isSecular ? t("Disabled for Secular States") : !hasHead ? t("Requires a Head of Faith") : t("Seek Coronation Blessing from the Spiritual Head")}">${t("Request Coronation Blessing")}</button>
+      ${
+        !relEff.isSecular && hasHead && coRelRivals.length
+          ? `<span style="display:inline-flex;gap:0.25em;align-items:center">
+              <select class="so-pol-cabinet-select" data-excomm-target aria-label="${t("Excommunication Target")}">
+                ${coRelRivals
+                  .slice(0, 20)
+                  .map(o => `<option value="${o.i}">${escapeHtml(o.fullName || o.name)}</option>`)
+                  .join("")}
+              </select>
+              <button type="button" class="so-mini-btn" data-action="petitionExcommunication">${t("Petition Excommunication")}</button>
+            </span>`
+          : ""
+      }
+      ${
+        !relEff.isSecular && holyWarTargets.length
+          ? `<span style="display:inline-flex;gap:0.25em;align-items:center">
+              <select class="so-pol-cabinet-select" data-sacred-war-target aria-label="${t("Sacred War Target")}">
+                ${holyWarTargets
+                  .slice(0, 20)
+                  .map(o => `<option value="${o.i}">${escapeHtml(o.fullName || o.name)}</option>`)
+                  .join("")}
+              </select>
+              <button type="button" class="so-mini-btn" data-action="callSacredWar">${t("Call Sacred War")}</button>
+            </span>`
+          : ""
+      }
+    </div>
+  </div>`;
 
   const cultureChart = renderDonutChart(
     t("Cultures Share"),
@@ -2990,6 +3150,7 @@ function renderDemographicsTab(d: StateDossier): string {
     </div>
 
     ${chartsHtml}
+    ${stateFaithPanel}
     ${d.accounts?.strata ? renderSocialStrataPanel(d.stateId, d.accounts.strata, d.avgDevelopment) : ""}
 
     ${renderSearchToolbar("demographics", t("Search cultures or religions..."), renderExportButtons())}

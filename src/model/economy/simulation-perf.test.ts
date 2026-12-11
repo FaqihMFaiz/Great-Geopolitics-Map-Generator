@@ -3,6 +3,8 @@ import { Accounts } from "@/model/economy/accounts";
 import { EconomicShocks } from "@/model/economy/economic-shocks";
 import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
+import { Output } from "@/model/economy/output";
+import { Production } from "@/model/economy/production-generator";
 import { EconomySimulation } from "@/model/economy/simulation";
 import { TradeRoutes } from "@/model/economy/trade-routes";
 import { TradeTraffic } from "@/model/economy/trade-traffic";
@@ -329,5 +331,25 @@ describe("Simulation performance optimizations & cache invalidation", () => {
       "2:politics",
       "2:diplomacy"
     ]);
+  });
+
+  it("reuses TradeRoutes cache across unchanged Production.regenerate() calls", () => {
+    const spy = vi.spyOn(TradeRoutes, "measure");
+    Production.regenerate();
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockClear();
+    pack.states[1].economy.salesTax = 0.15;
+    Production.regenerate();
+    expect(spy).toHaveBeenCalledTimes(0);
+    spy.mockRestore();
+  });
+
+  it("computes batched Output.getRural() identically to per-cell Output.ofCell()", () => {
+    Production.regenerate();
+    const rural = Output.getRural();
+    for (let c = 0; c < pack.cells.i.length; c += 31) {
+      expect(rural[c]).toEqual(Output.ofCell(c));
+    }
   });
 });

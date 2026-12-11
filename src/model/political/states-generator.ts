@@ -115,6 +115,7 @@ export interface StateFinance {
   subsidies?: StateSubsidies; // % of collected taxes spent subsidizing rural/craft/trade
   subsidySpent?: number; // currency spent on subsidies last run
   welfareSpent?: number; // currency spent on statutory poor relief last run
+  titheSpent?: number; // currency remitted as religious tithe last run
   seigniorage?: number; // currency gained from minting/debasement last run
   institutionSpent?: number; // daily sovereign institution upkeep last run
   armyPayroll?: number; // daily military payroll last run
@@ -163,6 +164,7 @@ export const noFinance = (): StateFinance => ({
   exportDuty: 0,
   subsidies: noSubsidies(),
   subsidySpent: 0,
+  titheSpent: 0,
   transitToll: 0
 });
 

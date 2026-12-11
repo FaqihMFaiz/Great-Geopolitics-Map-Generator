@@ -10,6 +10,7 @@ import { Markets } from "@/model/economy/markets-generator";
 import { Taxes } from "@/model/economy/taxes";
 import { Pack } from "@/model/graph/pack-generator";
 import { getWelfareLawEffects } from "@/model/political/law-modifiers";
+import { getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type { Good, Market, SocialStratumId, StrataSummary, StratumAccount } from "@/types/economy";
 import { minmax, rn } from "@/utils/number-utils";
 
@@ -321,8 +322,10 @@ class SocialStrataModule {
       stapleAffordability = rn(urbanAfford, 3);
     }
     const welfareEffects = getWelfareLawEffects(state);
-    if (welfareEffects.affordabilityFloor > 0) {
-      const floor = welfareEffects.affordabilityFloor * (state?.economy?.fiscalCrisis ? 0.5 : 1);
+    const relStapleBonus = getStateReligionEffects(state).stapleFloorBonus;
+    const totalFloor = welfareEffects.affordabilityFloor + relStapleBonus;
+    if (totalFloor > 0) {
+      const floor = Math.min(0.95, totalFloor * (state?.economy?.fiscalCrisis ? 0.5 : 1));
       stapleAffordability = rn(Math.max(stapleAffordability, floor), 3);
     }
     const bankingLiquidity = rn(accounts.trade * 0.6 + merchantIncome * 0.35, 2);

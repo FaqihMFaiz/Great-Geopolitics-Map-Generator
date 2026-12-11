@@ -4,6 +4,22 @@ All notable changes in **Great Geopolitics Map Generator** (fork of [Baazgar's F
 
 Saved `.map` files retain internal format compatibility with upstream `v1.157.0` and Baazgar's fork.
 
+## [v0.6.0] — 2026-12-11 (Living Religions, Living Theology & Faith Naming, Secular States, Economy Optimizations & UI Polish)
+
+![Faith Inspector — Modular Sacred Doctrines, Tenets, Theology & Holy Sites](docs/images/v0.6.0-faith-inspector.png)
+
+### Added
+- **Living Religions & Sacred Doctrines Engine (`LivingReligions`, `religion-modifiers.ts`, `religions.ts`, `docs/domain/cultures-and-religions.md`):** Turned faiths into active geopolitical actors with 7 modular **Sacred Doctrine** pillars (`pluralism`, `headOfFaith`, `clergyRole`, `economicEthic`, `militancy`, `gender`, `marriage`), **Virtues & Sins** ruler trait resonance (max 3 each), **3 Sacred Tenets** (`Communal Solidarity`, `Divine Coronation`, `Cloistered Monasticism`, etc.), named **Holy Sites** with pilgrimage market demand & margin boosts, `0–100%` **Faith Fervor**, Spiritual Primate & Temporal Head of Faith institutions, **Religious Blessings**, **Excommunications**, **Holy War** Casus Belli & confessional bloc/treaty opinion modifiers, tithe remittances (`titheSpent` → Sacred Seat treasury), **Heresy & Reformation** schisms, and full **Secular State Disestablishment** (`state_religion` neutrality & open Holy Site stewardship).
+- **Living Theology, Procedural Creeds & Hybrid Faith Naming (`ensureReligionTheology`, `composeReligionCreed`):** Added 4 theological axes (**Cosmology**, **Soteriology & Path**, **Source of Authority**, **Sacred Domain**), culture-aware **Institutional Lexicon** (`scripture`, `founder`, `primateTitle`, `clergyTitle`, `templeNoun`, `demonym`), live/custom **Sacred Creeds**, and theology-driven **Hybrid Culture + Theology Faith Naming** with live **Faith Inspector** tabs (`Doctrines & Tenets`, `Theology & Naming`, `Holy Sites`, `Spiritual Head & Realms`), CSV exports, and cross-system integration across `ReligionsEditor`, `StateOverview`, `Politics`, `Diplomacy`, `Laws`, `Taxes`, `SocialStrata`, `Output`, `Production`, and State CSV/PDF reports.
+
+### Improved
+- **Economy Generation & Regeneration Performance Pass (`Production`, `Trade`, `TradeRoutes`, `Output`, `Infrastructure`):** Reused valid cached route matrices during `Production.regenerate({ reuseRoutes: true })`, precomputed per-state/province batch multipliers and market `Tools`/`Coal` bitflags inside `Output.getRural()` (verified bit-identical to `Output.ofCell()`), added `BurgDay.bestOutlets` caching keyed by good & market-liquidity revisions, hoisted inflation/state lookups inside `Trade.getOutlet()` and demand tables inside `Trade.spendRural()`, and added distance-bounded Dijkstra (`maxCost`) plus lazy flat coordinate arrays in `TradeRoutes`.
+- **Compact Tabbed Map Lenses Sidebar (`layers-tab.ts`, `index.css`):** Consolidated the 4 stacked lens groups (`Economic`, `Political`, `Diplomatic`, `Governance`) into one compact tabbed **Map Lenses** panel (`Econ | Pol | Dip | Gov` with active-lens indicators) and added viewport-bounded scrolling in `#options > .tabcontent` so **View mode** and footer actions stay accessible on shorter displays.
+
+### Fixed
+- **Negative Craft GDP & Zero Artisan Income Under Market Glut (`production-generator.ts`, `trade.ts`):** Exposed `Trade.getSellableRoom()` and filtered saturated markets in `Trade.getOutlet()` so burgs cap manufacturing plans to actual sellable room instead of over-buying raw inputs; credited `Trade.keep` self-consumed craft (`keptValue`) and remaining inventory toward `burg.product`; and added a regression test in `economy-overhaul.test.ts`.
+- **Faith Inspector UI Layout & Escaping (`religion-inspector.ts`, `religion-modifiers.ts`):** Fixed `<select>` dropdown height clipping, replaced `"fit-content"` dialog sizing with responsive `min(760px, calc(100vw - 24px))` + 2-column Theology grids so text wraps cleanly inside the modal, and fixed double-escaped `&amp;` entities inside procedural **Sacred Creeds**.
+
 ## [v0.5.3] — 2026-12-10 (Governance Lenses, Global Governance Ledger, Macro-Regions, Deep Politics, War/Coalition & Economy–Fiscal–Market Overhaul)
 
 ![Global Laws & Governance Ledger — Statutory Codes, Autonomy & Macro-Regions](docs/images/v0.5.3-global-governance-ledger.jpg)

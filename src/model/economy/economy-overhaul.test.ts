@@ -4,6 +4,7 @@ import { Goods } from "@/model/economy/goods-generator";
 import { Markets } from "@/model/economy/markets-generator";
 import { MAX_WORKERS, Production } from "@/model/economy/production-generator";
 import { ANNUAL_GDP_DAYS, DAYS_PER_MONTH, EconomySimulation } from "@/model/economy/simulation";
+import { SocialStrata } from "@/model/economy/social-strata";
 import { StateOrders } from "@/model/economy/state-orders";
 import { Taxes } from "@/model/economy/taxes";
 import {
@@ -329,5 +330,45 @@ describe("Economy–Fiscal–Market Deep Overhaul", () => {
     EconomySimulation.simulateMonth({ rollShocks: false });
     expect(s2.economy.salesTax).toBeGreaterThan(0.1);
     expect(s2.economy.subsidies?.rural).toBeLessThan(10);
+  });
+
+  it("keeps Craft GDP and artisan income non-negative under market glut, tight liquidity, and Trade.keep self-consumption", () => {
+    Production.regenerate();
+    const burg1 = pack.burgs[1];
+    const tools = Goods.get(3)!;
+
+    const initialAcct = Accounts.ofState(1)!;
+    expect(burg1.product ?? 0).toBeGreaterThan(0);
+    expect(initialAcct.manufacturing).toBeGreaterThan(0);
+    expect(SocialStrata.summarizeState(1, initialAcct).strata.artisans.income).toBeGreaterThan(0);
+
+    // Direct Trade check: saturated market + tight liquidity leaves zero sellable room and no outlet
+    Trade.collectRuralProduction([{ 2: 200 }, { 1: 200 }, { 1: 200 }, {}]);
+    Trade.initializeMarketPrices();
+    Trade.measureRoutes();
+    for (const m of pack.markets) {
+      m.goods[tools.i] = { price: tools.value, stock: 500 };
+    }
+    // biome-ignore lint/complexity/useLiteralKeys: private test access
+    const tradeDays = Trade["days"];
+    if (tradeDays?.[1]) tradeDays[1].liquidity = 1;
+    if (tradeDays?.[2]) tradeDays[2].liquidity = 1;
+
+    expect(Trade.getSellableRoom(burg1, pack.markets[0], tools)).toBe(0);
+    expect(Trade.getOutlet(burg1, tools, Trade.getTradeTerms())).toBeNull();
+    Trade.endRun();
+
+    // Live production pass carrying a deep Tools glut skips Tools crafting instead of plunging Craft GDP negative
+    const glutCarryOver = new Map([
+      [1, { [tools.i]: { stock: 1000, price: tools.value } }],
+      [2, { [tools.i]: { stock: 1000, price: tools.value } }]
+    ]);
+    Production.produce({ carryOver: glutCarryOver });
+
+    const glutAcct = Accounts.ofState(1)!;
+    expect(burg1.production?.find(([id]) => id === tools.i)?.[1] ?? 0).toBe(0);
+    expect(burg1.product ?? 0).toBeGreaterThanOrEqual(0);
+    expect(glutAcct.manufacturing).toBeGreaterThanOrEqual(0);
+    expect(SocialStrata.summarizeState(1, glutAcct).strata.artisans.income).toBeGreaterThanOrEqual(0);
   });
 });

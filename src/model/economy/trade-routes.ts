@@ -37,6 +37,7 @@ export class TradeRoutesModule {
   private cachedSources: unknown[] = [];
   private cachedFingerprint = "";
   private cachedTrafficFingerprint = "";
+  private cachedMaxCost = Infinity;
 
   private getRouteFingerprint(includeInfra = true): string {
     const decima = typeof options !== "undefined" && options?.map?.graph ? getDecima() : 0;
@@ -99,7 +100,8 @@ export class TradeRoutesModule {
     graph = this.buildGraph(),
     search = this.createSearch(),
     originState = 0,
-    infraMults?: InfraMults
+    infraMults?: InfraMults,
+    maxCost = Infinity
   ) {
     const { offsets, targets, costs, water, paved, isPort, cellState, switchCost, landingCost } = graph;
     const { cost, prevCell, prevState } = search;
@@ -173,7 +175,7 @@ export class TradeRoutesModule {
       }
       const total = baseCost + linkCost + switchFee;
       const state = nextCell * 2 + (isWater ? 1 : 0);
-      if (total >= cost[state]) return;
+      if (total > maxCost || total >= cost[state]) return;
       cost[state] = total;
       prevCell[state] = from;
       prevState[state] = fromState;
@@ -185,6 +187,7 @@ export class TradeRoutesModule {
     while (queue.length) {
       const stateCost = queue.peekValue();
       const state = queue.pop();
+      if (stateCost > maxCost) break;
       if (stateCost > cost[state]) continue;
 
       const cell = state >> 1;
@@ -196,7 +199,7 @@ export class TradeRoutesModule {
   }
 
   /** Cost from each market's center to every burg, by market then burg id; Infinity with no route */
-  measure(): Float32Array[] {
+  measure(maxCost = Infinity): Float32Array[] {
     const graph = this.buildGraph();
     const search = this.createSearch();
     const stateCount = pack.states?.length || 0;
@@ -222,7 +225,8 @@ export class TradeRoutesModule {
         graph,
         search,
         center.state || 0,
-        infraMults
+        infraMults,
+        maxCost
       ).search;
       const row = new Float32Array(pack.burgs.length).fill(Infinity);
       for (const burg of pack.burgs) {
@@ -239,13 +243,14 @@ export class TradeRoutesModule {
     this.cachedSources = [pack.cells?.routes, pack.markets, pack.states, pack.cells?.state];
     this.cachedFingerprint = this.getRouteFingerprint(true);
     this.cachedTrafficFingerprint = this.getRouteFingerprint(false);
+    this.cachedMaxCost = maxCost;
     return costs;
   }
 
-  measureCached(force = false): Float32Array[] {
+  measureCached(force = false, maxCost = Infinity): Float32Array[] {
     const fp = this.getRouteFingerprint();
-    if (!force && this.isCacheValid(fp)) return this.cachedCosts!;
-    return this.measure();
+    if (!force && maxCost <= this.cachedMaxCost && this.isCacheValid(fp)) return this.cachedCosts!;
+    return this.measure(maxCost);
   }
 
   createSearch(): RouteSearch {
@@ -277,6 +282,9 @@ export class TradeRoutesModule {
     };
 
     const cellCount = cells.h.length;
+    const cellX = new Float64Array(cellCount).fill(NaN);
+    const cellY = new Float64Array(cellCount);
+
     const offsets = new Int32Array(cellCount + 1);
     const targets: number[] = [];
     const costs: number[] = [];
@@ -286,14 +294,25 @@ export class TradeRoutesModule {
       offsets[cell] = targets.length;
       const links = cells.routes[cell];
       if (!links) continue;
-      const [x1, y1] = this.getCellPoint(cell);
+      if (Number.isNaN(cellX[cell])) {
+        const [x, y] = this.getCellPoint(cell);
+        cellX[cell] = x;
+        cellY[cell] = y;
+      }
+      const x1 = cellX[cell];
+      const y1 = cellY[cell];
       for (const next in links) {
-        const routeId = links[+next];
+        const nextId = +next;
+        const routeId = links[nextId];
         const isWater = isWaterRoute[routeId] ?? false;
-        const [x2, y2] = this.getCellPoint(+next);
-        const seaShock = isWater ? Math.max(getSeaMult(cell), getSeaMult(+next)) : 1;
-        targets.push(+next);
-        costs.push(Math.hypot(x2 - x1, y2 - y1) * (isWater ? WATER_COST * seaShock : 1));
+        if (Number.isNaN(cellX[nextId])) {
+          const [nx, ny] = this.getCellPoint(nextId);
+          cellX[nextId] = nx;
+          cellY[nextId] = ny;
+        }
+        const seaShock = isWater ? Math.max(getSeaMult(cell), getSeaMult(nextId)) : 1;
+        targets.push(nextId);
+        costs.push(Math.hypot(cellX[nextId] - x1, cellY[nextId] - y1) * (isWater ? WATER_COST * seaShock : 1));
         water.push(isWater ? 1 : 0);
         paved.push(!isWater && (isPavedRoute[routeId] ?? false) ? 1 : 0);
       }

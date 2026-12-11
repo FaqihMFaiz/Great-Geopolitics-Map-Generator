@@ -380,6 +380,7 @@ export type LegitimacyBreakdown = {
   lawBonus: number;
   institutionBonus: number;
   regimeMechanicsBonus: number;
+  religionBonus?: number;
   crisisPenalty: number;
   reformPenalty: number;
 };

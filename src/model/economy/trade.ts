@@ -1,6 +1,7 @@
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { getBurgPilgrimageBoost } from "@/model/society/religion-modifiers";
 import { getDecima } from "@/model/units";
 import type { Deal, DealKind, DemandCategory, Good, Market, MarketCarryOver, Transaction } from "@/types/economy";
 import { minmax, rn } from "@/utils/number-utils";
@@ -122,7 +123,13 @@ type GoodBook = {
   buyRanks: Int32Array;
   revision: number; // bumped on every change to a market's row of the good
 };
-type RunIndex = { books: GoodBook[]; positions: number[] }; // books by good id, positions by market id
+type RunIndex = {
+  books: GoodBook[];
+  positions: number[]; // books by good id, positions by market id
+  demandGoods: Good[][]; // demandGoods by DEMAND_PRIORITY index
+  coveragePairs: [number, number][][]; // [categoryIndex, share] pairs by good id
+  runTerms: TradeTerms;
+};
 
 type TradeCosts = { taxPerUnit: number; tariffPerUnit: number };
 type TradePair = {
@@ -160,12 +167,14 @@ export class TradeModule {
   private carriage: Carriage[] | null = null; // by burg, for the economy run
   private marketStates: Int32Array | null = null; // by market position, for the economy run
   private foreignCarriageCache: Map<number, number> | null = null;
+  private liquidityRev: number[] = [];
   private run: RunIndex | null = null; // for the economy run
   private licenseDue: number[] = []; // by market: what of its license its center has still to pay in the economy run
 
   collectRuralProduction(output: Record<number, number>[], carryOver?: MarketCarryOver): void {
     this.days = [];
     this.taxes = [];
+    this.liquidityRev = [];
     for (const market of pack.markets)
       this.days[market.i] = {
         listPrice: [],
@@ -293,7 +302,26 @@ export class TradeModule {
     }
 
     // the rows are only changed in place for the rest of the run, and fees are paid at dawn
-    const run: RunIndex = { books: [], positions: [] };
+    const demandGoods: Good[][] = DEMAND_PRIORITY.map(category =>
+      options.map.goods.filter(good => good.demandCoverage?.[category])
+    );
+    const coveragePairs: [number, number][][] = [];
+    for (const good of options.map.goods) {
+      if (!good.demandCoverage) continue;
+      const pairs: [number, number][] = [];
+      for (const [cat, share] of Object.entries(good.demandCoverage)) {
+        const idx = DEMAND_PRIORITY.indexOf(cat as DemandCategory);
+        if (idx >= 0 && share) pairs.push([idx, share]);
+      }
+      coveragePairs[good.i] = pairs;
+    }
+    const run: RunIndex = {
+      books: [],
+      positions: [],
+      demandGoods,
+      coveragePairs,
+      runTerms: this.getTradeTerms()
+    };
     pack.markets.forEach((market, at) => {
       run.positions[market.i] = at;
     });
@@ -301,10 +329,18 @@ export class TradeModule {
     this.run = run;
   }
 
+  getLiquidityRevision(marketId: number): number {
+    return this.liquidityRev[marketId] || 0;
+  }
+
+  private bumpLiquidity(marketId: number): void {
+    this.liquidityRev[marketId] = (this.liquidityRev[marketId] || 0) + 1;
+  }
+
   /** Shifts surplus food, raw resources, and key manufactures to deficit markets when price gaps clear carriage and tariffs */
   redistributeCommoditySurpluses(): void {
     if (!this.run || pack.markets.length < 2) return;
-    const terms = this.getTradeTerms();
+    const terms = this.run.runTerms ?? this.getTradeTerms();
     const commodities = options.map.goods
       .map(good => ({ good, kind: isWholesaleCommodity(good) }))
       .filter((entry): entry is { good: Good; kind: "food" | "other" } => entry.kind !== null);
@@ -400,8 +436,14 @@ export class TradeModule {
           this.payMargin(bestSrc, DEAL_KINDS.input, trade);
           const srcDay = this.days[bestSrc.i];
           const srcInflow = moved * this.customerBuyPrice(bestSrc, lot);
-          if (srcDay?.liquidity !== undefined) srcDay.liquidity += srcInflow;
-          if (destDay.liquidity !== undefined) destDay.liquidity = Math.max(0, destDay.liquidity - moved * lotLanded);
+          if (srcDay?.liquidity !== undefined) {
+            srcDay.liquidity += srcInflow;
+            this.bumpLiquidity(bestSrc.i);
+          }
+          if (destDay.liquidity !== undefined) {
+            destDay.liquidity = Math.max(0, destDay.liquidity - moved * lotLanded);
+            this.bumpLiquidity(dest.i);
+          }
           this.takeStock(bestSrc, good, moved, lot);
           this.trade(dest, good, rn(destRow.stock + moved, 2), 0, moved);
           needed -= moved;
@@ -574,7 +616,10 @@ export class TradeModule {
         const margin = fromRural * price * Markets.getMarginRate(market);
         this.payMarginAmount(market, margin);
         day.margin += margin;
-        if (day.liquidity !== undefined) day.liquidity = Math.max(0, day.liquidity - earned);
+        if (day.liquidity !== undefined) {
+          day.liquidity = Math.max(0, day.liquidity - earned);
+          this.bumpLiquidity(market.i);
+        }
       }
     }
     this.trade(market, good, rn(Math.max(0, marketGood.stock - units), 2), units, 0);
@@ -590,18 +635,21 @@ export class TradeModule {
     if (budget <= 0.01) return;
     const landShare = day.income > 0 ? Math.min(0.25, (day.landTaxPaid || 0) / day.income + 0.08) : 0.08;
     const wantShares = blendStrataWantShares({ peasants: 1 - landShare, elites: landShare });
+    const runDemandGoods = this.run?.demandGoods;
+    const runCoveragePairs = this.run?.coveragePairs;
+    const runTerms = this.run?.runTerms;
     DEMAND_PRIORITY.forEach((category, categoryIndex) => {
       let money = budget * wantShares[category];
       const room = (good: Good) =>
         (day.ruralPeople * DEMAND_TARGET_FACTORS[category] * WANT_LIMITS[category] -
           (day.covered[categoryIndex] || 0)) /
         good.demandCoverage![category]!;
-      const offers = options.map.goods
-        .filter(good => good.demandCoverage?.[category])
-        .map(good => ({
-          good,
-          price: this.customerBuyPrice(market, this.getMarketGood(market, good).price)
-        }));
+      const offers = (
+        runDemandGoods?.[categoryIndex] ?? options.map.goods.filter(good => good.demandCoverage?.[category])
+      ).map(good => ({
+        good,
+        price: this.customerBuyPrice(market, this.getMarketGood(market, good).price)
+      }));
       const purchase = (good: Good, spend: number) => {
         const wanted = Math.min(market.goods[good.i].stock, room(good));
         const atOpen = Math.min(wanted, spend / this.customerBuyPrice(market, market.goods[good.i].price));
@@ -614,14 +662,25 @@ export class TradeModule {
         day.cash -= cost;
         day.spent += cost;
         day.bought[good.i] = (day.bought[good.i] || 0) + units;
-        for (const [other, share] of Object.entries(good.demandCoverage!)) {
-          const i = DEMAND_PRIORITY.indexOf(other as DemandCategory);
-          day.covered[i] = (day.covered[i] || 0) + units * (share || 0);
+        const pairs = runCoveragePairs?.[good.i];
+        if (pairs) {
+          for (let p = 0; p < pairs.length; p++) {
+            const [idx, share] = pairs[p];
+            day.covered[idx] = (day.covered[idx] || 0) + units * share;
+          }
+        } else {
+          for (const [other, share] of Object.entries(good.demandCoverage!)) {
+            const i = DEMAND_PRIORITY.indexOf(other as DemandCategory);
+            day.covered[i] = (day.covered[i] || 0) + units * (share || 0);
+          }
         }
         const margin = units * lot * Markets.getMarginRate(market);
         this.payMarginAmount(market, margin);
         day.margin += margin;
-        if (day.liquidity !== undefined) day.liquidity += units * this.customerBuyPrice(market, lot);
+        if (day.liquidity !== undefined) {
+          day.liquidity += units * this.customerBuyPrice(market, lot);
+          this.bumpLiquidity(market.i);
+        }
         this.takeStock(market, good, units, lot);
       };
       // goods out of stock turn them away, which is demand too
@@ -643,9 +702,10 @@ export class TradeModule {
       if (category === "food" && money > 0.01 && pack.markets.length > 1) {
         const centerBurg = pack.burgs[market.centerBurgId];
         if (!centerBurg?.i || centerBurg.removed) return;
-        const terms = this.getTradeTerms();
-        const external = options.map.goods
-          .filter(g => (g.demandCoverage?.food || 0) > 0)
+        const terms = runTerms ?? this.getTradeTerms();
+        const external = (
+          runDemandGoods?.[categoryIndex] ?? options.map.goods.filter(g => (g.demandCoverage?.food || 0) > 0)
+        )
           .map(g => ({ good: g, quote: this.quoteSource(centerBurg, g, terms) }))
           .filter((entry): entry is { good: Good; quote: SourceQuote } =>
             Boolean(entry.quote && entry.quote.stock > 0.01)
@@ -686,9 +746,17 @@ export class TradeModule {
           day.cash -= cost;
           day.spent += cost;
           day.bought[good.i] = (day.bought[good.i] || 0) + units;
-          for (const [other, share] of Object.entries(good.demandCoverage!)) {
-            const idx = DEMAND_PRIORITY.indexOf(other as DemandCategory);
-            day.covered[idx] = (day.covered[idx] || 0) + units * (share || 0);
+          const pairs = runCoveragePairs?.[good.i];
+          if (pairs) {
+            for (let p = 0; p < pairs.length; p++) {
+              const [idx, share] = pairs[p];
+              day.covered[idx] = (day.covered[idx] || 0) + units * share;
+            }
+          } else {
+            for (const [other, share] of Object.entries(good.demandCoverage!)) {
+              const idx = DEMAND_PRIORITY.indexOf(other as DemandCategory);
+              day.covered[idx] = (day.covered[idx] || 0) + units * (share || 0);
+            }
           }
           const trade: Transaction = {
             units,
@@ -700,7 +768,10 @@ export class TradeModule {
           this.recordDeal(centerBurg.i, quote.source.i, good.i, DEAL_KINDS.input, trade);
           this.payMargin(quote.source, DEAL_KINDS.input, trade);
           const srcDay = this.days[quote.source.i];
-          if (srcDay?.liquidity !== undefined) srcDay.liquidity += units * this.customerBuyPrice(quote.source, lot);
+          if (srcDay?.liquidity !== undefined) {
+            srcDay.liquidity += units * this.customerBuyPrice(quote.source, lot);
+            this.bumpLiquidity(quote.source.i);
+          }
           this.takeStock(quote.source, good, units, lot);
         }
       }
@@ -734,6 +805,8 @@ export class TradeModule {
     const own = Markets.ofBurg(burg);
     const ownState = Markets.getState(own);
     const baseExportRate = Taxes.getExportDuty(ownState);
+    const ownInfl = ownState ? pack.states?.[ownState]?.economy?.inflation || 0 : 0;
+    const ownInflPenalty = ownInfl > 0 ? 1 / (1 + ownInfl * 0.5) : 1;
     const { rows, sellPrices, bySell } = this.getBook(good);
     const markets = pack.markets;
     const leastCarriage = nearestOther * good.carriage;
@@ -756,14 +829,15 @@ export class TradeModule {
       const market = markets[at];
       const tariff = this.getSaleTariff(own, market, good, rows[at].price, terms);
       if (tariff === null) continue;
-      const marketState = Markets.getState(market);
+      if (this.run) {
+        const tariffRate = rows[at].price > 0 ? tariff / rows[at].price : 0;
+        if (this.getSellable(market, good, carriage, tariffRate) < 0.01) continue;
+      }
+      const marketState = this.marketStates?.[at] ?? Markets.getState(market);
       const isForeign = Boolean(own && own !== market && Taxes.isForeign(ownState, marketState));
       const exportRate =
         baseExportRate && isForeign ? TradeDiplomacy.getEffectiveExportDuty(ownState, marketState, baseExportRate) : 0;
-      const inflPenalty =
-        isForeign && ownState && (pack.states?.[ownState]?.economy?.inflation || 0) > 0
-          ? 1 / (1 + (pack.states![ownState]!.economy.inflation || 0) * 0.5)
-          : 1;
+      const inflPenalty = isForeign ? ownInflPenalty : 1;
       const price = (beforeTariff - tariff - exportRate * rows[at].price) * inflPenalty;
       if (!best || price > bestPrice || (price === bestPrice && at < bestAt))
         [best, bestPrice, bestCarriage, bestAt] = [market, price, carriage, at];
@@ -824,11 +898,18 @@ export class TradeModule {
   }
 
   measureRoutes(opts?: { reuseRoutes?: boolean }): void {
+    const decima = getDecima() || 1;
+    let maxGoodDecimas = 0;
+    for (const g of options.map?.goods ?? []) {
+      if (g.carriage > 0) maxGoodDecimas = Math.max(maxGoodDecimas, (g.value * PRICE_CEILING_FACTOR) / g.carriage);
+    }
+    const maxCost = maxGoodDecimas > 0 ? Math.min(Math.max(MAX_DECIMAS * 2.5, maxGoodDecimas), 30) * decima : Infinity;
+
     if (opts?.reuseRoutes) {
-      this.routeCosts = TradeRoutes.measureCached(false);
+      this.routeCosts = TradeRoutes.measureCached(false, maxCost);
     } else {
       this.routeCosts = null;
-      this.getRouteCosts();
+      this.getRouteCosts(maxCost);
     }
     this.routeCostsSource = [
       pack.cells.routes,
@@ -839,14 +920,14 @@ export class TradeModule {
       Pack.revision
     ];
     this.routeDiplomacyRev = TradeDiplomacy.revision;
-    this.decima = getDecima() || 1;
+    this.decima = decima;
     this.carriage = [];
     this.marketStates = Int32Array.from(pack.markets, m => Markets.getState(m));
     this.foreignCarriageCache = new Map();
   }
 
   /** Route costs from every market's center, measured again once routes, markets, diplomacy or burgs change */
-  private getRouteCosts(): Float32Array[] {
+  private getRouteCosts(maxCost = Infinity): Float32Array[] {
     if (this.carriage && this.routeCosts) return this.routeCosts; // measured for this run
     const source = [
       pack.cells.routes,
@@ -861,7 +942,7 @@ export class TradeModule {
       this.routeDiplomacyRev !== TradeDiplomacy.revision ||
       source.some((value, index) => value !== this.routeCostsSource[index])
     ) {
-      this.routeCosts = TradeRoutes.measure();
+      this.routeCosts = TradeRoutes.measure(maxCost);
       this.routeCostsSource = source;
       this.routeDiplomacyRev = TradeDiplomacy.revision;
       this.decima = getDecima() || 1;
@@ -1052,7 +1133,10 @@ export class TradeModule {
     this.recordDeal(burg.i!, source.i, good.i, kind, trade);
     this.payMargin(source, kind, trade);
     const srcDay = this.days[source.i];
-    if (srcDay?.liquidity !== undefined) srcDay.liquidity += actualUnits * this.customerBuyPrice(source, lot);
+    if (srcDay?.liquidity !== undefined) {
+      srcDay.liquidity += actualUnits * this.customerBuyPrice(source, lot);
+      this.bumpLiquidity(source.i);
+    }
 
     this.takeStock(source, good, actualUnits, lot);
     if (source !== market) this.addNearerDemand(burg, source, good, actualUnits);
@@ -1111,7 +1195,10 @@ export class TradeModule {
 
     const marketGood = this.getMarketGood(market, good);
     const mDay = this.days[market.i];
-    if (mDay?.liquidity !== undefined) mDay.liquidity += kept * quote.price;
+    if (mDay?.liquidity !== undefined) {
+      mDay.liquidity += kept * quote.price;
+      this.bumpLiquidity(market.i);
+    }
     this.trade(market, good, rn(Math.max(0, marketGood.stock - kept), 2), 0, -kept); // the sale undone
     return { units: kept, price: rn(quote.price, 2), tax: 0 };
   }
@@ -1134,6 +1221,17 @@ export class TradeModule {
     const unitOutlay = Math.max(0.05, this.customerSellPrice(market, price));
     const liqRoom = Math.max(depth * 0.25, day.liquidity / unitOutlay);
     return Math.min(priceLimit, glutRoom, liqRoom);
+  }
+
+  /** Public wrapper exposing remaining market absorption room for a burg selling a good */
+  getSellableRoom(burg: Burg, market: Market, good: Good, terms = this.getTradeTerms()): number {
+    if (!market) return 0;
+    const own = Markets.ofBurg(burg);
+    const tariffRate = this.getSaleTariff(own, market, good, 1, terms);
+    if (tariffRate === null) return 0;
+    const transport = this.getTransport(market, burg, good);
+    if (transport === Infinity) return 0;
+    return Math.max(0, this.getSellable(market, good, transport, tariffRate));
   }
 
   /** Sells to a market, its own by default, units that fetch something; null if none or embargoed */
@@ -1177,8 +1275,10 @@ export class TradeModule {
     this.recordDeal(burg.i!, market.i, good.i, DEAL_KINDS.sale, trade);
     this.payMargin(market, DEAL_KINDS.sale, trade);
     const mDay = this.days[market.i];
-    if (mDay?.liquidity !== undefined)
+    if (mDay?.liquidity !== undefined) {
       mDay.liquidity = Math.max(0, mDay.liquidity - sold * this.customerSellPrice(market, lot));
+      this.bumpLiquidity(market.i);
+    }
 
     this.trade(market, good, rn(marketGood.stock + sold, 2), 0, sold);
     return trade;
@@ -1415,7 +1515,8 @@ export class TradeModule {
     for (const burg of pack.burgs) {
       const marketId = pack.cells.market[burg.cell];
       if (!burg.i || burg.removed || !marketId || !burg.population) continue;
-      populationByMarket[marketId] = (populationByMarket[marketId] || 0) + burg.population;
+      const pilgrimMult = getBurgPilgrimageBoost(burg.i).demandMult;
+      populationByMarket[marketId] = (populationByMarket[marketId] || 0) + burg.population * pilgrimMult;
     }
     return populationByMarket;
   }

@@ -8,6 +8,7 @@ import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-
 import { Regions } from "@/model/political/regions";
 import type { Zone } from "@/model/political/zones-generator";
 import { Development } from "@/model/society/development-generator";
+import { getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type { Good } from "@/types/economy";
 import { rn } from "@/utils/number-utils";
 import { EconomicShocks } from "./economic-shocks";
@@ -21,6 +22,19 @@ export const DEPOSIT_RICHNESS = 2.2; // units a day per population point of its 
 const DEPOSIT_MAP_CELLS = 5000; // deposit counts are per map, so their yield grows with the map's cells
 const DEPOSIT_MAX_POPULATION = 20; // a deposit's yield stops growing past this population
 const PRODUCTIVITY_START = 30; // development past this makes more of every good
+
+type RuralBiomeEntry = { good: Good; production: number; isFood: boolean };
+type RuralBatchContext = {
+  stateMult: Float64Array;
+  stateInfraLevel: Float64Array;
+  provMult: Float64Array;
+  provState: Int32Array;
+  provInfraLevel: Float64Array;
+  marketToolsFlags: Uint8Array;
+  hasFoodShocks: boolean;
+  ambientGoods: { fish?: Good; stone?: Good; coal?: Good; tools?: Good };
+  biomeEntries: RuralBiomeEntry[][];
+};
 
 /** What the land yields at the map's people and good rules: rural output, deposits and their multipliers */
 class OutputModule {
@@ -74,7 +88,85 @@ class OutputModule {
   getRural(): Record<number, number>[] {
     if (!pack.cells?.i || !pack.cells?.biome || !pack.cells?.pop) return [];
     const biomes = Goods.getBiomesProduction();
-    return Array.from(pack.cells.i, cellId => this.getCell(cellId, biomes));
+    const batch = this.buildRuralBatch(biomes);
+    return Array.from(pack.cells.i, cellId => this.getCell(cellId, biomes, batch));
+  }
+
+  private buildRuralBatch(biomes: ReturnType<typeof Goods.getBiomesProduction>): RuralBatchContext {
+    const states = pack.states ?? [];
+    const stateMult = new Float64Array(states.length);
+    const stateInfraLevel = new Float64Array(states.length);
+    for (let i = 0; i < states.length; i++) {
+      const state = states[i];
+      stateMult[i] =
+        getDoctrineModifiers(state).ruralOutputMult *
+        getSubsidyBoost(state, "rural") *
+        getPoliticalCrisisOutputMultiplier(state) *
+        getLawOutputMultiplier(state, "rural") *
+        Math.max(0.8, 1 + getStateReligionEffects(state).ruralOutMod);
+      stateInfraLevel[i] = i > 0 ? Infrastructure.getStateLevel(i) : 0;
+    }
+
+    const provinces = pack.provinces ?? [];
+    const provMult = new Float64Array(provinces.length).fill(1);
+    const provState = new Int32Array(provinces.length);
+    const provInfraLevel = new Float64Array(provinces.length);
+    for (let i = 1; i < provinces.length; i++) {
+      const prov = provinces[i];
+      if (!prov?.i) continue;
+      const tier = Math.min(3, Math.max(0, prov.industrialTier || 0));
+      const stateId = prov.state || 0;
+      const owner = states[stateId];
+      provState[i] = stateId;
+      provMult[i] =
+        (1 + tier * 0.15) *
+        Autonomy.getProvinceModifiers(prov, owner).ruralOutputMult *
+        Math.max(0.75, 1 + Regions.getProvinceModifiers(prov, owner).ruralMod);
+      provInfraLevel[i] = Infrastructure.getProvinceLevel(stateId, prov.i);
+    }
+
+    const ambientGoods = this.getAmbientGoods();
+    const markets = pack.markets ?? [];
+    let maxMarketId = 0;
+    for (const m of markets) if (m?.i > maxMarketId) maxMarketId = m.i;
+    const marketToolsFlags = new Uint8Array(maxMarketId + 1);
+    const toolsId = ambientGoods.tools?.i;
+    const coalId = ambientGoods.coal?.i;
+    for (const m of markets) {
+      if (!m?.i) continue;
+      let flags = 0;
+      if (toolsId && (m.goods?.[toolsId]?.stock ?? 0) > 0) flags |= 1;
+      if (coalId && (m.goods?.[coalId]?.stock ?? 0) > 0) flags |= 2;
+      marketToolsFlags[m.i] = flags;
+    }
+
+    const biomeEntries: RuralBiomeEntry[][] = [];
+    for (const [bStr, list] of Object.entries(biomes)) {
+      if (!list?.length) continue;
+      const entries: RuralBiomeEntry[] = [];
+      for (const { goodId, production } of list) {
+        const good = Goods.get(goodId);
+        if (!good) continue;
+        entries.push({
+          good,
+          production,
+          isFood: Boolean(good.tags?.includes("food") || (good.demandCoverage?.food ?? 0))
+        });
+      }
+      if (entries.length) biomeEntries[+bStr] = entries;
+    }
+
+    return {
+      stateMult,
+      stateInfraLevel,
+      provMult,
+      provState,
+      provInfraLevel,
+      marketToolsFlags,
+      hasFoodShocks: EconomicShocks.hasActiveFoodShocks(),
+      ambientGoods,
+      biomeEntries
+    };
   }
 
   /** The land cell whose people work a cell's output: its own, or a shore cell of the same market */
@@ -89,30 +181,51 @@ class OutputModule {
     return this.getCell(cellId, Goods.getBiomesProduction());
   }
 
-  private getCell(cellId: number, biomes: ReturnType<typeof Goods.getBiomesProduction>): Record<number, number> {
+  private getCell(
+    cellId: number,
+    biomes: ReturnType<typeof Goods.getBiomesProduction>,
+    batch?: RuralBatchContext
+  ): Record<number, number> {
     const pop = this.getCellPopulation(cellId);
     if (pop <= 0) return EMPTY_RURAL_OUTPUT;
 
     const produced: Record<number, number> = {};
     let hasOutput = false;
 
-    const modifier = (good: Good) => this.getModifiers(good, cellId);
-    const hasFoodShocks = EconomicShocks.hasActiveFoodShocks();
-    const ruralMult = this.getRuralPolicyMultiplier(cellId);
+    const working = (pack.cells.h[cellId] ?? 20) >= 20 ? cellId : this.getWorkingCell(cellId);
+    const hasFoodShocks = batch ? batch.hasFoodShocks : EconomicShocks.hasActiveFoodShocks();
+    const ruralMult = batch ? this.getBatchedPolicyMultiplier(working, batch) : this.getRuralPolicyMultiplier(working);
     const add = (goodId: number, amount: number) => {
       produced[goodId] = rn((produced[goodId] || 0) + amount * RURAL_OUTPUT_FACTOR, 2);
       hasOutput = true;
     };
 
-    for (const { goodId, production } of biomes[pack.cells.biome[cellId]] || []) {
-      const good = Goods.get(goodId);
-      if (good) {
-        const isFood = Boolean(good.tags?.includes("food") || (good.demandCoverage?.food ?? 0));
-        const foodShock = isFood && hasFoodShocks ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
-        add(
-          goodId,
-          pop * production * modifier(good) * ruralMult * this.getRuralMethodMultiplier(good, cellId) * foodShock
-        );
+    const biomeId = pack.cells.biome[cellId];
+    if (batch) {
+      const entries = batch.biomeEntries[biomeId];
+      if (entries) {
+        for (const { good, production, isFood } of entries) {
+          const foodShock = isFood && hasFoodShocks ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
+          const methodMult = isFood ? this.getBatchedFoodMethodMult(working, batch) : 1;
+          add(good.i, pop * production * this.getModifiers(good, cellId) * ruralMult * methodMult * foodShock);
+        }
+      }
+    } else {
+      for (const { goodId, production } of biomes[biomeId] || []) {
+        const good = Goods.get(goodId);
+        if (good) {
+          const isFood = Boolean(good.tags?.includes("food") || (good.demandCoverage?.food ?? 0));
+          const foodShock = isFood && hasFoodShocks ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
+          add(
+            goodId,
+            pop *
+              production *
+              this.getModifiers(good, cellId) *
+              ruralMult *
+              this.getRuralMethodMultiplier(good, cellId) *
+              foodShock
+          );
+        }
       }
     }
 
@@ -126,13 +239,13 @@ class OutputModule {
     }
 
     if ((pack.cells.h?.[cellId] ?? 20) >= 20) {
-      const { fish, stone } = this.getAmbientGoods();
+      const { fish, stone } = batch ? batch.ambientGoods : this.getAmbientGoods();
       if (fish && deposit?.i !== fish.i) {
         const isCoast = pack.cells.t?.[cellId] === 1;
         const isRiver = !isCoast && (pack.cells.r?.[cellId] ?? 0) > 0;
         const fishRate = isCoast ? 0.09 : isRiver ? 0.05 : 0;
         if (fishRate > 0) {
-          const fishMod = modifier(fish);
+          const fishMod = this.getModifiers(fish, cellId);
           if (fishMod > 0) {
             const foodShock = hasFoodShocks ? EconomicShocks.getFoodOutputMultiplier(cellId) : 1;
             add(fish.i, pop * fishRate * fishMod * ruralMult * foodShock);
@@ -143,13 +256,40 @@ class OutputModule {
         const h = pack.cells.h?.[cellId] ?? 20;
         const stoneRate = h >= 60 ? 0.055 : h >= 45 ? 0.03 : 0;
         if (stoneRate > 0) {
-          const stoneMod = modifier(stone);
+          const stoneMod = this.getModifiers(stone, cellId);
           if (stoneMod > 0) add(stone.i, pop * stoneRate * stoneMod * ruralMult);
         }
       }
     }
 
     return hasOutput ? produced : EMPTY_RURAL_OUTPUT;
+  }
+
+  private getBatchedPolicyMultiplier(working: number, batch: RuralBatchContext): number {
+    const stateId = pack.cells.state?.[working] || 0;
+    const provId = pack.cells.province?.[working] || 0;
+    if (provId && batch.provState[provId] !== stateId) {
+      return this.getRuralPolicyMultiplier(working);
+    }
+    const infraLevel = provId ? batch.provInfraLevel[provId] : batch.stateInfraLevel[stateId] || 0;
+    return (
+      (batch.stateMult[stateId] ?? batch.stateMult[0] ?? 1) *
+      (provId ? (batch.provMult[provId] ?? 1) : 1) *
+      Infrastructure.getRuralMultiplierFromLevel(working, infraLevel)
+    );
+  }
+
+  private getBatchedFoodMethodMult(working: number, batch: RuralBatchContext): number {
+    const dev = Development.ofCell(working);
+    if (dev < PRODUCTION_METHOD_TIERS.ironTools) return 1;
+    const marketId = pack.cells.market?.[working] || 0;
+    const flags = marketId < batch.marketToolsFlags.length ? batch.marketToolsFlags[marketId] : 0;
+    const hasTools = (flags & 1) !== 0;
+    if (dev >= PRODUCTION_METHOD_TIERS.mechanized) {
+      const hasCoal = (flags & 2) !== 0;
+      return hasCoal || hasTools ? 2.8 : 2.2;
+    }
+    return hasTools ? 1.6 : 1.35;
   }
 
   private getRuralPolicyMultiplier(cellId: number): number {
@@ -164,6 +304,7 @@ class OutputModule {
       this.getProvinceIndustryMultiplier(working) *
       getPoliticalCrisisOutputMultiplier(state) *
       getLawOutputMultiplier(state, "rural") *
+      Math.max(0.8, 1 + getStateReligionEffects(state).ruralOutMod) *
       Autonomy.getProvinceModifiers(prov, state).ruralOutputMult *
       Math.max(0.75, 1 + Regions.getProvinceModifiers(prov, state).ruralMod)
     );

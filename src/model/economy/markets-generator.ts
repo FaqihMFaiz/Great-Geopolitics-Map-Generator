@@ -3,6 +3,7 @@ import { quadtree } from "d3";
 import { getDoctrineModifiers, getSubsidyBoost } from "@/data/economic-doctrines";
 import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { getMarketPilgrimageBoost, getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type { Market } from "@/types/economy";
 import { getColors, getRandomColor, requireFill } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
@@ -422,7 +423,11 @@ export class MarketsModule {
       this.marginRates.set(fee, rate);
     }
     const bonus = market ? EconomicShocks.getMarketMarginBonus(market.i) : 0;
-    return bonus > 0 ? Math.min(MAX_MARKET_MARGIN, Math.round((rate + bonus) * 100) / 100) : rate;
+    const pilgrimBonus = market ? getMarketPilgrimageBoost(market.i).marginBonus : 0;
+    const ownerState = market ? pack.states?.[this.getState(market)] : undefined;
+    const relMargin = ownerState ? Math.max(0, getStateReligionEffects(ownerState).tradeMarginMod * 0.5) : 0;
+    const totalBonus = bonus + pilgrimBonus + relMargin;
+    return totalBonus > 0 ? Math.min(MAX_MARKET_MARGIN, Math.round((rate + totalBonus) * 100) / 100) : rate;
   }
 
   /** The license fee a day a market centered in the state pays it; neutrals charge none */

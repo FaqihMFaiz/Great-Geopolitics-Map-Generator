@@ -14,6 +14,7 @@ import { computeRegimeMechanicsEffects } from "@/model/political/regime-mechanic
 import { Regions } from "@/model/political/regions";
 import { type State, States } from "@/model/political/states-generator";
 import { Cultures } from "@/model/society/cultures-generator";
+import { getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type {
   Constitution,
   CulturalPolicyId,
@@ -183,6 +184,7 @@ export function computeProvinceUnrestList(
   const instMods = computeInstitutionModifiers(state);
   const regimeUnrest = computeRegimeMechanicsEffects(state).unrestMod;
   const worldCycle = pack.states?.[0]?.economy?.simCycle ?? pack.states?.[0]?.worldDiplomacy?.cycle ?? 0;
+  const relMinorityMult = getStateReligionEffects(state).unrestMinorityMult;
   const activeBillCat = state.politics?.activeBill?.category;
   const effectiveDemands = (state.politics?.lawDemands ?? []).filter(
     d => d.suppressedUntilCycle === undefined || d.suppressedUntilCycle <= worldCycle
@@ -257,8 +259,9 @@ export function computeProvinceUnrestList(
     }
 
     if (relMismatch > 0.35 && culturalPolicy !== "pluralist") {
-      unrest += relMismatch * 12;
-      drivers.push(t("Religious divide"));
+      unrest += relMismatch * 12 * relMinorityMult;
+      if (relMinorityMult >= 0.45) drivers.push(t("Religious divide"));
+      else if (relMinorityMult <= 0.3) drivers.push(t("Secular tolerance"));
     }
     if (remoteness > 0.45) {
       unrest += remoteness * (autonomous ? 8 : 18);

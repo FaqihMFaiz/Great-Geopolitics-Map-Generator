@@ -8,6 +8,7 @@ import { getLawOutputMultiplier } from "@/model/political/law-modifiers";
 import { getPoliticalCrisisOutputMultiplier } from "@/model/political/political-modifiers";
 import { Regions } from "@/model/political/regions";
 import { Development } from "@/model/society/development-generator";
+import { getStateReligionEffects } from "@/model/society/religion-modifiers";
 import type { DealKind, Good, Market, MarketCarryOver, Transaction } from "@/types/economy";
 import { log } from "@/utils/logger";
 import { rn } from "@/utils/number-utils";
@@ -62,10 +63,12 @@ type BurgDay = {
   taxRate: number; // the burg's sales tax, paid on what it sells
   ingredientCosts: number;
   revenue: number;
+  keptValue: number;
   workersUsed: number;
   spent: number; // on the burg's needs and wants this run
   settled: number; // the treasury after the burg last bought for its people
   outlets: QuoteCache<Outlet | null>; // the market paying the most at the burg's door
+  bestOutlets: (BestOutletCacheEntry | undefined)[];
   covered: number[]; // by demand category: what the burg's purchases covered so far this run
   consumed: number[]; // by good: units the burg bought or kept for itself this run
   workersByGood: number[]; // workers put into each good this run, for division of labor
@@ -117,6 +120,13 @@ type MarketQuote = ReturnType<typeof Trade.quoteMarket> & { source: Market; sour
 
 /** Quotes by good; an earlier turn's holds while no market's row of the good has changed */
 type QuoteCache<T> = { turn: number; quotes: ({ value: T; turn: number; revision: number } | undefined)[] };
+type BestSaleOutlet = { market: Market; price: number; carriage: number; room: number };
+type BestOutletCacheEntry = {
+  value: BestSaleOutlet | null;
+  goodRev: number;
+  localLiqRev: number;
+  targetLiqRev: number;
+};
 
 type DemandGoodCandidate = { good: Good; goodId: number; coverageWeight: number };
 
@@ -181,7 +191,7 @@ export class ProductionModule {
     Markets.claimWaterDeposits();
     pack.deals = [];
     for (const market of pack.markets) market.goods = {};
-    this.produce();
+    this.produce({ reuseRoutes: true });
     Taxes.collect();
     Pack.markChanged();
   }
@@ -296,8 +306,15 @@ export class ProductionModule {
 
     // unrounded mid-run so sub-cent margins add up; a center with no market has them too; no -0
     for (const burg of sortedBurgs) burg.treasury = rn(burg.treasury || 0, 2) || 0;
-    for (const { burg, produced, methods, revenue, ingredientCosts, log } of days) {
-      burg.product = rn(revenue - ingredientCosts, 2);
+    for (const { burg, produced, methods, revenue, keptValue, ingredientCosts, inventory, market, log } of days) {
+      let unsoldValue = 0;
+      for (let g = 0; g < inventory.length; g++) {
+        const units = inventory[g];
+        if (!units || units <= 0) continue;
+        const good = Goods.get(g);
+        if (good) unsoldValue += units * Math.max(good.value * 0.35, (market.goods[g]?.price ?? good.value) * 0.5);
+      }
+      burg.product = rn(Math.max(0, revenue + keptValue + unsoldValue - ingredientCosts), 2);
       burg.production = produced.flatMap((units, goodId) => (units ? [[goodId, rn(units, 2)]] : []));
       burg.methods = Object.keys(methods).length ? methods : undefined;
       if ((burg.treasury || 0) > 0) {
@@ -364,6 +381,7 @@ export class ProductionModule {
       Output.getProvinceIndustryMultiplier(burg.cell) *
       getPoliticalCrisisOutputMultiplier(state) *
       getLawOutputMultiplier(state, "craft") *
+      Math.max(0.8, 1 + getStateReligionEffects(state).craftOutMod) *
       Autonomy.getProvinceModifiers(prov, state).craftOutputMult *
       Math.max(0.75, 1 + Regions.getProvinceModifiers(prov, state).craftMod);
 
@@ -380,10 +398,12 @@ export class ProductionModule {
       taxRate: Taxes.getSalesTax(burg),
       ingredientCosts: 0,
       revenue: 0,
+      keptValue: 0,
       workersUsed: 0,
       spent: 0,
       settled: 0,
       outlets: { turn: 0, quotes: [] },
+      bestOutlets: [],
       covered: new Array(DEMAND_PRIORITY.length).fill(0),
       consumed: [],
       workersByGood: [],
@@ -442,6 +462,11 @@ export class ProductionModule {
     const output = modifier * specialization; // units a worker makes
     let actualYield = Math.min(workerFraction, maxYield);
     if (!ingredients.length) actualYield = Math.min(actualYield, day.depositLeft / output); // the deposit yields no more
+    if (good.i === decision.goalGoodId && ingredients.length > 0) {
+      const bestRoom = this.getBestSaleOutlet(index, day, good)?.room ?? 0;
+      actualYield = Math.min(actualYield, bestRoom / Math.max(0.01, output));
+      if (actualYield < 0.005) return workerFraction;
+    }
     const produced = rn(actualYield * output, 2);
     if (!produced) return workerFraction;
 
@@ -517,6 +542,7 @@ export class ProductionModule {
     if (!market) return null;
     if (market !== day.market) day.sources.quotes[good.i] = undefined; // the source's stock and price moved
     day.outlets.quotes[good.i] = undefined; // so may the best place to sell it
+    day.bestOutlets[good.i] = undefined;
 
     const trade = Trade.buy({ burg, good, units, kind, source: market, terms: index.tradeTerms, budget });
     if (trade) day.log?.push({ goodId: good.i, market: market.i, kind, ...trade, sources: sources || undefined });
@@ -625,13 +651,15 @@ export class ProductionModule {
       if (!units || units <= 0 || !sells(goodId)) continue;
 
       const good = Goods.get(goodId)!;
-      const market = this.getOutlet(index, day, good)?.market ?? day.market;
+      const market =
+        this.getBestSaleOutlet(index, day, good)?.market ?? this.getOutlet(index, day, good)?.market ?? day.market;
       const trade = Trade.sell({ burg: day.burg, good, units, taxRate, market, terms: index.tradeTerms });
       if (!trade) continue;
       sold = true;
       const left = units - trade.units;
       day.inventory[goodId] = left < 0.01 ? 0 : left;
       day.outlets.quotes[goodId] = undefined; // the sale moved its price
+      day.bestOutlets[goodId] = undefined;
       if (market !== day.market) day.sources.quotes[goodId] = undefined; // and that market's stock
 
       const revenue = trade.units * trade.price - trade.tax - (trade.tariff || 0);
@@ -756,7 +784,9 @@ export class ProductionModule {
           const kept = Trade.keep({ burg, good: candidate.good, units, budget });
           if (kept) {
             day.revenue -= kept.units * kept.price; // as if it never sold them
+            day.keptValue += kept.units * kept.price;
             day.outlets.quotes[candidate.goodId] = undefined; // taking it back moved its price
+            day.bestOutlets[candidate.goodId] = undefined;
             day.log?.push({ goodId: candidate.goodId, market: day.market.i, kind: DEAL_KINDS.kept, ...kept });
             units -= kept.units;
           }
@@ -978,16 +1008,54 @@ export class ProductionModule {
     return 1 + BURG_SPECIALIZATION * day.specMult * Math.min(own, 1) + MARKET_SPECIALIZATION * excess;
   }
 
-  /** Output value per worker: the lot's best price less sales tax, as input prices include theirs */
-  private getSaleValue(index: ProductionIndex, day: BurgDay, good: Good, modifier: number, workers: number): number {
-    const units = -modifier * workers;
-    const outlet = this.getOutlet(index, day, good);
+  /** Picks the highest-paying outlet (own market or foreign) that still has sellable room */
+  private getBestSaleOutlet(index: ProductionIndex, day: BurgDay, good: Good): BestSaleOutlet | null {
+    const goodRev = Trade.getRevision(good);
+    const localLiqRev = Trade.getLiquidityRevision(day.market.i);
+    const cached = day.bestOutlets[good.i];
+    if (
+      cached &&
+      cached.goodRev === goodRev &&
+      cached.localLiqRev === localLiqRev &&
+      (!cached.value ||
+        cached.value.market === day.market ||
+        cached.targetLiqRev === Trade.getLiquidityRevision(cached.value.market.i))
+    ) {
+      return cached.value;
+    }
+
     const local = Trade.quoteSale(day.market, good, day.burg);
-    let price = Trade.atLot(local.sellPrice, local.carriage, day.market, good, units);
-    // a lot never fetches more than a unit, so an outlet paying no more for a unit cannot win
-    if (outlet && outlet.market !== day.market && outlet.price > price)
-      price = Math.max(price, Trade.atLot(outlet.price, outlet.carriage, outlet.market, good, units));
-    return Math.max(price, 0) * modifier * (1 - day.taxRate);
+    const localRoom = Trade.getSellableRoom(day.burg, day.market, good, index.tradeTerms);
+    let best: BestSaleOutlet | null =
+      localRoom >= 0.01
+        ? { market: day.market, price: local.sellPrice, carriage: local.carriage, room: localRoom }
+        : null;
+    const outlet = this.getOutlet(index, day, good);
+    if (outlet && outlet.market !== day.market) {
+      const outletRoom = Trade.getSellableRoom(day.burg, outlet.market, good, index.tradeTerms);
+      if (outletRoom >= 0.01 && (!best || outlet.price > best.price))
+        best = { market: outlet.market, price: outlet.price, carriage: outlet.carriage, room: outletRoom };
+    }
+    if (!Number.isNaN(goodRev)) {
+      day.bestOutlets[good.i] = {
+        value: best,
+        goodRev,
+        localLiqRev,
+        targetLiqRev: best ? Trade.getLiquidityRevision(best.market.i) : 0
+      };
+    }
+    return best;
+  }
+
+  /** Output value per worker: the lot's best sellable price less sales tax, scaled by outlet absorption */
+  private getSaleValue(index: ProductionIndex, day: BurgDay, good: Good, modifier: number, workers: number): number {
+    const plannedUnits = modifier * workers;
+    if (plannedUnits <= 0) return 0;
+    const best = this.getBestSaleOutlet(index, day, good);
+    if (!best) return 0;
+    const sellableUnits = Math.min(plannedUnits, best.room);
+    const price = Trade.atLot(best.price, best.carriage, best.market, good, -sellableUnits);
+    return Math.max(price, 0) * modifier * (sellableUnits / plannedUnits) * (1 - day.taxRate);
   }
 
   /** Cost of the units at the burg's door: the lot moves the price */
@@ -1024,6 +1092,16 @@ export class ProductionModule {
 
     if (maxYield <= 0) return null;
 
+    const methodMult = this.getMethodMult(day, recipe);
+    const modifier = this.getWorkerOutput(index, day, recipe.good) * methodMult;
+    if (recipe.good.i === goalGoodId && recipe.ingredients.length > 0) {
+      const best = this.getBestSaleOutlet(index, day, recipe.good);
+      if (!best || best.room < 0.01) return null;
+      const outputPerWorker = modifier * this.getSpecialization(index, day, recipe.good.i);
+      maxYield = Math.min(maxYield, best.room / Math.max(0.01, outputPerWorker));
+      if (maxYield < 0.005) return null;
+    }
+
     const actualUnits = Math.min(units, maxYield);
     for (const ingredient of recipe.ingredients) {
       quotes[ingredient.goodId] ??= this.quote(index, day, ingredient.goodId);
@@ -1034,8 +1112,6 @@ export class ProductionModule {
       marketCostTotal += this.getLotCost(quote, ingredient.goodId, fromMarket);
     }
 
-    const methodMult = this.getMethodMult(day, recipe);
-    const modifier = this.getWorkerOutput(index, day, recipe.good) * methodMult;
     const effectiveSaleValue =
       actualUnits === units && methodMult === 1
         ? saleValue
@@ -1333,7 +1409,7 @@ export class ProductionModule {
 
   /** Workers to sell a share of a day's sales, so the burg stops where the price stops paying */
   private getStep(index: ProductionIndex, day: BurgDay, good: Good, modifier: number, fraction: number) {
-    const market = this.getOutlet(index, day, good)?.market ?? day.market;
+    const market = this.getBestSaleOutlet(index, day, good)?.market ?? day.market;
     const workers = (LOT_DEPTH_SHARE * Trade.getDepth(market, good)) / modifier;
     return Math.max(Math.min(workers, fraction), Math.min(MIN_STEP, fraction));
   }
